@@ -1,0 +1,67 @@
+{
+	email {$ZAPNA_ACME_EMAIL}
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_body 2m
+			read_header 10s
+			write 2m
+			idle 2m
+		}
+	}
+}
+
+(zapna_internal_edge) {
+	reverse_proxy https://variant-cache:8443 {
+		transport http {
+			tls_trust_pool file /run/secrets/internal_ca_cert
+			tls_server_name variant-cache
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}
+
+(zapna_kratos_public) {
+	reverse_proxy https://kratos:4433 {
+		transport http {
+			tls_trust_pool file /run/secrets/internal_ca_cert
+			tls_server_name kratos
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+}
+
+api.zapna.shop {
+	import zapna_internal_edge
+}
+
+identity.zapna.shop {
+	import zapna_kratos_public
+}
+
+images.zapna.shop {
+	request_body {
+		max_size 16MB
+	}
+	import zapna_internal_edge
+}
+
+operator.zapna.shop {
+	@backend path /v1/* /health /readiness /self-service/* /sessions/* /schemas/*
+	handle @backend {
+		import zapna_internal_edge
+	}
+
+	handle {
+		reverse_proxy operator-dashboard:3000 {
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+		}
+	}
+}

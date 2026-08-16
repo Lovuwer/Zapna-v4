@@ -71,6 +71,7 @@
     "phase1:golden:check": "node tools/phase1-golden/src/cli.mjs check",
     "phase1:golden:bootstrap-state": "node tools/phase1-golden/src/cli.mjs bootstrap-state",
     "phase1:db:integration": "node tools/phase1-golden/src/local-postgres.mjs",
+    "zapna:production:test": "pnpm --filter @zapna/deploy test && node --test infra/zapna-production/production.test.mjs",
     "verify:fast": "node tools/phase1-golden/src/verify-fast.mjs",
     "api:lint": "node --experimental-strip-types scripts/repo/api-gate.ts lint",
     "api:generate": "node --experimental-strip-types scripts/repo/api-gate.ts generate",

@@ -1,0 +1,10 @@
+{
+  "name": "@zapna/deploy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform/SRE",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

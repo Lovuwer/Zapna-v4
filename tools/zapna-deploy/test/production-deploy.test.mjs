@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const zapna = readFileSync(new URL("../bin/zapna", import.meta.url), "utf8");
+const provision = readFileSync(new URL("../gcp/provision-production.sh", import.meta.url), "utf8");
+const provisionWindows = readFileSync(
+  new URL("../gcp/provision-production.ps1", import.meta.url),
+  "utf8"
+);
+const backup = readFileSync(new URL("../lib/backup.sh", import.meta.url), "utf8");
+const providerSmoke = readFileSync(
+  new URL("../lib/provider-smoke.py", import.meta.url),
+  "utf8"
+);
+
+test("deploy requires digest-pinned production images and never builds on the VM", () => {
+  assert.match(zapna, /ZAPNA_CORE_IMAGE.*@sha256/);
+  assert.match(zapna, /ZAPNA_OPERATOR_IMAGE.*@sha256/);
+  assert.match(zapna, /ZAPNA_SEAWEED_IMAGE.*@sha256/);
+  assert.match(zapna, /compose up -d --wait --no-build/);
+  assert.doesNotMatch(zapna, /docker (?:compose )?build/);
+});
+
+test("a bare Ubuntu host receives Docker and the Google Cloud CLI", () => {
+  assert.match(zapna, /apt-get install -y -qq google-cloud-cli/);
+  assert.match(zapna, /packages\.cloud\.google\.com\/apt cloud-sdk main/);
+  assert.match(zapna, /docker-ce docker-ce-cli containerd\.io/);
+});
+
+test("private GHCR pulls authenticate from a root-only Secret Manager credential", () => {
+  assert.match(zapna, /ZAPNA_GHCR_SECRET_NAME/);
+  assert.match(zapna, /docker login ghcr\.io/);
+  assert.match(zapna, /--password-stdin/);
+  assert.match(zapna, /ghcr_read_token/);
+});
+
+test("deploy preserves the stack and exposes no teardown or prune command", () => {
+  assert.doesNotMatch(zapna, /\b(?:down|prune|system prune|volume rm)\b/);
+  assert.match(zapna, /compose up -d --wait/);
+  assert.match(zapna, /write_runtime_identity/);
+});
+
+test("GCP production uses a dedicated network, IAP SSH, and public web only", () => {
+  assert.match(provision, /--source-ranges 35\.235\.240\.0\/20/);
+  assert.match(provision, /--rules tcp:80,tcp:443/);
+  assert.match(provision, /--boot-disk-size 300GB/);
+  assert.match(provision, /--boot-disk-type pd-standard/);
+  assert.match(provision, /--machine-type n2-standard-4/);
+  assert.doesNotMatch(provision, /tcp:(?:5432|4434|8200|8333|3310|2375)/);
+  assert.match(provisionWindows, /35\.235\.240\.0\/20/);
+  assert.match(provisionWindows, /--boot-disk-size 300GB/);
+  assert.match(provisionWindows, /--boot-disk-type pd-standard/);
+  assert.doesNotMatch(provisionWindows, /tcp:(?:5432|4434|8200|8333|3310|2375)/);
+});
+
+test("backup is encrypted before upload and restore is isolated", () => {
+  assert.match(backup, /openssl enc -aes-256-cbc -pbkdf2/);
+  assert.match(backup, /gcloud storage cp\s+\\?\s*"\$encrypted"/);
+  assert.match(backup, /gcloud kms encrypt/);
+  assert.match(backup, /gcloud kms decrypt/);
+  assert.match(zapna, /zapna-backup\.timer/);
+  assert.match(backup, /zapna-restore-validation-/);
+  assert.doesNotMatch(backup, /docker compose down/);
+});
+
+test("rollback activates an immutable prior release instead of redeploying current", () => {
+  assert.match(zapna, /previous-release/);
+  assert.match(zapna, /prepare_release_transition/);
+  assert.match(zapna, /rollback\(\)/);
+  assert.match(zapna, /ZAPNA_CONFIG=\$config/);
+});
+
+test("provider smoke is non-delivering and emits only fixed safe status", () => {
+  assert.match(zapna, /provider-smoke\.py/);
+  assert.match(providerSmoke, /report\/logs\/p\/widget/);
+  assert.match(providerSmoke, /maps\.googleapis\.com\/maps\/api\/geocode\/json/);
+  assert.doesNotMatch(providerSmoke, /sendOtp|\/otp\/send|phone_e164/);
+  assert.match(providerSmoke, /zapna\.provider-smoke\.v1/);
+});
+
+test("owner invitation is interactive and secrets stay outside arguments", () => {
+  assert.match(zapna, /\[ -t 0 \]/);
+  assert.match(zapna, /\/run\/zapna-owner-phone/);
+  assert.doesNotMatch(zapna, /--owner-phone/);
+});

@@ -1,0 +1,456 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+ZAPNA_ROOT=${ZAPNA_ROOT:-/srv/zapna}
+ZAPNA_RELEASE_ROOT=${ZAPNA_RELEASE_ROOT:-/opt/zapna/current}
+ZAPNA_CONFIG=${ZAPNA_CONFIG:-$ZAPNA_ROOT/config/production.env}
+ZAPNA_SECRET_ROOT=$ZAPNA_ROOT/secrets
+ZAPNA_PRIVATE_ROOT=$ZAPNA_ROOT/private
+ZAPNA_RUNTIME_ENV=$ZAPNA_ROOT/config/runtime.env
+ZAPNA_RELEASES_ROOT=${ZAPNA_RELEASES_ROOT:-/opt/zapna/releases}
+ZAPNA_RELEASE_STATE_ROOT=$ZAPNA_ROOT/releases
+ZAPNA_BASE_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/v2-029-upload-evidence/compose.yaml
+ZAPNA_PRODUCTION_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/zapna-production/compose.yaml
+
+fail() {
+  printf '%s\n' "zapna: $1" >&2
+  exit "${2:-1}"
+}
+
+require_root() {
+  [ "$(id -u)" -eq 0 ] || fail "this command must run as root"
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "required command is unavailable: $1"
+}
+
+load_config() {
+  [ -f "$ZAPNA_CONFIG" ] && [ ! -L "$ZAPNA_CONFIG" ] || fail "production config is unavailable"
+  config_mode=$(stat -c '%a' "$ZAPNA_CONFIG")
+  case "$config_mode" in
+    400|600) ;;
+    *) fail "production config must have mode 0400 or 0600" ;;
+  esac
+  set -a
+  # The file is root-owned deployment authority and never sourced from user traffic.
+  # shellcheck disable=SC1090
+  . "$ZAPNA_CONFIG"
+  set +a
+  for name in \
+    ZAPNA_PROJECT_ID ZAPNA_ZONE ZAPNA_DOMAIN ZAPNA_ACME_EMAIL \
+    ZAPNA_RELEASE_SHA ZAPNA_CORE_IMAGE ZAPNA_OPERATOR_IMAGE ZAPNA_SEAWEED_IMAGE \
+    ZAPNA_GHCR_USERNAME ZAPNA_GHCR_SECRET_NAME \
+    ZAPNA_MSG91_SECRET_NAME ZAPNA_GOOGLE_SECRET_NAME ZAPNA_BACKUP_BUCKET \
+    ZAPNA_BACKUP_KMS_LOCATION ZAPNA_BACKUP_KMS_KEYRING ZAPNA_BACKUP_KMS_KEY
+  do
+    [ -n "${!name:-}" ] || fail "missing required configuration: $name"
+  done
+  [ "$ZAPNA_DOMAIN" = "zapna.shop" ] || fail "this production package is bound to zapna.shop"
+  [[ "$ZAPNA_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "release SHA is invalid"
+  [[ "$ZAPNA_CORE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "Core image must be digest-pinned"
+  [[ "$ZAPNA_OPERATOR_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "operator image must be digest-pinned"
+  [[ "$ZAPNA_SEAWEED_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "Seaweed image must be digest-pinned"
+  case "${ZAPNA_OPERATOR_STEP_UP_MODE:-recent_session}" in recent_session|totp) ;; *) fail "invalid step-up mode" ;; esac
+  case "${ZAPNA_CATALOG_APPROVAL_MODE:-owner}" in owner|two_person) ;; *) fail "invalid catalog approval mode" ;; esac
+  case "${ZAPNA_SCOPE_ENABLED:-false}" in true|false) ;; *) fail "invalid scope flag" ;; esac
+  if [ "${ZAPNA_SCOPE_ENABLED:-false}" = true ]; then
+    for name in ZAPNA_TENANT_ID ZAPNA_STORE_ID ZAPNA_OUTLET_ID; do
+      [[ "${!name:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] \
+        || fail "scope is enabled but $name is not a canonical UUID"
+    done
+  fi
+}
+
+prepare_release_transition() {
+  local source previous
+  source=$ZAPNA_RELEASES_ROOT/$ZAPNA_RELEASE_SHA
+  [ -d "$source" ] && [ ! -L "$source" ] || fail "release source is not staged: $ZAPNA_RELEASE_SHA"
+  [ -f "$source/infra/zapna-production/compose.yaml" ] || fail "release source is incomplete"
+  install -d -m 0755 "$ZAPNA_RELEASES_ROOT"
+  install -d -m 0700 "$ZAPNA_RELEASE_STATE_ROOT"
+  if [ -f "$ZAPNA_ROOT/runtime/identity.json" ]; then
+    previous=$(jq -er '.release_sha' "$ZAPNA_ROOT/runtime/identity.json")
+    if [ "$previous" != "$ZAPNA_RELEASE_SHA" ]; then
+      printf '%s\n' "$previous" > "$ZAPNA_RELEASE_STATE_ROOT/previous-release"
+      chmod 0400 "$ZAPNA_RELEASE_STATE_ROOT/previous-release"
+    fi
+  fi
+  ln -sfn "$source" "$ZAPNA_RELEASE_ROOT"
+}
+
+compose() {
+  docker compose \
+    --project-name zapna-production \
+    --env-file "$ZAPNA_RUNTIME_ENV" \
+    -f "$ZAPNA_BASE_COMPOSE" \
+    -f "$ZAPNA_PRODUCTION_COMPOSE" \
+    "$@"
+}
+
+install_dependencies() {
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq ca-certificates curl gnupg jq openssl python3 python3-cryptography
+  if ! command -v gcloud >/dev/null 2>&1; then
+    install -d -m 0755 /usr/share/keyrings
+    curl --fail --silent --show-error --location https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+      | gpg --dearmor --yes --output /usr/share/keyrings/cloud.google.gpg
+    chmod 0644 /usr/share/keyrings/cloud.google.gpg
+    printf '%s\n' \
+      "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+      > /etc/apt/sources.list.d/google-cloud-sdk.list
+    apt-get update -qq
+    apt-get install -y -qq google-cloud-cli
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    install -d -m 0755 /etc/apt/keyrings
+    curl --fail --silent --show-error --location https://download.docker.com/linux/ubuntu/gpg \
+      | gpg --dearmor --yes --output /etc/apt/keyrings/docker.gpg
+    chmod 0644 /etc/apt/keyrings/docker.gpg
+    . /etc/os-release
+    printf '%s\n' \
+      "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
+      > /etc/apt/sources.list.d/docker.list
+    apt-get update -qq
+    apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  fi
+  systemctl enable --now docker
+  install -d -m 0755 /etc/docker
+  if [ ! -e /etc/docker/daemon.json ]; then
+    install -m 0644 "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/config/docker-daemon.json" /etc/docker/daemon.json
+    systemctl restart docker
+  fi
+}
+
+prepare_directories() {
+  install -d -m 0755 "$ZAPNA_ROOT" "$ZAPNA_ROOT/config" "$ZAPNA_ROOT/backups" "$ZAPNA_ROOT/runtime"
+  install -d -m 0700 \
+    "$ZAPNA_SECRET_ROOT" "$ZAPNA_PRIVATE_ROOT" "$ZAPNA_ROOT/golden-private" "$ZAPNA_RELEASE_STATE_ROOT"
+}
+
+generate_secrets() {
+  python3 "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/generate-secrets.py" \
+    --root "$ZAPNA_SECRET_ROOT" \
+    --candidate-sha "$ZAPNA_RELEASE_SHA" \
+    >/dev/null
+}
+
+materialize_provider_secret() {
+  local secret_name=$1
+  local version=$2
+  local target=$3
+  if [ -s "$target" ]; then
+    return
+  fi
+  require_command gcloud
+  local temporary
+  temporary=$(mktemp "$ZAPNA_SECRET_ROOT/.provider.XXXXXX")
+  chmod 0400 "$temporary"
+  if ! gcloud secrets versions access "$version" \
+    --project "$ZAPNA_PROJECT_ID" \
+    --secret "$secret_name" \
+    --out-file "$temporary" >/dev/null
+  then
+    rm -f -- "$temporary"
+    fail "provider secret materialization failed"
+  fi
+  [ -s "$temporary" ] || {
+    rm -f -- "$temporary"
+    fail "provider secret is empty"
+  }
+  mv -n -- "$temporary" "$target" || rm -f -- "$temporary"
+  chmod 0400 "$target"
+}
+
+authenticate_registry() {
+  docker login ghcr.io \
+    --username "$ZAPNA_GHCR_USERNAME" \
+    --password-stdin < "$ZAPNA_SECRET_ROOT/ghcr_read_token" >/dev/null
+}
+
+verify_provider_configuration() {
+  local temporary
+  temporary=$(mktemp "$ZAPNA_ROOT/runtime/.provider-smoke.XXXXXX")
+  chmod 0400 "$temporary"
+  if ! python3 "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/provider-smoke.py" \
+    "$ZAPNA_SECRET_ROOT/msg91_auth_key" \
+    "$ZAPNA_SECRET_ROOT/core_google_maps_api_key" > "$temporary"
+  then
+    rm -f -- "$temporary"
+    fail "production provider configuration smoke failed"
+  fi
+  mv -f -- "$temporary" "$ZAPNA_ROOT/runtime/provider-smoke.json"
+  chmod 0444 "$ZAPNA_ROOT/runtime/provider-smoke.json"
+}
+
+render_runtime_environment() {
+  local mapping_hash
+  mapping_hash=$(tr -d '\r\n' < "$ZAPNA_SECRET_ROOT/operator_import_mapping_token" | sha256sum)
+  mapping_hash=${mapping_hash%% *}
+  local temporary
+  temporary=$(mktemp "$ZAPNA_ROOT/config/.runtime.XXXXXX")
+  chmod 0600 "$temporary"
+  {
+    printf 'ZAPNA_CORE_IMAGE=%s\n' "$ZAPNA_CORE_IMAGE"
+    printf 'ZAPNA_OPERATOR_IMAGE=%s\n' "$ZAPNA_OPERATOR_IMAGE"
+    printf 'ZAPNA_SEAWEED_IMAGE=%s\n' "$ZAPNA_SEAWEED_IMAGE"
+    printf 'ZAPNA_ACME_EMAIL=%s\n' "$ZAPNA_ACME_EMAIL"
+    printf 'ZAPNA_OPERATOR_STEP_UP_MODE=%s\n' "${ZAPNA_OPERATOR_STEP_UP_MODE:-recent_session}"
+    printf 'ZAPNA_CATALOG_APPROVAL_MODE=%s\n' "${ZAPNA_CATALOG_APPROVAL_MODE:-owner}"
+    printf 'ZAPNA_SCOPE_ENABLED=%s\n' "${ZAPNA_SCOPE_ENABLED:-false}"
+    printf 'ZAPNA_TENANT_ID=%s\n' "${ZAPNA_TENANT_ID:-}"
+    printf 'ZAPNA_STORE_ID=%s\n' "${ZAPNA_STORE_ID:-}"
+    printf 'ZAPNA_OUTLET_ID=%s\n' "${ZAPNA_OUTLET_ID:-}"
+    printf 'ZAPNA_MAPPING_INTERNAL_TOKEN_SHA256=%s\n' "$mapping_hash"
+    printf 'ZAPNA_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/operator_import_mapping_cursor_secret"
+    printf 'ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_s3_credentials"
+    printf 'ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_provider_environment"
+    printf 'ZAPNA_V2_029_SEAWEED_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/seaweed_tls_cert.pem"
+    printf 'ZAPNA_V2_029_SEAWEED_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/seaweed_tls_key.pem"
+    printf 'ZAPNA_V2_029_STORAGE_INGRESS_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/storage_ingress_tls_cert.pem"
+    printf 'ZAPNA_V2_029_STORAGE_INGRESS_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/storage_ingress_tls_key.pem"
+    printf 'ZAPNA_V2_029_INTERNAL_CA_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/internal_ca_cert.pem"
+    printf 'ZAPNA_V2_029_CORE_INTERNAL_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_internal_tls_cert.pem"
+    printf 'ZAPNA_V2_029_CORE_INTERNAL_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_internal_tls_key.pem"
+    printf 'ZAPNA_V2_029_OPENBAO_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/openbao_tls_cert.pem"
+    printf 'ZAPNA_V2_029_OPENBAO_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/openbao_tls_key.pem"
+    printf 'ZAPNA_V2_029_OPENBAO_TRANSIT_TOKEN_FILE=%s\n' "$ZAPNA_SECRET_ROOT/openbao_transit_token"
+    printf 'ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_storage_ref_keyring.json"
+    printf 'ZAPNA_V2_029_POSTGRES_PASSWORD_FILE=%s\n' "$ZAPNA_SECRET_ROOT/postgres_password"
+    printf 'ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE=%s\n' "$ZAPNA_SECRET_ROOT/postgres_app_password"
+    printf 'ZAPNA_V2_029_KRATOS_DATABASE_PASSWORD_FILE=%s\n' "$ZAPNA_SECRET_ROOT/kratos_database_password"
+    printf 'ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE=%s\n' "$ZAPNA_SECRET_ROOT/postgres_migrator_password"
+    printf 'ZAPNA_V2_029_CANDIDATE_SHA_FILE=%s\n' "$ZAPNA_SECRET_ROOT/candidate_sha"
+    printf 'ZAPNA_V2_029_RELEASE_ID_FILE=%s\n' "$ZAPNA_SECRET_ROOT/release_id"
+    printf 'ZAPNA_V2_029_MIGRATION_EVIDENCE_HASH_SALT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/migration_evidence_hash_salt"
+    printf 'ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_variant_origin_token"
+    printf 'ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/nginx_public_tls_cert.pem"
+    printf 'ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/nginx_public_tls_key.pem"
+    printf 'ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/nginx_origin_client_tls_cert.pem"
+    printf 'ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/nginx_origin_client_tls_key.pem"
+    printf 'ZAPNA_V2_029_KRATOS_COOKIE_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/kratos_cookie_secret"
+    printf 'ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/kratos_cipher_secret"
+    printf 'ZAPNA_V2_029_MSG91_AUTH_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/msg91_auth_key"
+    printf 'ZAPNA_V2_029_KRATOS_TLS_CERT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/kratos_tls_cert.pem"
+    printf 'ZAPNA_V2_029_KRATOS_TLS_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/kratos_tls_key.pem"
+    printf 'ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_google_maps_api_key"
+    printf 'ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_catalog_read_cursor_secret"
+    printf 'ZAPNA_V2_029_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_auth_reference_hmac_secret"
+    printf 'ZAPNA_V2_029_CORE_STEP_UP_JWKS_PUBLIC_KEYS_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_step_up_jwks_public_keys.json"
+    printf 'ZAPNA_V2_029_CORE_STEP_UP_SIGNING_KEY_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_step_up_signing_key.json"
+    printf 'ZAPNA_V2_029_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE=%s\n' "$ZAPNA_SECRET_ROOT/core_kratos_admin_bearer_token"
+  } > "$temporary"
+  mv -f -- "$temporary" "$ZAPNA_RUNTIME_ENV"
+}
+
+ensure_openbao_runtime() {
+  compose up -d --wait openbao
+  if [ -s "$ZAPNA_SECRET_ROOT/openbao_transit_token" ]; then
+    return
+  fi
+  local status
+  status=$(compose exec -T openbao bao status -format=json 2>/dev/null || true)
+  if printf '%s' "$status" | jq -e '.initialized == false' >/dev/null; then
+    compose exec -T openbao bao operator init \
+      -recovery-shares=5 -recovery-threshold=3 -format=json \
+      > "$ZAPNA_PRIVATE_ROOT/openbao-init.json"
+    chmod 0400 "$ZAPNA_PRIVATE_ROOT/openbao-init.json"
+  fi
+  local root_token operation provisioner_json provisioner_token provisioner_accessor runtime_json
+  root_token=$(jq -er '.root_token' "$ZAPNA_PRIVATE_ROOT/openbao-init.json")
+  operation="production-$(openssl rand -hex 12)"
+  provisioner_json=$(
+    printf '%s\n%s\n' "$root_token" "$operation" \
+      | compose exec -T openbao /openbao/config/operator-command.sh create-provisioner
+  )
+  provisioner_token=$(printf '%s' "$provisioner_json" | jq -er '.auth.client_token')
+  provisioner_accessor=$(printf '%s' "$provisioner_json" | jq -er '.auth.accessor')
+  runtime_json=$(
+    printf '%s\n%s\n' "$provisioner_token" "$operation" \
+      | compose exec -T openbao /openbao/config/operator-command.sh provision-runtime
+  )
+  printf '%s\n' "$runtime_json" | jq -er '.auth.client_token' > "$ZAPNA_SECRET_ROOT/openbao_transit_token"
+  chmod 0400 "$ZAPNA_SECRET_ROOT/openbao_transit_token"
+  printf '%s\n%s\n' "$root_token" "$provisioner_accessor" \
+    | compose exec -T openbao /openbao/config/operator-command.sh revoke-accessor
+  printf '%s\n' "$root_token" \
+    | compose exec -T openbao /openbao/config/operator-command.sh revoke-self
+  unset root_token provisioner_token provisioner_json runtime_json
+}
+
+ensure_storage() {
+  if compose ps --status running --services | grep -Fx seaweed >/dev/null; then
+    return
+  fi
+  compose --profile operator-bootstrap up -d --wait seaweed-bootstrap
+  compose --profile operator-bootstrap run --rm storage-provision
+  compose --profile operator-bootstrap stop seaweed-bootstrap
+  compose --profile operator-bootstrap rm -f seaweed-bootstrap
+  compose up -d --wait seaweed storage-ingress
+}
+
+write_runtime_identity() {
+  local migration_head configuration_digest
+  migration_head=$(find "$ZAPNA_RELEASE_ROOT/services/core/migrations" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort | tail -n 1)
+  configuration_digest=$(sha256sum "$ZAPNA_RUNTIME_ENV")
+  configuration_digest=${configuration_digest%% *}
+  jq -n \
+    --arg core_image "$ZAPNA_CORE_IMAGE" \
+    --arg operator_image "$ZAPNA_OPERATOR_IMAGE" \
+    --arg migration_head "$migration_head" \
+    --arg configuration_sha256 "$configuration_digest" \
+    --arg release_sha "$ZAPNA_RELEASE_SHA" \
+    '{
+      schema_version:"zapna.runtime-identity.v1",
+      release_sha:$release_sha,
+      core_image:$core_image,
+      operator_image:$operator_image,
+      migration_head:$migration_head,
+      configuration_sha256:$configuration_sha256
+    }' > "$ZAPNA_ROOT/runtime/identity.json"
+  chmod 0444 "$ZAPNA_ROOT/runtime/identity.json"
+}
+
+record_release() {
+  local target
+  target=$ZAPNA_RELEASE_STATE_ROOT/$ZAPNA_RELEASE_SHA
+  install -d -m 0700 "$target"
+  install -m 0400 "$ZAPNA_CONFIG" "$target/production.env"
+  install -m 0444 "$ZAPNA_ROOT/runtime/identity.json" "$target/identity.json"
+  printf '%s\n' "$ZAPNA_RELEASE_SHA" > "$ZAPNA_RELEASE_STATE_ROOT/current-release"
+  chmod 0400 "$ZAPNA_RELEASE_STATE_ROOT/current-release"
+}
+
+install_backup_timer() {
+  cat > /etc/systemd/system/zapna-backup.service <<'EOF'
+[Unit]
+Description=Zapna encrypted production backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/zapna backup
+EOF
+  cat > /etc/systemd/system/zapna-backup.timer <<'EOF'
+[Unit]
+Description=Daily Zapna encrypted production backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 0644 /etc/systemd/system/zapna-backup.service /etc/systemd/system/zapna-backup.timer
+  systemctl daemon-reload
+  systemctl enable --now zapna-backup.timer
+}
+
+deploy() {
+  require_root
+  load_config
+  prepare_release_transition
+  install_dependencies
+  prepare_directories
+  generate_secrets
+  materialize_provider_secret "$ZAPNA_GHCR_SECRET_NAME" "${ZAPNA_GHCR_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/ghcr_read_token"
+  materialize_provider_secret "$ZAPNA_MSG91_SECRET_NAME" "${ZAPNA_MSG91_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/msg91_auth_key"
+  materialize_provider_secret "$ZAPNA_GOOGLE_SECRET_NAME" "${ZAPNA_GOOGLE_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/core_google_maps_api_key"
+  verify_provider_configuration
+  render_runtime_environment
+  compose config --quiet
+  authenticate_registry
+  docker pull "$ZAPNA_CORE_IMAGE" >/dev/null
+  docker pull "$ZAPNA_OPERATOR_IMAGE" >/dev/null
+  docker pull "$ZAPNA_SEAWEED_IMAGE" >/dev/null
+  compose pull --ignore-buildable --policy always
+  ensure_openbao_runtime
+  ensure_storage
+  compose up -d --wait --no-build
+  write_runtime_identity
+  record_release
+  install_backup_timer
+  status
+}
+
+status() {
+  require_root
+  load_config
+  [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "runtime environment is unavailable"
+  compose ps --format json | jq -s '{
+    schema_version:"zapna.production-status.v1",
+    services: map({name:.Service,state:.State,health:(.Health // "")})
+  }'
+  curl --fail --silent --show-error --max-time 10 https://api.zapna.shop/health >/dev/null
+  curl --fail --silent --show-error --max-time 10 https://api.zapna.shop/readiness >/dev/null
+}
+
+invite_owner() {
+  require_root
+  load_config
+  [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "deploy must complete before inviting an owner"
+  [ -t 0 ] || fail "owner invitation requires an interactive terminal"
+  local phone supermarket_ref store_name invite_name phone_file
+  read -r -p "Owner phone (E.164): " phone
+  read -r -p "Stable supermarket reference: " supermarket_ref
+  read -r -p "Supermarket display name: " store_name
+  invite_name="owner-invite-$(date -u +%Y%m%dT%H%M%SZ).json"
+  phone_file=$(mktemp "$ZAPNA_PRIVATE_ROOT/.owner-phone.XXXXXX")
+  chmod 0400 "$phone_file"
+  printf '%s\n' "$phone" > "$phone_file"
+  compose --profile operator run --rm --no-deps \
+      --volume "$phone_file:/run/zapna-owner-phone:ro" \
+      --volume "$ZAPNA_PRIVATE_ROOT:/run/zapna-owner-output" \
+      owner-invite \
+        --supermarket-ref "$supermarket_ref" \
+        --store-name "$store_name" \
+        --secret-file "/run/zapna-owner-output/$invite_name" \
+        --expires-in 24h
+  rm -f -- "$phone_file"
+  unset phone
+}
+
+backup() {
+  require_root
+  load_config
+  [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "deploy must complete before backup"
+  "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" create
+}
+
+restore() {
+  require_root
+  load_config
+  [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "deploy must complete before restore"
+  "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" restore "${1:-}"
+}
+
+rollback() {
+  require_root
+  local previous config
+  previous=$(cat "$ZAPNA_RELEASE_STATE_ROOT/previous-release" 2>/dev/null || true)
+  [[ "$previous" =~ ^[0-9a-f]{40}$ ]] || fail "no previous release is available"
+  config=$ZAPNA_RELEASE_STATE_ROOT/$previous/production.env
+  [ -f "$config" ] || fail "previous release configuration is unavailable"
+  ZAPNA_CONFIG=$config
+  deploy
+}
+
+if [ "${ZAPNA_LIBRARY_ONLY:-0}" = 1 ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+case "${1:-}" in
+  deploy) shift; [ "${1:-}" = --env ] && { ZAPNA_CONFIG=$2; shift 2; }; [ "$#" -eq 0 ] || fail "unexpected deploy arguments"; deploy ;;
+  status) shift; [ "$#" -eq 0 ] || fail "unexpected status arguments"; status ;;
+  invite-owner) shift; [ "$#" -eq 0 ] || fail "unexpected invite arguments"; invite_owner ;;
+  upgrade) shift; [ "${1:-}" = --env ] && { ZAPNA_CONFIG=$2; shift 2; }; [ "$#" -eq 0 ] || fail "unexpected upgrade arguments"; deploy ;;
+  rollback) shift; [ "$#" -eq 0 ] || fail "unexpected rollback arguments"; rollback ;;
+  backup) shift; [ "$#" -eq 0 ] || fail "unexpected backup arguments"; backup ;;
+  restore) shift; restore "$@" ;;
+  *) fail "usage: zapna deploy|status|invite-owner|upgrade|rollback|backup|restore" 64 ;;
+esac
