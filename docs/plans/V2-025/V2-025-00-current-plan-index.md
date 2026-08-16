@@ -172,6 +172,14 @@ or independent catalog/stock transaction is permitted.
    independently reviews the immutable Plan 12 candidate with a separate
    `gpt-5.6-luna` reviewer at reasoning effort `max` and returns the bounded
    `APPROVE_SLICE_SCOPE`/`BLOCK_SLICE_SCOPE` verdict.
+14. [V2-025-14](V2-025-14-explicit-bulk-onboarding-decision.md) adds the
+    product-owned, explicit bulk onboarding decision required to review a
+    6,300-row trusted preview without thousands of independent HTTP
+    transactions. It reuses the existing V2-004 idempotency transaction,
+    V2-025 decision/provenance/binding persistence, and V2-024 identity
+    resolver; it adds no parallel catalog or approval authority. It starts
+    only after V2-024 Plan 20's sealed empty-catalog proof is independently
+    review-clean.
 
 Plans are serialized by number. A later plan may start only after the previous
 implementation checkpoint has fresh focused verification and independent
@@ -320,3 +328,8 @@ plan freezes its operator route contract. Plans 12-13 must additionally be
 review-clean before V2-050 Plans 11/12 consume the decision-coordinate handoff,
 with both immutable resolver SHAs and the d4b1ceb1 consumer blobs recorded in
 the V2-050 evidence packet.
+Plan 14 is an append-only milestone correction discovered by the retained
+operator walkthrough. It begins from the accepted current implementation
+head, requires its own full execution capsule and independent review, and must
+be review-clean before V2-013 Plan 28 registers the public route or exposes
+the explicit dashboard action.

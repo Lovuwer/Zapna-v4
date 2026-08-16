@@ -1,0 +1,100 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-29-scalable-onboarding-dashboard-and-e2e",
+  "authority": "bounded V2-013 operator imports generated-client consumer and retained-host E2E",
+  "base_sha": "499a27993e0fdf374e68173241f0771c9a677623",
+  "plan_path": "docs/plans/V2-013/V2-013-29-scalable-onboarding-dashboard-and-e2e.md",
+  "production_files": [
+    "apps/operator-dashboard/src/imports/import-control-room-port.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-adapter.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.test.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-view.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room-view.test.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room.css"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "operator imports generated-client bulk onboarding consumer",
+      "owner": "V2-013"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-025",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-013",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 creator and approver host",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [
+    {
+      "name": "Chrome retained-run bulk decision, approval, apply, and publication walkthrough",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "bulk-onboarding-dashboard-red-green",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts src/imports/import-control-room-view.test.tsx",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "operator-dashboard-controller-unit",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-view-integration",
+        "kind": "integration",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-view.test.tsx",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-build",
+        "kind": "build",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck && corepack pnpm --filter @zapna/operator-dashboard build"
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 499a27993e0fdf374e68173241f0771c9a677623"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "chrome-bulk-onboarding-completion",
+        "kind": "e2e",
+        "command": "Chrome: retained 6300-row preview -> explicit stock attestation -> accept clean rows as new -> protected approval -> atomic apply -> V2-024 publication confirmation"
+      }
+    ]
+  }
+}

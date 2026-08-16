@@ -301,6 +301,28 @@ V2-068 rejection of non-`.000` Phase 1 order quantities.
   foundation remain forbidden/deferred.
 - New foundation introduced: No.
 
+## Empty-Catalog Independent Identity Proof
+
+The initial-catalog bulk onboarding consumer may call one narrow V2-024
+transaction seam. `CatalogIdentityTransaction` first takes the existing
+tenant/store/outlet publication-scope lock and returns an opaque, one-use proof
+only when that complete scope contains zero categories, products, listings,
+and stock records. The proof is bound to the exact caller transaction and
+trusted scope and expires at transaction completion.
+
+With that proof, the V2-024 resolver may accept a stable ordered set whose
+category, product, listing, and stock dispositions are all explicitly
+`create_new`. It allocates one distinct UUIDv4 identity of each kind per row
+and validates their relationships. It does not group repeated labels, infer a
+category, match an existing identity, accept client-generated IDs, persist an
+import decision, publish catalog data, or start another transaction.
+
+The operator-facing V2-025 action must explicitly confirm the four independent
+identities per accepted row. Existing-identity selection, category grouping,
+and any scope with existing catalog records remain on the row-level workflow.
+The empty proof is an authorization prerequisite for identity allocation, not
+evidence that the later apply or publication succeeded.
+
 ## Definition Of Done
 
 - Store, outlet, product, category, listing, price, stock, and publish ledger records exist with `store_id` and `outlet_id`.

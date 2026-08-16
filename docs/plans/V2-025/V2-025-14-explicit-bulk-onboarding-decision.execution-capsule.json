@@ -1,0 +1,103 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-025",
+  "capsule_id": "V2-025-14-explicit-bulk-onboarding-decision",
+  "authority": "V2-025 explicit bulk onboarding decision over existing V2-004 transaction/idempotency and V2-024 identity resolution",
+  "base_sha": "499a27993e0fdf374e68173241f0771c9a677623",
+  "plan_path": "docs/plans/V2-025/V2-025-14-explicit-bulk-onboarding-decision.md",
+  "production_files": [
+    "services/core/internal/catalogimport/service.go",
+    "services/core/internal/catalogimport/bulk_decisions.go",
+    "services/core/internal/catalogimport/bulk_decisions_test.go",
+    "services/core/internal/catalogimport/postgres.go",
+    "services/core/internal/catalogimport/bulk_decisions_postgres_integration_test.go",
+    "services/core/internal/db/queries/v2_025_catalog_import.sql",
+    "services/core/internal/db/queries_v2_025.go",
+    "services/core/internal/db/v2_025_bulk_decision_query_test.go"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "AcceptCleanRowsAsNew product command",
+      "owner": "V2-025"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-025",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-024",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-004",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "isolated PostgreSQL 16 authority fixture",
+      "tier": "capsule",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [],
+  "gates": {
+    "edit": [
+      {
+        "id": "bulk-onboarding-red-green",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalogimport -run '^TestAcceptCleanRowsAsNew'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "bulk-onboarding-unit",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalogimport -run '^TestAcceptCleanRowsAsNew'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "bulk-onboarding-postgres",
+        "kind": "integration",
+        "command": "go -C services/core test -tags=integration -count=1 ./internal/catalogimport -run '^TestAcceptCleanRowsAsNewPostgresIntegration$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "bulk-onboarding-6300-runtime-budget",
+        "kind": "integration",
+        "command": "go -C services/core test -tags=integration -count=1 -timeout 120s ./internal/catalogimport -run '^TestAcceptCleanRowsAsNew6300RuntimeBudget$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "decision-regression",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalogimport -run '^TestDecisionRejectCannotCarryPublishCandidate$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "idempotency-regression",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/idempotency -run '^TestIdempotencyReplayConflictTenantSeparationAndConcurrentDuplicates$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 499a27993e0fdf374e68173241f0771c9a677623"
+      }
+    ],
+    "milestone": []
+  }
+}

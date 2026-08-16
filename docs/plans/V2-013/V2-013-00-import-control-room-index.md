@@ -96,6 +96,13 @@ review owner.
     non-production workbook flow, capture safe responsive/accessibility
     evidence, repair confirmed P0-P2 findings, and selectively land the
     import-only commits.
+14. **Plan 28 - scalable onboarding transport integration.** After V2-025
+    Plan 14 is review-clean, serialize its route/OpenAPI/generated-client
+    integration.
+15. **Plan 29 - scalable onboarding dashboard and E2E.** Consume Plan 28
+    through the generated client, add the explicit stock-attestation and
+    accept-clean-as-new dashboard action, and resume Plan 23 from the retained
+    6,300-row preview.
 
 The root coordinator owns the single final host-composition cross-package gate
 after Plan 10. Historical Plan 03 evidence is reused and is not rerun unless a
@@ -224,4 +231,8 @@ aliases or handwritten DTOs.
 - `V2-013-22-retained-import-host-recovery.md`
 - `V2-013-22-retained-import-host-recovery.execution-capsule.json`
 - `V2-013-23-retained-import-host-final-evidence.md`
+- `V2-013-28-scalable-onboarding-decision-integration.md`
+- `V2-013-28-scalable-onboarding-decision-integration.execution-capsule.json`
+- `V2-013-29-scalable-onboarding-dashboard-and-e2e.md`
+- `V2-013-29-scalable-onboarding-dashboard-and-e2e.execution-capsule.json`
 - `V2-013-02-import-control-room-ui.execution-capsule.json`

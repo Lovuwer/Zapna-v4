@@ -1,0 +1,86 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-024",
+  "capsule_id": "V2-024-20-empty-catalog-independent-identity-proof",
+  "authority": "V2-024 transaction-bound empty-catalog proof and independent create-new identity resolution",
+  "base_sha": "499a27993e0fdf374e68173241f0771c9a677623",
+  "plan_path": "docs/plans/V2-024/V2-024-20-empty-catalog-independent-identity-proof.md",
+  "production_files": [
+    "services/core/internal/catalog/identity.go",
+    "services/core/internal/catalog/identity_transaction.go",
+    "services/core/internal/catalog/identity_transaction_test.go",
+    "services/core/internal/catalog/identity_transaction_postgres_integration_test.go",
+    "services/core/internal/db/queries/v2_024_catalog.sql",
+    "services/core/internal/db/queries_v2_024.go",
+    "services/core/internal/db/v2_024_catalog_queries_test.go"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "transaction-bound empty-catalog independent-new identity proof",
+      "owner": "V2-024"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-024",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-004",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "isolated PostgreSQL 16 authority fixture",
+      "tier": "capsule",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [],
+  "gates": {
+    "edit": [
+      {
+        "id": "empty-catalog-proof-red-green",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalog -run '^TestEmptyCatalogScopeProof'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "empty-catalog-proof-unit",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalog -run '^TestEmptyCatalogScopeProof'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "empty-catalog-proof-postgres",
+        "kind": "integration",
+        "command": "go -C services/core test -tags=integration -count=1 ./internal/catalog -run '^TestEmptyCatalogScopeProofPostgresIntegration$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "empty-catalog-proof-query-contract",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/db -run '^TestV2024EmptyCatalogScopeQuery$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 499a27993e0fdf374e68173241f0771c9a677623"
+      }
+    ],
+    "milestone": []
+  }
+}

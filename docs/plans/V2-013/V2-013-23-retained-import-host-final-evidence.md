@@ -87,6 +87,16 @@ or provider secrets.
 - [ ] Observe server-owned upload, security scan, parse/stage, deterministic
   mapping, real Gemini suggestion, row decisions, and validation preview from
   that derivative.
+- [ ] For the large clean onboarding preview, use only the reviewed V2-025
+  Plan 14 / V2-013 Plans 28-29 explicit `accept-clean-as-new` action. Enter the
+  operator-attested stock-count time, timezone, and precision; confirm exactly
+  that the catalog is empty and every clean row creates a separate new
+  category, product, listing, and stock record. Prove the action binds the
+  current preview and accepts/allocates identities in one idempotent tenant
+  transaction inside the reviewed 6,300-row runtime budget. Do not script
+  thousands of row routes,
+  raise their rate limit, auto-accept rows, or bypass observation and identity
+  authority.
 - [ ] Intentionally create one recoverable mapping validation failure, confirm
   the backend blocks progression, correct it, and obtain a new valid preview.
 - [ ] Use the distinct approver identity and fresh device/step-up proof to

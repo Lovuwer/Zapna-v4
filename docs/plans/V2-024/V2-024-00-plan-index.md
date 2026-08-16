@@ -71,6 +71,7 @@ Plans 01-08 remain accepted history. The current appended sequence is:
 | 17 | `V2-024-17-catalog-identity-seam-independent-review.md` | Independent forensic and source-authority review of Plan 16. |
 | 18 | `V2-024-18-published-catalog-stock-confirmation-read.md` | Product-owned, tenant-scoped, refresh-safe confirmation read over durable V2-025 apply/run/receipt facts and existing V2-024 published catalog/stock authority. |
 | 19 | `V2-024-19-published-catalog-stock-confirmation-read-review.md` | Independent Luna-max slice-scope review of Plan 18. |
+| 20 | `V2-024-20-empty-catalog-independent-identity-proof.md` | Sealed transaction-bound proof that a catalog scope is empty plus a resolver entry point for explicit independent create-new rows. |
 
 Plan 16 is an authority correction to Plan 14 Task 4: the publisher's
 caller-supplied UUID locks do not define how V2-025 selects or allocates those
@@ -102,6 +103,9 @@ outside the serialized V2-050 stage.
 - [ ] Run Plan 19 after Plan 18's focused cloud-worker evidence is fresh. A
   Luna-max `APPROVE_SLICE_SCOPE` is required before V2-013 can consume the
   contract or V2-050 can register the later HTTP/OpenAPI/client operation.
+- [ ] Run Plan 20 only for the V2-025 Plan 14 initial-catalog consumer. Its
+  sealed proof must be review-clean before the bulk decision command starts;
+  it does not reopen the published confirmation or legacy cutover lanes.
 
 ## Parallel Agent Split
 
@@ -150,6 +154,7 @@ outside the serialized V2-050 stage.
 | Independent identity-seam forensic/source-authority verdict | `V2-024-17-catalog-identity-seam-independent-review.md` |
 | Tenant-scoped, refresh-safe published catalog/stock confirmation read; durable run/apply/receipt agreement; V2-024 published authority; no ownerless projection hash or second projection | `V2-024-18-published-catalog-stock-confirmation-read.md` |
 | Independent confirmation-read scope verdict and focused cloud-worker evidence | `V2-024-19-published-catalog-stock-confirmation-read-review.md` |
+| Transaction-bound empty-catalog proof and explicit independent create-new resolver entry point | `V2-024-20-empty-catalog-independent-identity-proof.md` |
 
 ## Final Verification For V2-024 Plan Set
 

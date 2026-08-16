@@ -1,0 +1,103 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-28-scalable-onboarding-transport-integration",
+  "authority": "V2-050 serialized route/OpenAPI/generated client for reviewed V2-025 Plan 14",
+  "base_sha": "499a27993e0fdf374e68173241f0771c9a677623",
+  "plan_path": "docs/plans/V2-013/V2-013-28-scalable-onboarding-decision-integration.md",
+  "production_files": [
+    "services/core/internal/catalogimport/http_runtime.go",
+    "services/core/internal/catalogimport/http_runtime_test.go",
+    "services/core/internal/api/openapi.go",
+    "services/core/internal/api/operator_import_openapi_test.go",
+    "services/core/internal/api/route_record.go",
+    "services/core/internal/httpserver/server.go",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "acceptCleanCatalogImportRowsAsNew public operation",
+      "owner": "V2-050"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-025",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-013",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "499a27993e0fdf374e68173241f0771c9a677623"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 creator and approver host",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [],
+  "gates": {
+    "edit": [
+      {
+        "id": "bulk-onboarding-http-red-green",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/catalogimport ./internal/api ./internal/httpserver -run '^Test.*AcceptCleanCatalogImportRowsAsNew'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "bulk-onboarding-openapi-unit",
+        "kind": "unit",
+        "command": "go -C services/core test -count=1 ./internal/api -run '^Test.*AcceptCleanCatalogImportRowsAsNew'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "bulk-onboarding-http-integration",
+        "kind": "integration",
+        "command": "go -C services/core test -count=1 ./internal/catalogimport ./internal/httpserver -run '^Test.*AcceptCleanCatalogImportRowsAsNew'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "canonical-api-generation",
+        "kind": "generation",
+        "command": "corepack pnpm api:generate"
+      },
+      {
+        "id": "api-drift",
+        "kind": "static",
+        "command": "corepack pnpm api:check-drift --report json --spec V2-050"
+      },
+      {
+        "id": "generated-client-typecheck",
+        "kind": "typecheck",
+        "command": "corepack pnpm --filter @zapna/api-client-ts typecheck"
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 499a27993e0fdf374e68173241f0771c9a677623"
+      }
+    ],
+    "milestone": []
+  }
+}

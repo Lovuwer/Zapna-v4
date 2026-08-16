@@ -169,9 +169,66 @@ All mutating APIs require `Idempotency-Key` and expected version when changing r
 | `/v1/catalog-import/runs/{import_run_id}/validate` | `POST` | Run deterministic validation and preview. |
 | `/v1/catalog-import/runs/{import_run_id}/preview` | `GET` | Fetch preview summary and paged row decisions. |
 | `/v1/catalog-import/rows/{decision_id}` | `POST` | Accept, edit, reject, or hold a row. |
+| `/v1/catalog-import/runs/{import_run_id}/decisions/accept-clean-as-new` | `POST` | In a provably empty catalog scope, explicitly accept every currently clean, history-free held row as an independent new category/product/listing/stock generation under one operator-attested stock observation. |
 | `/v1/catalog-import/runs/{import_run_id}/approve` | `POST` | Approve the current preview hash for apply. |
 | `/v1/catalog-import/runs/{import_run_id}/apply` | `POST` | Apply approved rows to V2-024. |
 | `/v1/catalog-import/runs/{import_run_id}/repair` | `POST` | Mark failed apply for forward repair or rollback-compatible recovery. |
+
+### Explicit bulk onboarding decision
+
+The bulk onboarding route is a bounded initial-catalog form of the existing
+human row-decision and identity-binding workflow. It is not automatic
+acceptance: the operator must invoke it explicitly from a current preview and
+must confirm that every selected row will create four independent identities:
+one category, one product, one listing, and one stock record. The command is
+available only when the V2-024 transaction-bound authority proves the complete
+tenant/store/outlet catalog scope contains zero categories, products, listings,
+and stock records under the same outlet publication lock. It never groups
+category labels or matches an existing entity.
+
+The request binds the exact expected run version and preview hash, and supplies
+an explicit operator-attested stock-count time, timezone, and precision. The
+server fixes the attestation namespace, binds the authenticated actor, derives
+the evidence hash, and records only safe aggregate audit metadata.
+
+The selected row count is bounded to 10,000, below the accepted 50,000-row
+parser ceiling and large enough for the approved 6,300-row fixture. A larger
+selection is rejected before mutation. Persistence uses stable, set-oriented
+batches of at most 512 rows, checks cancellation between batches, and
+recomputes the complete preview exactly once after all selected decisions have
+changed.
+
+Inside one tenant transaction, V2-025 locks the run and current decision
+generation, selects only rows whose current decision is `hold`, whose issue set
+is empty, and whose server-derived candidate is valid, then:
+
+1. normalizes one operator-attested observation and attaches it to every
+   selected stock row;
+2. advances each selected decision to `accept` exactly once;
+3. asks the existing V2-024 catalog identity resolver, using its sealed
+   empty-scope proof, to allocate distinct `create_new` category, product,
+   listing, and stock identities for the selected rows in stable staged-row
+   order;
+4. persists the complete binding/allocation set, recomputes preview,
+   provenance, approved-row, and identity-set hashes, and advances the import
+   run version once;
+5. writes one aggregate audit event and one exact V2-004 stored response before
+   commit.
+
+Rows with any active, inactive, dormant, frozen, or revoked binding/allocation
+history are not bulk-eligible and remain for the row-level path. The command
+refuses stale run/preview coordinates, a future or malformed attestation, a
+non-empty catalog scope, more than 10,000 otherwise eligible rows, any selected
+row with blocking issues, cross-tenant scope, partial identity resolution, or
+an empty selection. Failure rolls back all row decisions, observations,
+bindings, allocations, run state, audit, and idempotency state. Replays return
+the exact stored aggregate response without allocating new identities.
+
+This route is intentionally limited to `create_new` onboarding. It never
+matches an existing identity from item code, barcode, category hint, display
+similarity, parser output, or Gemini output. Existing-identity selection,
+renames, and edited candidates continue through the row-level review and
+identity-binding contracts.
 
 ### Stable Problem Codes
 
@@ -187,6 +244,8 @@ All mutating APIs require `Idempotency-Key` and expected version when changing r
 - `catalog_import.apply_failed`
 - `catalog_import.stock_observation_time_required`
 - `catalog_import.stock_rebase_conflict`
+- `catalog_import.bulk_onboarding_requires_empty_catalog`
+- `catalog_import.bulk_onboarding_limit_exceeded`
 - `catalog_import.feature_disabled`
 
 ## Roles And Capabilities
