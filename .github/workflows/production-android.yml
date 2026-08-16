@@ -150,8 +150,10 @@ jobs:
               > "artifacts/production-apk/$output.signature.txt"
             grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" \
               "artifacts/production-apk/$output.signature.txt"
-            grep -Fq "Signer #1 certificate DN: CN=$ZAPNA_BUILD_CERTIFICATE_CN," \
-              "artifacts/production-apk/$output.signature.txt"
+            local certificate_line
+            certificate_line=$(grep -F "Signer #1 certificate DN:" \
+              "artifacts/production-apk/$output.signature.txt")
+            grep -Fq "CN=$ZAPNA_BUILD_CERTIFICATE_CN" <<< "$certificate_line"
             ! grep -Fq "CN=Android Debug" \
               "artifacts/production-apk/$output.signature.txt"
           }

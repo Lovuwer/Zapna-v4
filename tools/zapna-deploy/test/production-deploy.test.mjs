@@ -123,8 +123,9 @@ test("production APKs build independently with bounded Gradle memory", () => {
   assert.match(productionAndroid, /APK Signature Scheme v2\): true/);
   assert.match(
     productionAndroid,
-    /Signer #1 certificate DN: CN=\$ZAPNA_BUILD_CERTIFICATE_CN,/
+    /certificate_line=\$\(grep -F "Signer #1 certificate DN:"/
   );
+  assert.match(productionAndroid, /CN=\$ZAPNA_BUILD_CERTIFICATE_CN/);
   assert.match(productionAndroid, /! grep -Fq "CN=Android Debug"/);
   assert.match(productionAndroid, /zapna-production-\$\{\{ matrix\.output \}\}-\$\{\{ github\.sha \}\}/);
   assert.doesNotMatch(
