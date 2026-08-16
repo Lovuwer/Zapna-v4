@@ -173,29 +173,27 @@ jobs:
               "apps/$app/android/app/build/outputs/apk/release/app-release.apk" \
               "artifacts/production-apk/$output.apk"
             local apksigner
-            apksigner=$(command -v apksigner || true)
-            if [[ -z "$apksigner" ]]; then
-              apksigner=$(find -L "$ANDROID_HOME/build-tools" -type f -name apksigner -perm -u+x | sort -V | tail -n 1)
-            fi
+            apksigner=$(find -L "$ANDROID_HOME/build-tools" -type f -name apksigner -perm -u+x | sort -V | tail -n 1)
             if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
-              echo "::error::Android apksigner executable was not found"
+              echo "::error::Android SDK apksigner executable was not found"
               return 1
             fi
+            "$apksigner" version
             "$apksigner" verify \
               --verbose \
               --print-certs \
               --min-sdk-version 24 \
               "artifacts/production-apk/$output.apk" \
               > "artifacts/production-apk/$output.signature.txt"
-            grep -E \
-              '^(Verified using v[1234] scheme|Signer #1 certificate (DN|SHA-256 digest):)' \
-              "artifacts/production-apk/$output.signature.txt"
+            cat "artifacts/production-apk/$output.signature.txt"
             grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" \
               "artifacts/production-apk/$output.signature.txt"
-            local certificate_line
-            certificate_line=$(grep -F "Signer #1 certificate DN:" \
-              "artifacts/production-apk/$output.signature.txt")
-            grep -Fq "CN=$ZAPNA_BUILD_CERTIFICATE_CN" <<< "$certificate_line"
+            grep -Fq "CN=$ZAPNA_BUILD_CERTIFICATE_CN" \
+              "artifacts/production-apk/$output.signature.txt"
+            local expected_certificate_digest
+            expected_certificate_digest=$(tr -d ':' <<< "$ZAPNA_BUILD_CERTIFICATE_SHA256")
+            grep -Fqi "$expected_certificate_digest" \
+              "artifacts/production-apk/$output.signature.txt"
             ! grep -Fq "CN=Android Debug" \
               "artifacts/production-apk/$output.signature.txt"
           }
@@ -209,6 +207,16 @@ jobs:
             cd artifacts/production-apk
             sha256sum "$ZAPNA_BUILD_OUTPUT.apk" > "$ZAPNA_BUILD_OUTPUT.apk.sha256"
           )
+
+      - name: Upload APK signature diagnostic
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: zapna-signature-diagnostic-${{ matrix.output }}-${{ github.sha }}
+          path: artifacts/production-apk/*.signature.txt
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 1
 
       - name: Upload production APKs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
