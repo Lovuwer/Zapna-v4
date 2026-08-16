@@ -42,7 +42,7 @@ export function formatGateOutput(gate, checks, options = {}) {
     privacy_classification: options.privacy_classification ?? "internal_operational",
     owner_resolution_pending: checks.some((check) => check.owner_resolution_pending),
     summary,
-    checks: checks.map(({ owner_resolution_pending, ...check }) => check),
+    checks: checks.map(({ owner_resolution_pending: _ownerResolutionPending, ...check }) => check),
   };
 }
 

@@ -156,6 +156,7 @@ jobs:
           name: gate-evidence-${{ matrix.context }}
           path: |
             artifacts/gates/${{ matrix.context }}.json
+            artifacts/gates/repo-toolchain.json
             artifacts/security/**
             docs/release/production-readiness/v2-001/evidence/**
             docs/release/production-readiness/v2-004/evidence/**

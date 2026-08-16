@@ -4,10 +4,21 @@
   "private": true,
   "type": "module",
   "owner": "Platform",
+  "exports": {
+    ".": "./index.mjs"
+  },
   "scripts": {
-    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:lint V2-001-03 Platform",
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:typecheck V2-001-03 Platform",
     "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:test V2-001-03 Platform",
     "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/eslint-config-zapna:build V2-001-03 Platform"
+  },
+  "dependencies": {
+    "@eslint/js": "9.27.0",
+    "globals": "16.2.0",
+    "typescript-eslint": "8.32.1"
+  },
+  "peerDependencies": {
+    "eslint": "9.27.0"
   }
 }

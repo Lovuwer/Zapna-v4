@@ -342,7 +342,9 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	)
 	router.Get("/v1/_meta/routes", withRouteLifecycle(routesRecord, options, func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		defer apiversioning.RecordRouteInventoryLatency("/v1/_meta/routes", time.Since(startedAt))
+		defer func() {
+			apiversioning.RecordRouteInventoryLatency("/v1/_meta/routes", time.Since(startedAt))
+		}()
 		if !enforceRouteRateLimit(w, r, routeLimiter, metaPolicy, clientIP(r.RemoteAddr), routesRecord, options.IdempotencyAuditWriter) {
 			return
 		}
@@ -362,7 +364,9 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	)
 	router.Get("/v1/_meta/api-namespaces", withRouteLifecycle(apiNamespacesRecord, options, func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		defer apiversioning.RecordRouteInventoryLatency("/v1/_meta/api-namespaces", time.Since(startedAt))
+		defer func() {
+			apiversioning.RecordRouteInventoryLatency("/v1/_meta/api-namespaces", time.Since(startedAt))
+		}()
 		if !enforceRouteRateLimit(w, r, routeLimiter, metaPolicy, clientIP(r.RemoteAddr), apiNamespacesRecord, options.IdempotencyAuditWriter) {
 			return
 		}
@@ -1918,7 +1922,9 @@ func valueOrUnknown(value string, fallback string) string {
 func writeRateLimitAudit(r *http.Request, record api.RouteRecord, policy ratelimit.Policy, writer audit.Writer) error {
 	failClosed := rateLimitAuditFailClosed(record, policy)
 	startedAt := time.Now()
-	defer recordStorefrontAuditDuration("rate_limit", time.Since(startedAt))
+	defer func() {
+		recordStorefrontAuditDuration("rate_limit", time.Since(startedAt))
+	}()
 	observability.RecordRuntimeTraceSpan(r.Header.Get(api.TraceparentHeader), "api.audit_write", map[string]string{
 		"request_id":  r.Header.Get(api.RequestIDHeader),
 		"audit_event": "rate_limit.exceeded",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ZAPNA_STEP_UP_ACTIONS_BY_KEY } from "../../../../packages/api-client-ts/src/auth-step-up-actions.ts";
+import { ZAPNA_STEP_UP_ACTIONS_BY_KEY } from "@zapna/api-client-ts/auth-step-up-actions";
 import {
   accessibilityStepUpContract,
   selectReturnedProofMethods,

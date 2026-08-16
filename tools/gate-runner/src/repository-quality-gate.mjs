@@ -1016,7 +1016,7 @@ function normalizeInlineRepositoryTarget(value) {
     .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/:\d+(?:-\d+)?$/, "");
-  if (/\s|[<>{}*\[\]$]|\.\.\./.test(normalized)) return undefined;
+  if (/\s|[<>{}*$]|\[|\]|\.\.\./.test(normalized)) return undefined;
   return /^(?:AGENTS\.md|package\.json|pnpm-(?:lock|workspace)\.yaml|(?:\.github|apps|artifacts|docs|packages|scripts|services|specs|tools)\/[^/].*)$/i.test(
     normalized,
   )

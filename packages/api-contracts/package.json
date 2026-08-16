@@ -5,7 +5,7 @@
   "type": "module",
   "owner": "Backend",
   "scripts": {
-    "lint": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/api-contracts:typecheck V2-001-02 Backend",
     "test": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
     "build": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint"

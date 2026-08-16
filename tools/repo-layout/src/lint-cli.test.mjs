@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { collectRepositoryLintChecks, packageLintInvocation } from "./lint-cli.mjs";
+import { collectWorkspaceProjects } from "./lib.mjs";
 
 async function workspaceFixture(script) {
   const root = await mkdtemp(join(tmpdir(), "zapna-lint-"));
@@ -48,4 +49,32 @@ test("validated package lint invocation is Windows-safe and does not use a shell
     shell: false,
   });
   assert.equal(checks.some((check) => check.code === "V2-001-POLICY-WORKSPACE-LINT" && check.status === "pass"), true);
+});
+
+test("fixture source strings do not create package-coupling findings", async () => {
+  const { root, packageRoot } = await workspaceFixture("eslint . --max-warnings=0 --no-error-on-unmatched-pattern");
+  await mkdir(join(packageRoot, "src"), { recursive: true });
+  await writeFile(
+    join(packageRoot, "src", "fixture.test.mjs"),
+    'const fixture = `import { value } from "@zapna/not-a-real-import";`;\nassert.ok(fixture);\n',
+  );
+
+  const checks = await collectRepositoryLintChecks(root, { runCommand: async () => ({ exitCode: 0, stdout: "", stderr: "" }) });
+  assert.equal(checks.some((check) => check.code === "V2-001-POLICY-IMPORT-COUPLING" && check.status === "fail"), false);
+});
+
+test("committed workspaces use the pinned shared ESLint command", async () => {
+  const root = process.cwd();
+  const manifest = JSON.parse(await import("node:fs/promises").then(({ readFile }) => readFile(join(root, "package.json"), "utf8")));
+  assert.equal(manifest.devDependencies.eslint, "9.27.0");
+  assert.equal(manifest.devDependencies["typescript-eslint"], "8.32.1");
+
+  for (const project of await collectWorkspaceProjects(root)) {
+    const projectManifest = JSON.parse(await import("node:fs/promises").then(({ readFile }) => readFile(join(project.path, "package.json"), "utf8")));
+    assert.equal(
+      projectManifest.scripts.lint,
+      "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
+      `${project.relativePath} must run the shared pinned linter`,
+    );
+  }
 });

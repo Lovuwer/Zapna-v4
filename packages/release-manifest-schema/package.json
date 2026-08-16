@@ -5,7 +5,7 @@
   "type": "module",
   "owner": "Release",
   "scripts": {
-    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:lint V2-001-01 Release",
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:typecheck V2-001-01 Release",
     "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:test V2-001-01 Release",
     "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/release-manifest-schema:build V2-001-01 Release"

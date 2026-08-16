@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import process from "node:process";
-import { formatGateOutput } from "../../../tools/gate-runner/src/lib.mjs";
+import { formatGateOutput } from "@zapna/gate-runner";
 
 const API_CI_PROMOTION_EVIDENCE_PATH = "docs/release/production-readiness/v2-050/evidence/api-ci-promotion.json";
 const scanRoots = [
@@ -201,7 +201,7 @@ function findV2026StepUpActionLiterals(text) {
   const found = [];
   for (const actionKey of v2026StepUpActionKeys) {
     const escaped = actionKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp(`[\"'\`]${escaped}[\"'\`]`).test(text)) {
+    if (new RegExp(`["'\`]${escaped}["'\`]`).test(text)) {
       found.push(actionKey);
     }
   }
@@ -221,7 +221,7 @@ function normalizeV2026LiteralFragments(text) {
 
 function findUnregisteredV2026AuthProblemCodeLiterals(text) {
   const found = [];
-  for (const match of text.matchAll(/[\"'`](auth\.[a-z0-9_.]+|idempotency\.key_reuse)[\"'`]/g)) {
+  for (const match of text.matchAll(/["'`](auth\.[a-z0-9_.]+|idempotency\.key_reuse)["'`]/g)) {
     const code = match[1];
     if (!v2026StableAuthProblemCodes.has(code)) {
       found.push(code);

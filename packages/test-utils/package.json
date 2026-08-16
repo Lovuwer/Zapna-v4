@@ -5,7 +5,7 @@
   "type": "module",
   "owner": "Platform",
   "scripts": {
-    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/test-utils:lint V2-001-03 Platform",
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/test-utils:typecheck V2-001-03 Platform",
     "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/test-utils:test V2-001-03 Platform",
     "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/test-utils:build V2-001-03 Platform"

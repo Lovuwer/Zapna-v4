@@ -45,3 +45,10 @@ test("workflow parser preserves generic and downstream suffixed API contexts", a
     assert.equal(contexts.has(context), true, `${context} must remain emitted`);
   }
 });
+
+test("repo-toolchain subcheck evidence is included in the artifact upload paths", async () => {
+  const workflow = await import("node:fs/promises").then(({ readFile }) => readFile(join(process.cwd(), ".github/workflows/repo-baseline.yml"), "utf8"));
+  const occurrences = workflow.match(/artifacts\/gates\/repo-toolchain\.json/g) ?? [];
+
+  assert.equal(occurrences.length >= 2, true, "toolchain evidence must be produced and uploaded");
+});

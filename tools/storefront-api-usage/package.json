@@ -5,9 +5,12 @@
   "type": "module",
   "owner": "Client Platform",
   "scripts": {
-    "lint": "node src/cli.mjs --report json",
+    "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",
     "typecheck": "node src/cli.mjs --report json",
     "test": "node --test src/*.test.mjs",
     "build": "node src/cli.mjs --report json"
+  },
+  "dependencies": {
+    "@zapna/gate-runner": "workspace:*"
   }
 }

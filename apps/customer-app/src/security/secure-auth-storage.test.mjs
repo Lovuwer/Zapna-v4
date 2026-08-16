@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ZAPNA_STEP_UP_ACTION_KEYS } from "../../../../packages/api-client-ts/src/auth-step-up-actions.ts";
+import { ZAPNA_STEP_UP_ACTION_KEYS } from "@zapna/api-client-ts/auth-step-up-actions";
 import {
   canQueueOfflineHighRiskAction,
   createExpoSecureAuthStorage,

@@ -91,7 +91,7 @@ async function collectImportCouplingChecks(root) {
     ]);
     for (const file of await listFiles(project.path, SOURCE_EXTENSION)) {
       const content = await readFile(file, "utf8");
-      const imports = [...content.matchAll(/(?:from\s*|import\s*\(|require\s*\()\s*["']([^"']+)["']/g)].map((match) => match[1]);
+      const imports = [...content.matchAll(/^\s*(?:import|export)\s+(?:[^;"']*?\s+from\s+)?["']([^"']+)["']/gm)].map((match) => match[1]);
       for (const specifier of imports) {
         const crossWorkspaceRelative = specifier.startsWith(".") && !isWithin(project.path, resolve(dirname(file), specifier));
         const undeclaredWorkspacePackage = specifier.startsWith("@zapna/")

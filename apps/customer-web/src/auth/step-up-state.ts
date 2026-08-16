@@ -1,7 +1,7 @@
 import {
   ZAPNA_STEP_UP_ACTION_KEYS,
   type ZapnaAuthProblemCode
-} from "../../../../packages/api-client-ts/src/auth-step-up-actions.js";
+} from "@zapna/api-client-ts/auth-step-up-actions";
 
 export type ZapnaProofMethod = "otp" | "totp" | "webauthn" | "passkey";
 
