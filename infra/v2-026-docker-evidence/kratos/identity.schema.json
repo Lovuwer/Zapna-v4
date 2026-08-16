@@ -26,9 +26,39 @@
               "via": "email"
             }
           }
+        },
+        "phone": {
+          "type": "string",
+          "format": "tel",
+          "title": "Mobile number",
+          "pattern": "^\\+91[6-9][0-9]{9}$",
+          "ory.sh/kratos": {
+            "credentials": {
+              "password": {
+                "identifier": true
+              },
+              "totp": {
+                "account_name": true
+              },
+              "code": {
+                "identifier": true,
+                "via": "sms"
+              }
+            },
+            "verification": {
+              "via": "sms"
+            }
+          }
         }
       },
-      "required": ["email"],
+      "anyOf": [
+        {
+          "required": ["email"]
+        },
+        {
+          "required": ["phone"]
+        }
+      ],
       "additionalProperties": false
     }
   }

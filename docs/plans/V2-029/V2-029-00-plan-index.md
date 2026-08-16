@@ -80,7 +80,10 @@ These values close underspecified implementation gaps without broadening the nor
 ## Mandatory Completion And Review Protocol
 
 - [ ] Every implementation slice uses `verification-before-completion` and records each command, exit code, summary, and artifact path.
-- [ ] Before dispatching, reviewing, or closing every slice, read and apply `docs/agent-guides/model-orchestration.md`; record the two-field verdict required by the `zapna-slice-review-verdict` skill. GPT-5.6 owns implementation, Luna owns forensic review, and Terra owns architecture/source authority plus the independent readiness decision. A reviewer never approves its own implementation.
+- [ ] Before dispatching, reviewing, or closing every slice, run
+  `pnpm repo:context` and follow its machine-selected route, journey
+  requirement, and independent review decision. A reviewer never approves its
+  own implementation.
 - [x] Plan 01 established the original V2-029 delivery worktree and PR #3. PR #3 merged to `main` at `ab7847b5c0e9926d768c8d34a4aea689a4a452af`; remaining Plans 12, 13, 08, and 09 continue from that merge on the isolated `codex/v2-029-completion` follow-up branch and one new draft PR.
 - [ ] A failed prerequisite, missing Postgres service, missing scanner configuration, unavailable object store, or missing independent approval is recorded as `blocked`, with the exact dependency named.
 - [ ] V2-029 guards are upload-domain policy with the defaults in the spec. They do not use V2-048 rollout, experiment, SDK, or kill-switch surfaces.
@@ -93,9 +96,8 @@ These values close underspecified implementation gaps without broadening the nor
 
 ## Optimized Verification Cadence
 
-This cadence applies to all remaining work and implements the speed rules in
-`docs/agent-guides/model-orchestration.md` without weakening production
-readiness:
+This cadence applies to all remaining work and follows the route and call
+envelope emitted by `pnpm repo:context` without weakening production readiness:
 
 - [ ] Plans 12–16 use focused tests while code changes and affected-package
   gates at their implementation/review checkpoints. They do not start a clean

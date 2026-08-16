@@ -1,0 +1,138 @@
+name: demo-android-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: HTTPS Zapna API origin baked into the demo APKs
+        required: false
+        default: https://api.zapna.in
+        type: string
+      kratos_url:
+        description: HTTPS Kratos public origin baked into the demo APKs
+        required: false
+        default: https://identity.zapna.in
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/demo-android-apk.yml"
+      - "apps/customer-app/**"
+      - "apps/picker-app/**"
+      - "apps/rider-app/**"
+      - "packages/api-client-ts/**"
+      - "packages/ui-rn/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/demo-android-apk.yml"
+      - "apps/customer-app/**"
+      - "apps/picker-app/**"
+      - "apps/rider-app/**"
+      - "packages/api-client-ts/**"
+      - "packages/ui-rn/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: customer-demo-apk
+            package: "@zapna/customer-app"
+            directory: customer-app
+            output: zapna-customer-demo
+          - label: picker-demo-apk
+            package: "@zapna/picker-app"
+            directory: picker-app
+            output: zapna-picker-demo
+          - label: rider-demo-apk
+            package: "@zapna/rider-app"
+            directory: rider-app
+            output: zapna-rider-demo
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_PUBLIC_ZAPNA_API_URL: ${{ inputs.api_url || vars.ZAPNA_DEMO_API_URL || 'https://api.zapna.in' }}
+      EXPO_PUBLIC_KRATOS_URL: ${{ inputs.kratos_url || vars.ZAPNA_DEMO_KRATOS_URL || 'https://identity.zapna.in' }}
+      GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install exact dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Typecheck application
+        run: corepack pnpm --filter "${{ matrix.package }}" typecheck
+
+      - name: Generate native Android project
+        run: >-
+          corepack pnpm --filter "${{ matrix.package }}" exec expo prebuild
+          --platform android
+          --clean
+          --no-install
+
+      - name: Build standalone demo APK
+        working-directory: apps/${{ matrix.directory }}/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace \
+            "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            assembleRelease
+
+      - name: Stage APK and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_apk="apps/${{ matrix.directory }}/android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$source_apk"
+          install -D -m 0644 "$source_apk" "artifacts/demo-apk/${{ matrix.output }}.apk"
+          (
+            cd artifacts/demo-apk
+            sha256sum "${{ matrix.output }}.apk" > "${{ matrix.output }}.apk.sha256"
+          )
+
+      - name: Upload demo APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.output }}
+          path: |
+            artifacts/demo-apk/${{ matrix.output }}.apk
+            artifacts/demo-apk/${{ matrix.output }}.apk.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

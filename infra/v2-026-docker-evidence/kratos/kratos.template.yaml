@@ -12,6 +12,13 @@ serve:
 
 selfservice:
   methods:
+    code:
+      passwordless_enabled: true
+      mfa_enabled: false
+      enabled: true
+      config:
+        lifespan: 10m
+        missing_credential_fallback_enabled: false
     totp:
       config:
         issuer: Zapna Docker Evidence
@@ -26,6 +33,10 @@ selfservice:
       ui_url: http://127.0.0.1:8080/auth/login
     registration:
       ui_url: http://127.0.0.1:8080/auth/registration
+      after:
+        code:
+          hooks:
+            - hook: session
     settings:
       ui_url: http://127.0.0.1:8080/auth/settings
     recovery:
@@ -44,12 +55,27 @@ identity:
 courier:
   smtp:
     connection_uri: smtps://unused:unused@mail.invalid:465/
+  channels:
+    - id: sms
+      type: http
+      request_config:
+        url: __MSG91_BASE_URL__/api/v5/otp
+        method: POST
+        headers:
+          Content-Type: application/x-www-form-urlencoded
+        body: file:///tmp/msg91-login-code.jsonnet
+        auth:
+          type: api_key
+          config:
+            name: authkey
+            value: "__MSG91_AUTH_KEY__"
+            in: header
 
 secrets:
   cookie:
-    - __KRATOS_COOKIE_SECRET__
+    - "__KRATOS_COOKIE_SECRET__"
   cipher:
-    - __KRATOS_CIPHER_SECRET__
+    - "__KRATOS_CIPHER_SECRET__"
 
 hashers:
   algorithm: bcrypt

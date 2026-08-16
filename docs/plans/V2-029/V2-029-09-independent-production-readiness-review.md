@@ -22,7 +22,8 @@
 ## Mandatory Worker Skills
 
 - [ ] Use `verification-before-completion`.
-- [ ] Read and apply `docs/agent-guides/model-orchestration.md` before reviewer dispatch, finding adjudication, and either verdict.
+- [ ] Run `pnpm repo:context --mode review` before reviewer dispatch, finding
+  adjudication, and either verdict.
 - [ ] Use `requesting-code-review` for independent implementation findings.
 - [ ] Use Luna xhigh for bounded forensic implementation/security/evidence reviews and `zapna-slice-review-verdict` as review input.
 - [ ] Use an independent Terra reviewer for the only final `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` decision.

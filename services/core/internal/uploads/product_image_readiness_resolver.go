@@ -24,6 +24,7 @@ const (
 type ProductImageReadinessBatchResult struct {
 	UploadID string
 	Ready    bool
+	Variants []ImageReadinessVariant
 }
 
 type productImageReadinessSource interface {
@@ -92,9 +93,13 @@ func (resolver ProductImageReadinessResolver) ResolveBatch(
 
 	results := make([]ProductImageReadinessBatchResult, 0, len(uploadIDs))
 	for _, uploadID := range uploadIDs {
-		_, err := resolver.resolve(ctx, scope, uploadID)
+		readiness, err := resolver.resolve(ctx, scope, uploadID)
 		if err == nil {
-			results = append(results, ProductImageReadinessBatchResult{UploadID: uploadID, Ready: true})
+			results = append(results, ProductImageReadinessBatchResult{
+				UploadID: uploadID,
+				Ready:    true,
+				Variants: append([]ImageReadinessVariant(nil), readiness.Variants...),
+			})
 			continue
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

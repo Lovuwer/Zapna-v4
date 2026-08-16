@@ -41,16 +41,30 @@ type workflowIdempotency interface {
 }
 
 type PostgresStore struct {
-	database    any
-	idempotency workflowIdempotency
-	audit       *audit.PostgresWriter
-	now         func() time.Time
+	database       any
+	idempotency    workflowIdempotency
+	audit          *audit.PostgresWriter
+	now            func() time.Time
+	approvalPolicy ApprovalPolicy
+}
+
+type ApprovalPolicy struct {
+	AllowCreatorApproval bool
+}
+
+func (policy ApprovalPolicy) allowsApproval(createdByActorID, approvingActorID string) bool {
+	return policy.AllowCreatorApproval || createdByActorID != approvingActorID
 }
 
 func NewPostgresStore(database any) *PostgresStore {
+	return NewPostgresStoreWithApprovalPolicy(database, ApprovalPolicy{})
+}
+
+func NewPostgresStoreWithApprovalPolicy(database any, approvalPolicy ApprovalPolicy) *PostgresStore {
 	return &PostgresStore{
 		database: database, idempotency: idempotency.NewPostgresStore(database),
 		audit: audit.NewPostgresWriter(database), now: func() time.Time { return time.Now().UTC() },
+		approvalPolicy: approvalPolicy,
 	}
 }
 
@@ -1427,7 +1441,7 @@ func (store *PostgresStore) Approve(
 		if err != nil {
 			return err
 		}
-		if run.CreatedByActorID == scope.ActorID {
+		if !store.approvalPolicy.allowsApproval(run.CreatedByActorID, scope.ActorID) {
 			return approvalProblem()
 		}
 		lockedRows, err := tx.Query(ctx, `
@@ -2272,6 +2286,10 @@ func trustedProfilePreviewRow(
 	profile mapping.ActiveProfileCoordinate,
 	sourceValues map[string]string,
 ) (PreviewRow, error) {
+	catalogKind, ok := catalogKindForImportKind(profile.ImportKind)
+	if !ok {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
 	fields := make(map[CandidateField]string, len(profile.FieldMap))
 	for target, sourceRef := range profile.FieldMap {
 		candidateField, ok := candidateFieldForMappingTarget(target)
@@ -2284,13 +2302,27 @@ func trustedProfilePreviewRow(
 		}
 		normalizedValue, err := normalizeProfileSourceValue(candidateField, value)
 		if err != nil {
+			allowed, allowErr := parserErrorAllowsOmittedMappedValue(row, candidateField, sourceRef)
+			if allowErr != nil {
+				return PreviewRow{}, allowErr
+			}
+			if allowed {
+				continue
+			}
 			return PreviewRow{}, mappingProfileRequiredProblem()
 		}
+		if candidateField == CandidateFieldStockQuantity &&
+			catalogKind == catalog.CatalogKindPackaged &&
+			!strings.HasSuffix(normalizedValue, ".000") {
+			allowed, allowErr := parserErrorAllowsOmittedMappedValue(row, candidateField, sourceRef)
+			if allowErr != nil {
+				return PreviewRow{}, allowErr
+			}
+			if allowed {
+				continue
+			}
+		}
 		fields[candidateField] = normalizedValue
-	}
-	catalogKind, ok := catalogKindForImportKind(profile.ImportKind)
-	if !ok {
-		return PreviewRow{}, mappingProfileRequiredProblem()
 	}
 	// Catalog kind is derived from the server-stored parse import kind. It is
 	// never read from profile source values or accepted from the caller.
@@ -2300,6 +2332,52 @@ func trustedProfilePreviewRow(
 		return PreviewRow{}, mappingProfileRequiredProblem()
 	}
 	return trustedPreviewRowFromCandidate(ctx, tx, ids, row, candidate)
+}
+
+func parserErrorAllowsOmittedMappedValue(
+	row db.ListImportStagedRowsSafeRow,
+	field CandidateField,
+	sourceRef string,
+) (bool, error) {
+	if row.RowState != string(importparser.RowStateParserError) {
+		return false, nil
+	}
+	var allowedCodes map[string]struct{}
+	switch field {
+	case CandidateFieldSellingPricePaise, CandidateFieldMRPPaise:
+		allowedCodes = map[string]struct{}{
+			"import_parser." + string(importparser.ErrorReasonInvalidMoney): {},
+		}
+	case CandidateFieldStockQuantity:
+		allowedCodes = map[string]struct{}{
+			"import_parser." + string(importparser.ErrorReasonInvalidQuantity):           {},
+			"import_parser." + string(importparser.ErrorReasonWholePackQuantityRequired): {},
+		}
+	default:
+		return false, nil
+	}
+	columnIndex, err := strconv.ParseUint(strings.TrimPrefix(sourceRef, "column:"), 10, 32)
+	if err != nil || columnIndex == 0 {
+		return false, mappingProfileRequiredProblem()
+	}
+	expectedFieldPath := fmt.Sprintf("raw_values[%d]", columnIndex-1)
+	var parserErrors []importparser.SafeParserError
+	decoder := json.NewDecoder(bytes.NewReader(row.ParserErrorsJson))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&parserErrors); err != nil {
+		return false, mappingProfileRequiredProblem()
+	}
+	var trailing struct{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return false, mappingProfileRequiredProblem()
+	}
+	for _, parserError := range parserErrors {
+		if _, allowed := allowedCodes[parserError.Code]; allowed &&
+			parserError.FieldPath == expectedFieldPath {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func normalizeProfileSourceValue(field CandidateField, value string) (string, error) {

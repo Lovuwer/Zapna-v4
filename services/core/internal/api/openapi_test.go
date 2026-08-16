@@ -745,6 +745,34 @@ func TestOpenAPIAuthStepUpChallengeAcceptsResourceExpectedVersion(t *testing.T) 
 	}
 }
 
+func TestOpenAPICatalogIdentityCreateNewAcceptsZeroExpectedVersion(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogIdentityEntityRequest"].(map[string]any)
+	properties := requestSchema["properties"].(map[string]any)
+	expectedVersion, ok := properties["expected_version"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected_version schema = %#v, want required identity version", properties["expected_version"])
+	}
+	if expectedVersion["type"] != "integer" || expectedVersion["minimum"] != float64(0) {
+		t.Fatalf("expected_version schema = %#v, want integer minimum 0 for create_new", expectedVersion)
+	}
+	required := false
+	for _, field := range requestSchema["required"].([]any) {
+		if field == "expected_version" {
+			required = true
+			break
+		}
+	}
+	if !required {
+		t.Fatal("expected_version must remain explicit for both existing and create_new identities")
+	}
+}
+
 func TestOpenAPIAuthSupportRecoveryRiskUnlockRequestIsConstrained(t *testing.T) {
 	doc, err := BuildOpenAPIDocument(testBuildInfo())
 	if err != nil {
@@ -906,6 +934,9 @@ func TestOpenAPICatalogReadContract(t *testing.T) {
 	}
 	product := schemas["CatalogListingProductResponse"].(map[string]any)
 	productProps := product["properties"].(map[string]any)
+	if _, ok := productProps["primary_image_ref"]; !ok {
+		t.Fatalf("catalog product schema missing safe primary_image_ref: %#v", productProps)
+	}
 	for _, forbidden := range []string{"barcode", "local_sku", "object_key", "signed_url"} {
 		if _, ok := productProps[forbidden]; ok {
 			t.Fatalf("catalog product schema leaked forbidden field %s in %#v", forbidden, productProps)
@@ -918,6 +949,12 @@ func TestOpenAPICatalogReadContract(t *testing.T) {
 	}
 	if _, ok := priceProps["selling_price_paise"]; !ok {
 		t.Fatalf("catalog price schema missing selling_price_paise: %#v", priceProps)
+	}
+	if _, ok := priceProps["display_mrp"]; !ok {
+		t.Fatalf("catalog price schema missing display_mrp: %#v", priceProps)
+	}
+	if _, ok := priceProps["display_selling_price"]; !ok {
+		t.Fatalf("catalog price schema missing display_selling_price: %#v", priceProps)
 	}
 	stock := schemas["CatalogListingStockResponse"].(map[string]any)
 	stockProps := stock["properties"].(map[string]any)

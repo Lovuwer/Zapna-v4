@@ -106,6 +106,55 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	}
 }
 
+func TestPostgresStoreUsesAuditedPlatformContextForPublicRouteRecords(t *testing.T) {
+	ctx := context.Background()
+	pool := openIdempotencyDatabase(t, ctx)
+	store := NewPostgresStore(pool)
+	scope := "test.idempotency.platform." + time.Now().UTC().Format("20060102T150405.000000000")
+	key := "idem-platform-owner-start"
+	requestHash := "sha256:" + strings.Repeat("a", 64)
+	requestID := "33333333-3333-4333-8333-333333333335"
+
+	started, err := store.Begin(ctx, Record{
+		TenantID:    db.PlatformTenantID,
+		Scope:       scope,
+		Key:         key,
+		RequestHash: requestHash,
+		ActorType:   "anonymous",
+		ActorID:     "anonymous-auth-client",
+		RequestID:   requestID,
+		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("begin platform idempotency record: %v", err)
+	}
+	if started.Outcome != BeginStarted {
+		t.Fatalf("begin platform outcome = %q, want %q", started.Outcome, BeginStarted)
+	}
+
+	response := []byte(`{"state":"otp_sent"}`)
+	if err := store.CompleteInProgressCAS(
+		ctx,
+		db.PlatformTenantID,
+		scope,
+		key,
+		requestHash,
+		requestID,
+		http.StatusAccepted,
+		response,
+	); err != nil {
+		t.Fatalf("complete platform idempotency record: %v", err)
+	}
+
+	replay, err := store.LoadStoredReplay(ctx, db.PlatformTenantID, scope, key, requestHash)
+	if err != nil {
+		t.Fatalf("load platform idempotency replay: %v", err)
+	}
+	if replay.ResponseStatus != http.StatusAccepted || !bytes.Equal(replay.ResponseBody, response) {
+		t.Fatalf("platform replay status/body = %d/%s, want %d/%s", replay.ResponseStatus, replay.ResponseBody, http.StatusAccepted, response)
+	}
+}
+
 func TestPostgresBeginPreservesExpiredRecordsOnRetentionHold(t *testing.T) {
 	ctx := context.Background()
 	pool := openIdempotencyDatabase(t, ctx)

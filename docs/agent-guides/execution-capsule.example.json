@@ -1,5 +1,5 @@
 {
-  "schema_version": "execution-capsule.v1",
+  "schema_version": "execution-capsule.v2",
   "spec_id": "V2-900",
   "capsule_id": "V2-900-example",
   "authority": "Example",
@@ -25,6 +25,28 @@
       "tier": "milestone"
     }
   ],
+  "context": {
+    "repo_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "catalog_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "intent": "Extend the catalog import approval workflow.",
+    "selected_modules": [
+      "core.catalog-import"
+    ]
+  },
+  "module_decisions": [
+    {
+      "capability": "catalog.import-approval",
+      "action": "extend",
+      "module_id": "core.catalog-import",
+      "rationale": "The catalog identifies the existing approval workflow and its supported entry point."
+    }
+  ],
+  "discovery_evidence": {
+    "context_tokens": 420,
+    "candidate_count": 2,
+    "selected_candidate_rank": 1,
+    "commands_before_relevant_file": 1
+  },
   "gates": {
     "edit": [
       {

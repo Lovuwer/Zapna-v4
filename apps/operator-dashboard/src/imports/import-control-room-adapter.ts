@@ -56,7 +56,7 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
     try {
       if (!options.sourceTransfer) throw new Error("source_transfer_required");
       await options.sourceTransfer(response.data.transfer, input.source, { sizeBytes: input.sizeBytes, contentType: input.contentType, sha256: input.contentSha256, signal: input.signal });
-      const finalized = await api.finalizeUpload({ uploadId: response.data.upload_id, idempotencyKey: input.idempotencyKey, signal: input.signal });
+      const finalized = await api.finalizeUpload({ uploadId: response.data.upload_id, scope, idempotencyKey: input.idempotencyKey, signal: input.signal });
       if (!finalized.ok) return result(finalized, () => { throw new Error(finalized.error.code); });
       return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.state, finalized.data.scan_state, finalized.data.processing_state) }, serverVersion: 0 };
     } catch (error) {
@@ -73,7 +73,7 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
       return { ok: false, problem: { code: error instanceof Error ? error.message : "upload.transfer_failed", title: "The file could not be transferred.", retryable: true } };
     }
   };
-  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
+  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
   adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
   adapter.createParseRun = async (input) => parseRunResult(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }));
   adapter.readParseRunSummary = async (input) => parseRunResult(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }));

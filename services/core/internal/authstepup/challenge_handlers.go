@@ -109,6 +109,7 @@ func populateStepUpChallengeVerifyHTTPFacts(r *http.Request, request *StepUpChal
 	request.ClientOperationID = r.Header.Get("X-Client-Operation-ID")
 	request.IdempotencyKey = idempotencyKey
 	request.RawSessionEvidence = currentSessionEvidence(r)
+	request.DeviceBindingProof = strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof"))
 	request.WebSocketCredential = strings.TrimSpace(request.RawSessionEvidence) == "" && websocketCredentialPresent(r)
 }
 
@@ -145,7 +146,11 @@ func writeStepUpChallengeProblem(w http.ResponseWriter, r *http.Request, err err
 		_, _ = w.Write(replayBody)
 		return
 	}
-	problem := api.NewProblem(problemInfo.Code, requestIDFromHTTP(r), nil, stepUpChallengeProblemMeta(problemInfo))
+	meta := stepUpChallengeProblemMeta(problemInfo)
+	if problemInfo.Code == "request.validation_failed" {
+		meta = api.SafeValidationMetaFromMap(meta)
+	}
+	problem := api.NewProblem(problemInfo.Code, requestIDFromHTTP(r), nil, meta)
 	apiversioning.ApplyProblemHeaders(w.Header(), problem.RequestID)
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)

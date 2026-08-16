@@ -2,6 +2,7 @@ package commercialconfig
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -18,7 +19,7 @@ import (
 func TestActivationBeginOutcomesUseExactOrderAndSkipProductSQL(t *testing.T) {
 	command := activationTestCommand()
 	authorization := activationTestAuthorization(t, command.Scope, command.ExpectedVersion, true)
-	replayBody := []byte(`{"minimum_order_subtotal_paise":10000,"delivery_fee_paise":500,"free_delivery_subtotal_threshold_paise":20000,"version":1}`)
+	replayBody := []byte(`{"data":{"minimum_order_subtotal_paise":10000,"delivery_fee_paise":500,"free_delivery_subtotal_threshold_paise":20000,"version":1},"meta":{"request_id":"11111111-1111-4111-8111-111111111111","served_at":"2026-08-15T00:00:00Z","api_version":"v1","schema_version":"1.0.0"}}`)
 	tests := []struct {
 		name         string
 		outcome      string
@@ -103,6 +104,25 @@ func TestActivationStartedLocksReadsInsertsAuditsAndCompletesExactlyOnce(t *test
 	}
 	if result.Facts.Version != 1 || result.Status != 200 || result.Replayed {
 		t.Fatalf("result = %#v, want fresh version 1", result)
+	}
+	var envelope struct {
+		Data commercialConfigurationActivationResponse `json:"data"`
+		Meta struct {
+			RequestID     string `json:"request_id"`
+			ServedAt      string `json:"served_at"`
+			APIVersion    string `json:"api_version"`
+			SchemaVersion string `json:"schema_version"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(result.Body, &envelope); err != nil {
+		t.Fatalf("response body is not JSON: %v", err)
+	}
+	if envelope.Data.Version != 1 ||
+		envelope.Meta.RequestID != command.RequestID ||
+		envelope.Meta.ServedAt == "" ||
+		envelope.Meta.APIVersion != "v1" ||
+		envelope.Meta.SchemaVersion != "1.0.0" {
+		t.Fatalf("response envelope = %#v, want published activation envelope", envelope)
 	}
 	if tx.commitCount != 1 || tx.rollbackCount != 0 {
 		t.Fatalf("commit/rollback = %d/%d, want 1/0", tx.commitCount, tx.rollbackCount)

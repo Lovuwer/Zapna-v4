@@ -178,6 +178,15 @@ func TestProductImageReadinessResolverBatchIsBoundedOrderedAndNonRevealing(t *te
 		results[2].UploadID != secondID || results[2].Ready {
 		t.Fatalf("ordered batch results = %#v", results)
 	}
+	if len(results[0].Variants) != 3 ||
+		results[0].Variants[0].Name != VariantThumbnail ||
+		results[0].Variants[1].Name != VariantListing ||
+		results[0].Variants[2].Name != VariantDetail {
+		t.Fatalf("ready batch result variants = %#v, want canonical image variants", results[0].Variants)
+	}
+	if len(results[1].Variants) != 0 || len(results[2].Variants) != 0 {
+		t.Fatalf("unavailable batch results leaked variants: %#v / %#v", results[1], results[2])
+	}
 	if results[1].Ready != results[2].Ready {
 		t.Fatalf("unavailable results revealed distinct state: %#v / %#v", results[1], results[2])
 	}

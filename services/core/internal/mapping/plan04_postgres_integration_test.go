@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -292,6 +293,42 @@ func TestV2035Plan04PostgresRollbackInjectionLeavesNoResidue(t *testing.T) {
 
 func TestV2035Plan04PostgresBarrierControlledConcurrentContenders(t *testing.T) {
 	exercisePlan04ConcurrentInvariants(t)
+}
+
+func TestV2035MappingProfileTargetSourceResolvesTenantBoundChallenge(t *testing.T) {
+	state := newPlan04LiveState(t, "v2035-profile-target-challenge")
+	reviewAllPlan04Suggestions(t, state)
+	profile := createPlan04Profile(
+		t,
+		state.ctx,
+		state.store,
+		state.request,
+		state.run.MappingRunID,
+		"plan04-profile-target",
+	).Profile
+	source := NewMappingProfileTargetSource(state.store)
+	ctx := authstepup.ContextWithTargetLookup(state.ctx, authstepup.TargetLookupContext{
+		RequestID:          state.request.RequestID,
+		ActorID:            state.request.ActorID,
+		ActorType:          authstepup.ActorTypeTenantMember,
+		TenantID:           state.request.Scope.TenantID,
+		CandidateTenantIDs: []string{state.request.Scope.TenantID},
+	})
+
+	target, err := source.LoadStepUpResourceTarget(
+		ctx,
+		MappingProfileTargetType,
+		profile.MappingProfileID,
+	)
+	if err != nil {
+		t.Fatalf("load tenant-bound challenge target: %v", err)
+	}
+	if !target.Exists || target.TargetID != profile.MappingProfileID ||
+		target.TenantID != state.request.Scope.TenantID ||
+		target.AuthoritativeVersion == nil ||
+		*target.AuthoritativeVersion != uint64(profile.StateVersion) {
+		t.Fatalf("tenant-bound challenge target = %#v", target)
+	}
 }
 
 type plan04LiveState struct {

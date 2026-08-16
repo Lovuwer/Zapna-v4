@@ -135,6 +135,50 @@ test("keeps ordinary public traffic non-cacheable and cannot address storage", a
   assert.doesNotMatch(config + common, /seaweed|s3[_-]?(?:credential|key)|object[_-]?key|\/raw\/|finali[sz]ed/i);
 });
 
+test("allows only the catalog validation route to carry the bounded golden workbook payload", async () => {
+  const config = await source("nginx.conf");
+  const start = config.indexOf('location ~ "^/v1/catalog-import/runs/');
+  const validation = config.slice(start, config.indexOf("location /", start));
+
+  assert.ok(start >= 0, "catalog validation body-size location must exist");
+  assert.match(validation, /\[0-9a-f\]\{8\}/);
+  assert.match(validation, /\/validate\$"\s*\{/);
+  assert.match(validation, /limit_except POST \{ deny all; \}/);
+  assert.match(validation, /client_max_body_size 8m;/);
+  assert.match(validation, /proxy_cache off;/);
+  assert.match(validation, /proxy_pass http:\/\/zapna_core_public;/);
+  assert.equal((config.match(/client_max_body_size 8m;/g) ?? []).length, 1);
+});
+
+test("streams only signed bucket POSTs to the pinned storage ingress without browser authority", async () => {
+  const config = await source("nginx.conf");
+  const start = config.indexOf("location = /zapna-private-uploads");
+  const storage = config.slice(start, config.indexOf("location ^~ /schemas/", start));
+
+  assert.ok(start >= 0, "public signed-upload location must exist");
+  assert.match(config, /upstream zapna_storage_ingress\s*\{[^}]*server storage-ingress:8333;/s);
+  assert.match(config, /limit_req_zone \$binary_remote_addr zone=v2_029_upload_clients:10m rate=2r\/s;/);
+  assert.match(config, /limit_conn_zone \$binary_remote_addr zone=v2_029_upload_connections:10m;/);
+  assert.match(storage, /limit_except POST \{ deny all; \}/);
+  assert.match(storage, /limit_req zone=v2_029_upload_clients burst=4 nodelay;/);
+  assert.match(storage, /limit_req_status 429;/);
+  assert.match(storage, /limit_conn v2_029_upload_connections 2;/);
+  assert.match(storage, /limit_conn_status 429;/);
+  assert.match(storage, /client_max_body_size 16m;/);
+  assert.match(storage, /client_body_timeout 2m;/);
+  assert.match(storage, /proxy_request_buffering off;/);
+  assert.match(storage, /proxy_buffering off;/);
+  assert.match(storage, /proxy_pass https:\/\/zapna_storage_ingress\/zapna-private-uploads;/);
+  assert.match(storage, /proxy_ssl_verify on;/);
+  assert.match(storage, /proxy_ssl_name storage-ingress;/);
+  assert.match(storage, /proxy_ssl_trusted_certificate \/run\/secrets\/internal_ca_cert;/);
+  assert.match(storage, /proxy_set_header Host storage-ingress:8333;/);
+  for (const header of ["Cookie", "Authorization", "X-Device-Binding-Proof", "X-Zapna-Tenant-ID", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID", "X-Zapna-Support-Case-ID"]) {
+    assert.match(storage, new RegExp(`proxy_set_header ${header} "";`));
+  }
+  assert.doesNotMatch(storage, /proxy_pass_request_headers off;/);
+});
+
 test("launcher renders the one bearer secret into tmpfs without cache controls or logging it", async () => {
   const launcher = await source("run-cache.sh");
   assert.match(launcher, /^#!\/bin\/sh\nset -eu/m);
@@ -160,7 +204,10 @@ test("runtime renderer writes the active prefixed policy and rejects unsafe publ
   assert.equal(prefixed.status, 0, prefixed.stderr);
   const rendered = await readFile(prefixedTarget, "utf8");
   assert.match(rendered, /location ~ "\^\/assets\/variants\/staging\/\(\[0-9a-f\]\{64\}\)\$"\s*\{/);
+  assert.match(rendered, /location = \/assets\/zapna-private-uploads\s*\{/);
+  assert.match(rendered, /proxy_pass https:\/\/zapna_storage_ingress\/zapna-private-uploads;/);
   assert.doesNotMatch(rendered, /location ~ "\^\/variants\/staging/);
+  assert.doesNotMatch(rendered, /location = \/zapna-private-uploads/);
 
   const rejectedTarget = join(root, "rejected.conf");
   const rejected = spawnSync("sh", [shellPath(renderer), "https://images.example.test/assets?token=secret", shellPath(template), shellPath(rejectedTarget)], { encoding: "utf8" });

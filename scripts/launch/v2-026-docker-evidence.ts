@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const defaultRunID = () => `v2-026-docker-${new Date().toISOString().replace(/[^0-9TZ]/g, "").toLowerCase()}`;
+const dockerEvidenceTLSValidityDays = "14";
 
 const stackServices = [
   "postgres",
@@ -124,6 +125,9 @@ export function createV2026DockerEvidenceEnv({
     `ZAPNA_V2026_KRATOS_PASSWORD=${token(24)}`,
     `ZAPNA_V2026_KRATOS_COOKIE_SECRET=${kratosCookieSecret}`,
     `ZAPNA_V2026_KRATOS_CIPHER_SECRET=${kratosCipherSecret}`,
+    "ZAPNA_V2026_KRATOS_MSG91_BASE_URL=https://control.msg91.com",
+    `ZAPNA_V2026_KRATOS_MSG91_AUTH_KEY=${token(24)}`,
+    `ZAPNA_V2026_KRATOS_MSG91_TEMPLATE_ID=${token(16)}`,
     `ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256=${sha256(adminBearer)}`,
     `ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN=${token(24)}`,
     `ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET=${authHmac}`,
@@ -166,7 +170,7 @@ export function createV2026DockerEvidenceTLS(tlsDir) {
       "-keyout", caKey,
       "-out", caCertificate,
       "-subj", "/CN=Zapna V2-026 Disposable Test CA",
-      "-days", "1",
+      "-days", dockerEvidenceTLSValidityDays,
       "-addext", "basicConstraints=critical,CA:TRUE",
       "-addext", "keyUsage=critical,keyCertSign,cRLSign",
     ]);
@@ -184,7 +188,7 @@ export function createV2026DockerEvidenceTLS(tlsDir) {
       "-CAkey", caKey,
       "-CAcreateserial",
       "-out", serverCertificate,
-      "-days", "1",
+      "-days", dockerEvidenceTLSValidityDays,
       "-extfile", serverExtensions,
     ]);
     chmodSync(caKey, 0o600);

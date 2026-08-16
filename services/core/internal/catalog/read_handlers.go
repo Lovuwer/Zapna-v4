@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -228,11 +229,12 @@ func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.R
 	}
 
 	var listings []coredb.PublishedCatalogListing
+	var primaryImageRefs map[string]string
 	var lastScanned coredb.PublishedCatalogListing
 	var hasMore bool
 	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
 		var err error
-		listings, lastScanned, hasMore, err = h.scanPublishedListings(ctx, queries, scope, params, limit)
+		listings, primaryImageRefs, lastScanned, hasMore, err = h.scanPublishedListings(ctx, queries, scope, params, limit)
 		return err
 	})
 	if err != nil {
@@ -249,7 +251,7 @@ func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.R
 	}
 	response := CatalogListingListEnvelope{
 		Data: CatalogListingListResponse{
-			Listings: listingSummaries(listings),
+			Listings: listingSummaries(listings, primaryImageRefs),
 			Page: CatalogPageMetadata{
 				Limit:      limit,
 				NextCursor: nextCursor,
@@ -283,6 +285,7 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		ListingID: listingID,
 	}
 	var listing coredb.PublishedCatalogListing
+	var imageReadiness ImageReadiness
 	var missReason ListingReadMissReason
 	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
 		var err error
@@ -297,7 +300,9 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		if err != nil {
 			return err
 		}
-		if !publishedListingReady(ctx, queries, scope, listing, ImageReadinessPurposeCustomerDetail) {
+		var ready bool
+		imageReadiness, ready = publishedListingReady(ctx, queries, scope, listing, ImageReadinessPurposeCustomerDetail)
+		if !ready {
 			missReason = ListingReadMissNotFound
 		}
 		return nil
@@ -315,7 +320,7 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		return
 	}
 	response := CatalogListingDetailEnvelope{
-		Data: CatalogListingDetailResponse{Listing: listingDetail(listing)},
+		Data: CatalogListingDetailResponse{Listing: listingDetail(listing, imageReadiness.PrimaryImageRef)},
 		Meta: catalogResponseMeta(w, r, h.config.Now()),
 	}
 	writeCatalogJSON(w, r, http.StatusOK, response)
@@ -327,12 +332,13 @@ func (h publishedReadHTTPHandler) scanPublishedListings(
 	scope PublishedReadScope,
 	params coredb.ListPublishedListingsParams,
 	limit int,
-) ([]coredb.PublishedCatalogListing, coredb.PublishedCatalogListing, bool, error) {
+) ([]coredb.PublishedCatalogListing, map[string]string, coredb.PublishedCatalogListing, bool, error) {
 	budget := h.config.ListingScanBudget
 	if budget <= 0 || budget > catalogListingDefaultScanBudget {
 		budget = catalogListingDefaultScanBudget
 	}
 	result := make([]coredb.PublishedCatalogListing, 0, limit)
+	primaryImageRefs := make(map[string]string, limit)
 	var lastScanned coredb.PublishedCatalogListing
 	scanned := 0
 	for scanned < budget {
@@ -343,7 +349,7 @@ func (h publishedReadHTTPHandler) scanPublishedListings(
 		params.LimitCount = catalogPageLimitCount(batchLimit, catalogListingMaxLimit)
 		rows, err := queries.ListPublishedListings(ctx, params)
 		if err != nil {
-			return nil, coredb.PublishedCatalogListing{}, false, err
+			return nil, nil, coredb.PublishedCatalogListing{}, false, err
 		}
 		maxRows := batchLimit + 1
 		if len(rows) > maxRows {
@@ -355,27 +361,28 @@ func (h publishedReadHTTPHandler) scanPublishedListings(
 			candidates = rows[:batchLimit]
 		}
 		if len(candidates) == 0 {
-			return result, lastScanned, false, nil
+			return result, primaryImageRefs, lastScanned, false, nil
 		}
-		eligible := publishedListingReadinessBatch(ctx, queries, scope, candidates, ImageReadinessPurposeCustomerList)
+		readiness := publishedListingReadinessBatch(ctx, queries, scope, candidates, ImageReadinessPurposeCustomerList)
 		for index, candidate := range candidates {
 			lastScanned = candidate
 			scanned++
-			if eligible[index] {
+			if readiness[index].Ready && readiness[index].PrimaryImageRef != "" {
 				result = append(result, candidate)
+				primaryImageRefs[candidate.ListingID] = readiness[index].PrimaryImageRef
 				if len(result) == limit {
-					return result, lastScanned, index+1 < len(candidates) || hasSentinel, nil
+					return result, primaryImageRefs, lastScanned, index+1 < len(candidates) || hasSentinel, nil
 				}
 			}
 		}
 		if !hasSentinel {
-			return result, lastScanned, false, nil
+			return result, primaryImageRefs, lastScanned, false, nil
 		}
 		params.AfterCategorySortOrder = sql.NullInt32{Int32: lastScanned.CategorySortOrder, Valid: true}
 		params.AfterProductDisplayName = lastScanned.ProductDisplayName
 		params.AfterListingID = lastScanned.ListingID
 	}
-	return result, lastScanned, true, nil
+	return result, primaryImageRefs, lastScanned, true, nil
 }
 
 func publishedListingReadinessBatch(
@@ -384,8 +391,8 @@ func publishedListingReadinessBatch(
 	scope PublishedReadScope,
 	rows []coredb.PublishedCatalogListing,
 	purpose ImageReadinessPurpose,
-) []bool {
-	eligible := make([]bool, len(rows))
+) []ImageReadiness {
+	eligible := make([]ImageReadiness, len(rows))
 	fixtures := make([]CatalogFixture, len(rows))
 	uploadIDs := make([]string, 0, len(rows))
 	for index, row := range rows {
@@ -416,10 +423,12 @@ func publishedListingReadinessBatch(
 		if !ok {
 			continue
 		}
-		eligible[index] = ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+		if decision.PrimaryImageRef != "" && ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
 			Fixture:        fixture,
 			ImageReadiness: decision,
-		}).OK()
+		}).OK() {
+			eligible[index] = decision
+		}
 	}
 	return eligible
 }
@@ -430,10 +439,10 @@ func publishedListingReady(
 	scope PublishedReadScope,
 	row coredb.PublishedCatalogListing,
 	purpose ImageReadinessPurpose,
-) bool {
+) (ImageReadiness, bool) {
 	fixture := publishedListingFixture(row)
 	if !listingRowPublishedInScope(row, scope) || !ValidatePublishedReadEligibility(fixture).OK() {
-		return false
+		return ImageReadiness{}, false
 	}
 	readiness, err := queries.ResolveProductImageReadiness(
 		ctx,
@@ -442,9 +451,9 @@ func publishedListingReady(
 		purpose,
 	)
 	if err != nil {
-		return false
+		return ImageReadiness{}, false
 	}
-	return ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+	return readiness, readiness.PrimaryImageRef != "" && ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
 		Fixture:        fixture,
 		ImageReadiness: readiness,
 	}).OK()
@@ -627,32 +636,35 @@ func listingRowPublishedInScope(row coredb.PublishedCatalogListing, scope Publis
 		row.ListingStatus == "published"
 }
 
-func listingSummaries(rows []coredb.PublishedCatalogListing) []CatalogListingSummary {
+func listingSummaries(rows []coredb.PublishedCatalogListing, primaryImageRefs map[string]string) []CatalogListingSummary {
 	result := make([]CatalogListingSummary, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, listingSummary(row))
+		result = append(result, listingSummary(row, primaryImageRefs[row.ListingID]))
 	}
 	return result
 }
 
-func listingSummary(row coredb.PublishedCatalogListing) CatalogListingSummary {
+func listingSummary(row coredb.PublishedCatalogListing, primaryImageRef string) CatalogListingSummary {
 	return CatalogListingSummary{
 		ListingID: row.ListingID,
 		Product: CatalogListingProductResponse{
-			ProductID:     row.ProductID,
-			DisplayName:   row.ProductDisplayName,
-			Brand:         nullableString(row.Brand),
-			PackSize:      row.PackSize,
-			UnitOfMeasure: row.UnitOfMeasure,
-			ImageUploadID: nullableString(row.ImageUploadID),
+			ProductID:       row.ProductID,
+			DisplayName:     row.ProductDisplayName,
+			Brand:           nullableString(row.Brand),
+			PackSize:        row.PackSize,
+			UnitOfMeasure:   row.UnitOfMeasure,
+			ImageUploadID:   nullableString(row.ImageUploadID),
+			PrimaryImageRef: primaryImageRef,
 		},
 		Category: CatalogListingCategoryResponse{
 			CategoryID:  row.CategoryID,
 			DisplayName: row.CategoryDisplayName,
 		},
 		Price: CatalogListingPriceResponse{
-			MRPPaise:          nullableInt32(row.MRPpaise),
-			SellingPricePaise: nullableInt32(row.SellingPricePaise),
+			MRPPaise:            nullableInt32(row.MRPpaise),
+			SellingPricePaise:   nullableInt32(row.SellingPricePaise),
+			DisplayMRP:          displayCatalogINR(row.MRPpaise),
+			DisplaySellingPrice: displayCatalogINR(row.SellingPricePaise),
 		},
 		Stock:          stockResponse(row),
 		IsOrderable:    row.IsOrderable,
@@ -660,9 +672,16 @@ func listingSummary(row coredb.PublishedCatalogListing) CatalogListingSummary {
 	}
 }
 
-func listingDetail(row coredb.PublishedCatalogListing) CatalogListingDetail {
+func displayCatalogINR(value sql.NullInt32) string {
+	if !value.Valid || value.Int32 < 0 {
+		return ""
+	}
+	return fmt.Sprintf("₹%d.%02d", value.Int32/100, value.Int32%100)
+}
+
+func listingDetail(row coredb.PublishedCatalogListing, primaryImageRef string) CatalogListingDetail {
 	return CatalogListingDetail{
-		CatalogListingSummary: listingSummary(row),
+		CatalogListingSummary: listingSummary(row, primaryImageRef),
 		SourceRefs:            sourceRefs(row),
 	}
 }

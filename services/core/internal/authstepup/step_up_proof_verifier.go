@@ -577,6 +577,8 @@ func (r stepUpProofTokenRow) matchesChallenge(challenge stepUpProofChallengeRow)
 }
 
 func (r stepUpProofTokenRow) tokenState(jti string) StepUpTokenState {
+	issuedAt := r.IssuedAt.UTC().Truncate(time.Second)
+	expiresAt := r.ExpiresAt.UTC().Truncate(time.Second)
 	return StepUpTokenState{
 		JTI:             jti,
 		ChallengeID:     r.ChallengeID,
@@ -589,7 +591,7 @@ func (r stepUpProofTokenRow) tokenState(jti string) StepUpTokenState {
 		NonceHash:       r.ChallengeNonceHash,
 		Status:          r.Status,
 		RegistryVersion: r.RegistryVersion,
-		TTLSeconds:      int(r.ExpiresAt.UTC().Sub(r.IssuedAt.UTC()) / time.Second),
+		TTLSeconds:      int(expiresAt.Sub(issuedAt) / time.Second),
 		ExpiresAt:       r.ExpiresAt.UTC(),
 	}
 }

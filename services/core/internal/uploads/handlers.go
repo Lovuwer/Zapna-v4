@@ -299,6 +299,9 @@ func writeCommittedUploadResponse(w http.ResponseWriter, r *http.Request, conten
 }
 
 func writeUploadProblem(w http.ResponseWriter, requestID string, code string, meta map[string]any) {
+	if code == "request.validation_failed" {
+		meta = api.SafeValidationMetaFromMap(meta)
+	}
 	problem := api.NewProblem(code, requestID, nil, meta)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")

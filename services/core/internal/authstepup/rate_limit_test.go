@@ -32,6 +32,7 @@ func TestRateLimitBucketsMatchNormativeSpec(t *testing.T) {
 	}{
 		{BucketOTPSendPhonePurpose10m, "phone_hmac:purpose", 10 * time.Minute, "", 3, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 3600, 500},
 		{BucketOTPSendPhonePurpose24h, "phone_hmac:purpose", 24 * time.Hour, "", 10, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 86400, 500},
+		{BucketOTPSendPhonePurpose24hDemo, "phone_hmac:purpose", 24 * time.Hour, "", 100, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 86400, 500},
 		{BucketOTPSendIPNetworkPurpose10m, "ip_network_hash:purpose", 10 * time.Minute, "", 20, "redis", "fail_closed", "auth.rate_limited", 3600, 500},
 		{BucketOTPSendDevicePurpose10m, "device_binding_or_client_fingerprint:purpose", 10 * time.Minute, "", 5, "redis", "fail_closed", "auth.rate_limited", 3600, 500},
 		{BucketProofResendDecision30s, "proof_send_decision_id", 30 * time.Second, "", 1, "redis_send_decision_row", "postgres_fallback", "auth.rate_limited", 3600, 0},
@@ -245,6 +246,35 @@ func TestRedisHealthyPostgresFallbackBucketsMirrorCountersForRedisOutage(t *test
 		"bucket":  string(BucketStepUpChallengeActorAction10m),
 		"purpose": rateLimitMetricPurpose(BucketStepUpChallengeActorAction10m, input),
 	}, 1)
+}
+
+func TestSharedPrimaryAndFallbackCounterIsIncrementedOnlyOnce(t *testing.T) {
+	now := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
+	shared := &rateLimitStaticStore{
+		result: RateLimitCounterResult{
+			Allowed:   true,
+			Remaining: 2,
+			ResetAt:   now.Add(10 * time.Minute),
+		},
+	}
+	evaluator := RateLimitEvaluator{
+		Redis:             shared,
+		Fallback:          shared,
+		PrimaryIsFallback: true,
+		Peppers:           rateLimitTestPepperProvider(),
+		Now:               func() time.Time { return now },
+	}
+	decision, err := evaluator.Evaluate(
+		context.Background(),
+		[]RateLimitBucketID{BucketOTPSendPhonePurpose10m},
+		validRateLimitInputForBucket(BucketOTPSendPhonePurpose10m),
+	)
+	if err != nil || !decision.Allowed {
+		t.Fatalf("Evaluate decision=%#v err=%v", decision, err)
+	}
+	if shared.calls != 1 {
+		t.Fatalf("shared primary/fallback calls = %d, want 1", shared.calls)
+	}
 }
 
 func TestRedisHealthyClearsPostgresFallbackGauge(t *testing.T) {
@@ -479,6 +509,31 @@ func TestRateLimitPostgresFallbackStoreUsesAtomicUpsertAndSafeKeyHash(t *testing
 		if arg == rawComputedKey {
 			t.Fatalf("postgres store persisted raw computed key in args: %#v", db.args)
 		}
+	}
+}
+
+func TestRateLimitPostgresFallbackStoresDemoDailyCounterUnderAllowlistedBucket(t *testing.T) {
+	now := time.Date(2026, 8, 15, 12, 3, 4, 0, time.UTC)
+	resetAt := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
+	db := &recordingRateLimitSQLStore{count: 1, resetAt: resetAt}
+	store := NewPostgresRateLimitCounterStore(db)
+	demoBucket := mustRateLimitBucket(t, BucketOTPSendPhonePurpose24hDemo)
+	result, err := store.IncrementRateLimitBucket(
+		context.Background(),
+		demoBucket,
+		"v1:rate-limit-test:"+rateLimitTestDigestReference("demo-daily-key"),
+		demoBucket.Window,
+		demoBucket.Limit,
+		now,
+	)
+	if err != nil {
+		t.Fatalf("IncrementRateLimitBucket returned error: %v", err)
+	}
+	if !result.Allowed || result.Remaining != 99 || result.Count != 1 {
+		t.Fatalf("result = %#v, want first of 100 demo attempts allowed", result)
+	}
+	if db.args[0] != string(BucketOTPSendPhonePurpose24h) {
+		t.Fatalf("storage bucket arg = %#v, want schema-allowlisted production daily bucket", db.args[0])
 	}
 }
 

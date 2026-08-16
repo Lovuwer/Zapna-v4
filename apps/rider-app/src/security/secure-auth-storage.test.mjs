@@ -22,12 +22,16 @@ test("rider app stores auth secrets only in approved OS-backed storage", async (
 
   await storage.storeKratosNativeSessionToken("invalid-fixture-kratos-native-token");
   await storage.storeZapnaDeviceSecret("invalid-fixture-device-secret");
+  await storage.storeZapnaDeviceBindingProof(
+    "v1:10000000-0000-4000-8000-000000000001:invalid-fixture-device-secret"
+  );
 
   assert.deepEqual(writes.map((write) => write.key), [
     "zapna.rider-app.kratos_native_session_token",
-    "zapna.rider-app.device_secret"
+    "zapna.rider-app.device_secret",
+    "zapna.rider-app.device_binding_proof"
   ]);
-  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true]);
+  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true, false]);
   assert.throws(() => createNativeSecureAuthStorage({
     provider: "async-storage",
     osBacked: false,
@@ -68,7 +72,8 @@ test("rider app production auth storage binds to Expo SecureStore", async () => 
   assert.deepEqual(reads, ["zapna.rider-app.kratos_native_session_token"]);
   assert.deepEqual(deletes, [
     "zapna.rider-app.kratos_native_session_token",
-    "zapna.rider-app.device_secret"
+    "zapna.rider-app.device_secret",
+    "zapna.rider-app.device_binding_proof"
   ]);
 });
 
@@ -90,7 +95,8 @@ test("rider app reads and deletes its current session", async () => {
   await storage.clearAuthSession();
   assert.deepEqual(deletes, [
     "zapna.rider-app.kratos_native_session_token",
-    "zapna.rider-app.device_secret"
+    "zapna.rider-app.device_secret",
+    "zapna.rider-app.device_binding_proof"
   ]);
 });
 

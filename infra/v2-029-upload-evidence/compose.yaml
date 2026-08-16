@@ -30,6 +30,7 @@ services:
     secrets:
       - postgres_password
       - postgres_app_password
+      - kratos_database_password
     configs:
       - source: postgres_hba
         target: /etc/postgresql/zapna-pg-hba.conf
@@ -58,6 +59,94 @@ services:
       - migration-control
     restart: unless-stopped
 
+  kratos-migrate:
+    image: oryd/kratos:v1.3.1@sha256:fe2428f103a6240c064b6ea77d3088610865c55fcebccb30355857eccdc25b4b
+    platform: linux/amd64
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"]
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - kratos_database_password
+      - kratos_cookie_secret
+      - kratos_cipher_secret
+      - kratos_tls_cert
+      - kratos_tls_key
+    volumes:
+      - ./kratos/kratos.template.yaml:/etc/kratos/kratos.template.yaml:ro
+      - ./kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
+      - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
+      - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
+    healthcheck:
+      test: ["CMD", "kratos", "version"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    read_only: true
+    tmpfs:
+      - /run/kratos:size=2m,mode=0700,uid=1000,gid=1000
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    restart: "no"
+
+  kratos:
+    image: oryd/kratos:v1.3.1@sha256:fe2428f103a6240c064b6ea77d3088610865c55fcebccb30355857eccdc25b4b
+    platform: linux/amd64
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"]
+    command: ["serve"]
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+    secrets:
+      - kratos_database_password
+      - kratos_cookie_secret
+      - kratos_cipher_secret
+      - kratos_tls_cert
+      - kratos_tls_key
+      - internal_ca_cert
+    volumes:
+      - ./kratos/kratos.template.yaml:/etc/kratos/kratos.template.yaml:ro
+      - ./kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
+      - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
+      - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
+    healthcheck:
+      test: ["CMD", "env", "SSL_CERT_FILE=/run/secrets/internal_ca_cert", "wget", "-q", "-O", "/dev/null", "https://kratos:4433/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    read_only: true
+    tmpfs:
+      - /run/kratos:size=2m,mode=0700,uid=1000,gid=1000
+      - /tmp:size=16m,mode=1770,uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+      - auth
+      - egress
+    restart: unless-stopped
+
   openbao:
     image: quay.io/openbao/openbao:2.5.5@sha256:e59b4c73cfce6875363d25548222819433c6ce0af9c6d3ec9ede220e905723f9
     platform: linux/amd64
@@ -76,7 +165,16 @@ services:
       - openbao-data:/openbao/file
       - openbao-audit:/openbao/logs
     healthcheck:
-      test: ["CMD-SHELL", "bao status >/dev/null 2>&1; code=$$?; [ $$code -eq 0 ] || [ $$code -eq 2 ]"]
+      test:
+        - CMD-SHELL
+        - >-
+          status=$$(bao status -format=json 2>/dev/null); code=$$?;
+          [ $$code -eq 0 ] || [ $$code -eq 2 ];
+          if printf '%s' "$$status" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*false';
+          then exit 0;
+          fi;
+          printf '%s' "$$status" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true' &&
+          printf '%s' "$$status" | grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false'
       interval: 5s
       timeout: 3s
       retries: 30
@@ -256,7 +354,7 @@ services:
       - ./storage-ingress/start-drain-test.sh:/usr/local/bin/start-drain-test.sh:ro
       - ./storage-ingress/stop-drain-test.sh:/usr/local/bin/stop-drain-test.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz"]
+      test: ["CMD", "env", "SSL_CERT_FILE=/run/secrets/internal_ca_cert", "wget", "-q", "--spider", "https://storage-ingress:8333/healthz"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -287,7 +385,10 @@ services:
     platform: linux/amd64
     user: "100:101"
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf"]
+    command:
+      [
+        "freshclam --stdout; freshclam --daemon --foreground --stdout & exec clamd --foreground --config-file=/etc/clamav/clamd.conf",
+      ]
     volumes:
       - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
       - clamd-signatures:/var/lib/clamav
@@ -483,6 +584,8 @@ services:
         condition: service_healthy
       database-migrate:
         condition: service_completed_successfully
+      kratos:
+        condition: service_healthy
       upload-cache-candidate:
         condition: service_completed_successfully
         required: false
@@ -496,6 +599,21 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       ZAPNA_CORE_ENVIRONMENT: staging
       ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: persistent_stream
+      ZAPNA_CORE_READINESS_POSTGRES: ready
+      ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER: ready
+      ZAPNA_CORE_READINESS_MIGRATION_VERSION: ready
+      ZAPNA_CORE_READINESS_AUDIT_SINK: ready
+      ZAPNA_CORE_READINESS_WORKER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE: ready
+      ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN: ready
+      ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY: ready
       ZAPNA_CORE_PUBLIC_LISTEN_ADDR: :8080
       ZAPNA_CORE_INTERNAL_LISTEN_ADDR: :8443
       ZAPNA_CORE_INTERNAL_TLS_CERT_FILE: /run/secrets/core_internal_tls_cert
@@ -519,6 +637,24 @@ services:
       ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID: 22222222-2222-4222-8222-222222222222
       ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID: 33333333-3333-4333-8333-333333333333
       ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY: /run/variant-origin-spool
+      ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE: /run/secrets/core_google_maps_api_key
+      ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE: /run/secrets/core_catalog_read_cursor_secret
+      ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE: /run/secrets/core_auth_reference_hmac_secret
+      ZAPNA_CORE_STEP_UP_TOKEN_ISSUER: https://images.example.test
+      ZAPNA_CORE_OPERATOR_STEP_UP_MODE: totp
+      ZAPNA_CORE_CATALOG_APPROVAL_MODE: two_person
+      ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE: /run/secrets/core_step_up_jwks_public_keys
+      ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE: /run/secrets/core_step_up_signing_key
+      ZAPNA_CORE_OWNER_SIGNUP_ENABLED: "true"
+      ZAPNA_CORE_MSG91_OTP_BASE_URL: https://api.msg91.com
+      ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE: /run/secrets/msg91_auth_key
+      ZAPNA_CORE_MSG91_OTP_WIDGET_ID: "36686c6c4459313537383035"
+      ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID: zapna-docker-evidence
+      ZAPNA_CORE_OWNER_SIGNUP_KRATOS_PHONE_TRAIT: phone
+      ZAPNA_CORE_KRATOS_PUBLIC_URL: https://kratos:4433
+      ZAPNA_CORE_KRATOS_ADMIN_URL: https://kratos:4434
+      ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE: /run/secrets/core_kratos_admin_bearer_token
+      ZAPNA_CORE_KRATOS_TLS_CA_FILE: /run/secrets/internal_ca_cert
     secrets:
       - postgres_app_password
       - internal_ca_cert
@@ -528,6 +664,13 @@ services:
       - upload_s3_credentials
       - upload_storage_ref_keyring
       - upload_variant_origin_token
+      - core_google_maps_api_key
+      - core_catalog_read_cursor_secret
+      - core_auth_reference_hmac_secret
+      - core_step_up_jwks_public_keys
+      - core_step_up_signing_key
+      - msg91_auth_key
+      - core_kratos_admin_bearer_token
     expose:
       - "8080"
       - "8443"
@@ -555,6 +698,8 @@ services:
       - data
       - storage-client
       - variant-origin
+      - auth
+      - egress
     restart: unless-stopped
 
   upload-rollback-drill:
@@ -616,6 +761,8 @@ services:
     depends_on:
       core:
         condition: service_healthy
+      storage-ingress:
+        condition: service_healthy
     entrypoint: ["/bin/sh", "/opt/zapna/run-cache.sh"]
     environment:
       ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: *zapna-upload-public-base-url
@@ -659,6 +806,8 @@ services:
         aliases:
           - images.example.test
       variant-origin:
+      storage-client:
+      auth:
     restart: unless-stopped
 
   core-test:
@@ -804,6 +953,8 @@ secrets:
     file: ${ZAPNA_V2_029_POSTGRES_PASSWORD_FILE:?absolute deployment secret path required}
   postgres_app_password:
     file: ${ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE:?absolute deployment secret path required}
+  kratos_database_password:
+    file: ${ZAPNA_V2_029_KRATOS_DATABASE_PASSWORD_FILE:?absolute deployment secret path required}
   postgres_migrator_password:
     file: ${ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE:?absolute deployment secret path required}
   candidate_sha:
@@ -822,6 +973,28 @@ secrets:
     file: ${ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE:?absolute deployment secret path required}
   nginx_origin_client_key:
     file: ${ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_KEY_FILE:?absolute deployment secret path required}
+  kratos_cookie_secret:
+    file: ${ZAPNA_V2_029_KRATOS_COOKIE_SECRET_FILE:?absolute deployment secret path required}
+  kratos_cipher_secret:
+    file: ${ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE:?absolute deployment secret path required}
+  msg91_auth_key:
+    file: ${ZAPNA_V2_029_MSG91_AUTH_KEY_FILE:?absolute deployment secret path required}
+  kratos_tls_cert:
+    file: ${ZAPNA_V2_029_KRATOS_TLS_CERT_FILE:?absolute deployment secret path required}
+  kratos_tls_key:
+    file: ${ZAPNA_V2_029_KRATOS_TLS_KEY_FILE:?absolute deployment secret path required}
+  core_google_maps_api_key:
+    file: ${ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE:?absolute deployment secret path required}
+  core_catalog_read_cursor_secret:
+    file: ${ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE:?absolute deployment secret path required}
+  core_auth_reference_hmac_secret:
+    file: ${ZAPNA_V2_029_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE:?absolute deployment secret path required}
+  core_step_up_jwks_public_keys:
+    file: ${ZAPNA_V2_029_CORE_STEP_UP_JWKS_PUBLIC_KEYS_FILE:?absolute deployment secret path required}
+  core_step_up_signing_key:
+    file: ${ZAPNA_V2_029_CORE_STEP_UP_SIGNING_KEY_FILE:?absolute deployment secret path required}
+  core_kratos_admin_bearer_token:
+    file: ${ZAPNA_V2_029_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE:?absolute deployment secret path required}
 
 volumes:
   postgres-data:
@@ -847,3 +1020,7 @@ networks:
   edge:
   variant-origin:
     internal: true
+  auth:
+    internal: true
+  egress:
+    internal: false

@@ -1,0 +1,77 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.order-root",
+  "path": "services/core/internal/orderroot",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Commerce",
+  "summary": "Server-owned cart, checkout quote, atomic COD order admission, stock commitments, delivery-capacity booking, and customer order reads.",
+  "aliases": [
+    "server cart",
+    "checkout quote",
+    "admit order",
+    "COD order",
+    "order admission",
+    "stock commitment"
+  ],
+  "capabilities": [
+    {
+      "id": "commerce.order-admission",
+      "scope": "customer cart, quote, atomic COD admission, stock and delivery-window commitments",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/orderroot/admission.go",
+          "symbol": "NewAdmissionService"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/orderroot/admission_postgres_integration_test.go",
+        "symbol": "TestPostgresCODAdmissionCommitsOrderStockWindowAndReplayAtomically"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-003-reservation-saga.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/orderroot"
+      ]
+    }
+  ],
+  "does_not_own": [
+    "catalog publication",
+    "Razorpay provider execution",
+    "picker task UI",
+    "rider task UI",
+    "customer address verification"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/orderroot/admission.go",
+      "symbol": "NewAdmissionService"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/orderroot/admission_postgres_integration_test.go",
+    "symbol": "TestPostgresCODAdmissionCommitsOrderStockWindowAndReplayAtomically"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-003-reservation-saga.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/orderroot"
+  ]
+}

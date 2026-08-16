@@ -597,9 +597,8 @@ For every coordinator-issued task:
 2. choose a plan-creation prompt when the plan is absent, stale, unreviewed, or
    mismatched; otherwise issue a plan-execution prompt adapted to the exact
    slice;
-3. acknowledge and follow
-   `docs/agent-guides/model-orchestration.md`, repository `AGENTS.md`, and the
-   assigned Ponytail/Superpowers and technology skills;
+3. run `pnpm repo:context` and follow repository `AGENTS.md`, the emitted
+   agent route, journey requirement, and assigned technology skills;
 4. create a clean isolated worktree from the coordinator-recorded baseline
    using `codex/<canonical-slice>` naming;
 5. preserve all user-authored and unrelated changes;

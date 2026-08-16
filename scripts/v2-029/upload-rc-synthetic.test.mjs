@@ -14,10 +14,22 @@ const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compos
 
 const generatedFixtureFiles = [
   "candidate_sha",
+  "core_auth_reference_hmac_secret",
+  "core_catalog_read_cursor_secret",
+  "core_google_maps_api_key",
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",
+  "core_kratos_admin_bearer_token",
+  "core_step_up_jwks_public_keys.json",
+  "core_step_up_signing_key.json",
   "internal_ca_cert.pem",
+  "kratos_cipher_secret",
+  "kratos_cookie_secret",
+  "kratos_database_password",
+  "kratos_tls_cert.pem",
+  "kratos_tls_key.pem",
   "migration_evidence_hash_salt",
+  "msg91_auth_key",
   "nginx_origin_client_tls_cert.pem",
   "nginx_origin_client_tls_key.pem",
   "nginx_public_tls_cert.pem",
@@ -147,6 +159,41 @@ test("compose.test.yaml is an additive secret-source override accepted by the st
   assert.equal(report.ok, true);
   assert.equal(report.checks.find((check) => check.rule_id === "test_override.additive_only")?.ok, true);
   assert.equal(report.checks.find((check) => check.rule_id === "test_override.synthetic_secret_root_only")?.ok, true);
+});
+
+test("synthetic network ranges are path-bound and reject caller-selected IPAM", async () => {
+  const composePolicy = await import("./upload-rc-synthetic-compose.ts");
+  const contract = await import("./upload-rc-synthetic-contract.ts");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-network-ipam-red-"));
+  const trustedRoot = join(parent, "trusted");
+  const alternateRoot = join(parent, "alternate");
+  const driftedTestCompose = join(parent, "compose.test.yaml");
+  try {
+    const trusted = contract.syntheticNetworkSubnetEnvironment(trustedRoot);
+    const alternate = contract.syntheticNetworkSubnetEnvironment(alternateRoot);
+    assert.equal(Object.keys(trusted).length, contract.uploadRCSyntheticNetworkNames.length);
+    assert.notDeepEqual(trusted, alternate);
+    assert.equal(new Set(Object.values(trusted)).size, contract.uploadRCSyntheticNetworkNames.length);
+    assert.ok(Object.values(trusted).every((subnet) => /^10\.(?:19[2-9]|2[0-4][0-9]|25[0-5])\.\d{1,3}\.(?:0|16|32|48|64|80|96|112|128|144|160)\/28$/.test(subnet)));
+
+    const model = parseYAML(readFileSync(testCompose, "utf8"));
+    model.networks.data.ipam.config[0].subnet = "10.200.200.0/28";
+    writeFileSync(driftedTestCompose, stringifyYAML(model));
+    const { baseModel, mergedModel, overrideModel } = composePolicy.renderSyntheticComposeModels(
+      compose,
+      driftedTestCompose,
+      trustedRoot,
+    );
+    const checks = composePolicy.verifySyntheticOverrideInvariants(
+      baseModel,
+      mergedModel,
+      overrideModel,
+      trustedRoot,
+    );
+    assert.equal(checks.find((check) => check.rule_id === "test_override.additive_only")?.ok, false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });
 
 test("frozen synthetic topology binds every named resource to the path-derived synthetic project", async () => {
@@ -715,17 +762,23 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.equal(keyring.decrypt_only.length, 1);
     assert.match(keyring.decrypt_only[0].id, /^synthetic-/);
     assert.match(readFileSync(join(root, "upload_s3_credentials"), "utf8"), /aws_access_key_id=SYNTHETIC[A-Z0-9]+/);
-    const migrationSecrets = ["postgres_password", "postgres_app_password", "postgres_migrator_password", "migration_evidence_hash_salt"]
+    const migrationSecrets = ["postgres_password", "postgres_app_password", "kratos_database_password", "postgres_migrator_password", "migration_evidence_hash_salt"]
       .map((name) => readFileSync(join(root, name), "utf8"));
     assert.equal(new Set(migrationSecrets).size, migrationSecrets.length);
     for (const value of migrationSecrets) assert.match(value, /^SYNTHETIC_[A-Za-z0-9._-]+\n$/);
     assert.match(readFileSync(join(root, "candidate_sha"), "utf8"), /^[a-f0-9]{40}\n$/);
     assert.match(readFileSync(join(root, "release_id"), "utf8"), /^synthetic-[a-f0-9]{32}\n$/);
+    const publicKeys = JSON.parse(readFileSync(join(root, "core_step_up_jwks_public_keys.json"), "utf8"));
+    const signingKey = JSON.parse(readFileSync(join(root, "core_step_up_signing_key.json"), "utf8"));
+    assert.equal(publicKeys.length, 1);
+    assert.deepEqual(signingKey, { ...publicKeys[0], d: signingKey.d });
+    assert.match(signingKey.d, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(readFileSync(join(root, "kratos_cipher_secret"), "utf8").trim().length, 32);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
     assert.equal(ca.ca, true);
-    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client"]) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client", "kratos"]) {
       const filename = `${service}_tls_cert.pem`;
       const keyFilename = `${service}_tls_key.pem`;
       const certificate = new X509Certificate(readFileSync(join(root, filename)));
@@ -867,16 +920,51 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
+      "synthetic.long_lived_prerequisites_started",
+      "synthetic.kratos_migration_completed",
+      "synthetic.kratos_started",
+      "synthetic.database_baseline_completed",
+      "synthetic.database_authority_completed",
+      "synthetic.database_migration_completed",
+      "synthetic.cache_candidate_seeded",
+      "synthetic.core_started",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
       "synthetic.seaweed_runtime_labels_verified",
       "synthetic.seaweed_runtime_binary_verified",
     ]);
+    const prerequisiteStart = calls.find((call) => call.phase_id === "synthetic.long_lived_prerequisites_started");
+    assert.deepEqual(prerequisiteStart.argv.slice(prerequisiteStart.argv.indexOf("--wait")), [
+      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd",
+    ], "the isolated lifecycle must health-wait only long-lived prerequisites");
+    for (const [phaseID, service] of [
+      ["synthetic.kratos_migration_completed", "kratos-migrate"],
+      ["synthetic.database_baseline_completed", "database-baseline"],
+      ["synthetic.database_authority_completed", "database-authority"],
+      ["synthetic.database_migration_completed", "database-migrate"],
+    ]) {
+      const oneShot = calls.find((call) => call.phase_id === phaseID);
+      assert.deepEqual(oneShot.argv.slice(oneShot.argv.indexOf("run")), [
+        "run", "--no-deps", "--rm", service,
+      ], `${service} must be judged by its exit code`);
+    }
+    const kratosStart = calls.find((call) => call.phase_id === "synthetic.kratos_started");
+    assert.deepEqual(kratosStart.argv.slice(kratosStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "kratos",
+    ], "Kratos must start only after its migration completed");
+    const candidateSeed = calls.find((call) => call.phase_id === "synthetic.cache_candidate_seeded");
+    assert.deepEqual(candidateSeed.argv.slice(candidateSeed.argv.indexOf("run")), [
+      "run", "--no-deps", "--rm", "upload-cache-candidate",
+    ], "the successful one-shot candidate must be judged by its exit code instead of container health");
+    const coreStart = calls.find((call) => call.phase_id === "synthetic.core_started");
+    assert.deepEqual(coreStart.argv.slice(coreStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "core",
+    ], "Core must become healthy before its public edge starts");
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
-    assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
-    ], "the isolated lifecycle must leave the complete variant-origin runtime running");
+    assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "variant-cache",
+    ], "the isolated lifecycle must start its edge only after Core is healthy");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
         assert.deepEqual(command.argv, ["image", "inspect", "--format", seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedPatch.uploadRCSeaweedPatchedImage]);
@@ -1142,7 +1230,24 @@ test("test-up retains validated retry authority when rollback stack teardown fai
           return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
         }
         if (command.phase_id === "synthetic.openbao_started") {
-          return { exitCode: 17, stdout: `startup failure ${secretSentinel} ${secretsRoot}` };
+          return {
+            exitCode: 17,
+            stdout: `startup failure ${secretSentinel} ${secretsRoot}`,
+            stderr: `dependency failed to start: container candidate-openbao-1 is unhealthy ${secretSentinel}`,
+            stderrSHA256: "a".repeat(64),
+          };
+        }
+        if (command.phase_id === "synthetic.failure_service_status") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify([{ State: "restarting", Health: "unhealthy", ExitCode: 1 }]),
+          };
+        }
+        if (command.phase_id === "synthetic.failure_service_logs") {
+          return {
+            exitCode: 0,
+            stdout: `permission denied ${secretSentinel}`,
+          };
         }
         if (command.phase_id === "synthetic.rollback_stack_stopped") {
           return { exitCode: 29, stdout: `rollback failure ${secretSentinel} ${repoRoot}` };
@@ -1171,11 +1276,523 @@ test("test-up retains validated retry authority when rollback stack teardown fai
     ]);
     assert.equal(existsSync(secretsRoot), true);
     assert.equal(synthetic.validateSyntheticFixtureRoot(secretsRoot, repoRoot, false), secretsRoot);
+    assert.deepEqual(report.failure_diagnostic, {
+      phase_id: "synthetic.openbao_started",
+      stderr_sha256: "a".repeat(64),
+      classification: "service:openbao:unhealthy",
+      service_state: "restarting",
+      service_health: "unhealthy",
+      service_exit_code: 1,
+      service_log_sha256: createHash("sha256").update(`permission denied ${secretSentinel}`, "utf8").digest("hex"),
+      service_log_classification: "permission-denied",
+    });
 
     const retained = readFileSync(reportPath, "utf8");
     for (const forbidden of [secretSentinel, secretsRoot, repoRoot, compose, testCompose, "startup failure", "rollback failure"]) {
       assert.equal(retained.includes(forbidden), false, forbidden);
     }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("fixed command runner captures bounded stderr separately from stdout", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const result = synthetic.runSyntheticFixedCommand({
+    phase_id: "synthetic.diagnostic.test",
+    executable: process.execPath,
+    argv: ["-e", "process.stdout.write('safe-out'); process.stderr.write('safe-error'); process.exit(7)"],
+  });
+  assert.equal(result.exitCode, 7);
+  assert.equal(result.stdout, "safe-out");
+  assert.equal(result.stderr, "safe-error");
+  assert.match(result.stderrSHA256, /^[a-f0-9]{64}$/);
+});
+
+test("diagnostic runner timeout is bounded and cannot replace rollback", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const startedAt = Date.now();
+  const result = synthetic.runSyntheticDiagnosticCommand({
+    phase_id: "synthetic.diagnostic.timeout",
+    executable: process.execPath,
+    argv: ["-e", "setTimeout(() => {}, 60_000)"],
+  }, 25);
+  assert.equal(result.exitCode, 1);
+  assert.ok(Date.now() - startedAt < 1_000);
+
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-diagnostic-rollback-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  let rollbackCalled = false;
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedInspectionFixture(seaweedPatch).inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.openbao_started") {
+          return { exitCode: 1, stdout: "", stderr: "container openbao is unhealthy" };
+        }
+        if (command.phase_id === "synthetic.rollback_stack_stopped") rollbackCalled = true;
+        return { exitCode: 0, stdout: "" };
+      },
+      runDiagnostic() {
+        throw new Error("diagnostic timeout");
+      },
+    });
+    assert.equal(report.ok, false);
+    assert.equal(rollbackCalled, true);
+    assert.equal(report.phases.at(-2).phase_id, "synthetic.rollback_stack_stopped");
+    assert.equal(report.phases.at(-2).ok, true);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up classifies the cache candidate allowlisted failure stage without retaining its log", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-cache-candidate-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_seeded") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "cache candidate failed stage=create\n",
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "cache-candidate-create");
+    assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(report.failure_diagnostic?.service_log_classification, undefined);
+    assert.equal(JSON.stringify(report).includes("cache candidate failed"), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up diagnoses cache transfer with a mounted verification test and retains only safe facts", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-cache-transfer-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const privateDetail = "private-provider-body-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  let buildCommand;
+  let diagnosticCommand;
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_seeded") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "cache candidate failed stage=transfer\n",
+          };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_transfer_diagnostic_built") {
+          buildCommand = command;
+          return { exitCode: 0, stdout: "" };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_transfer_diagnostic") {
+          diagnosticCommand = command;
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: `production_transfer_diagnostic_test.go:93: cache transfer diagnostic category=provider-status status=403 response_sha256=${"a".repeat(64)} response_bytes=16 truncated=false ${privateDetail}\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(
+      report.failure_diagnostic?.classification,
+      "cache-candidate-transfer-diagnostic-provider-status-403",
+    );
+    assert.equal(report.failure_diagnostic?.cache_transfer_category, "provider-status");
+    assert.equal(report.failure_diagnostic?.cache_transfer_status_code, 403);
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_sha256, "a".repeat(64));
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_bytes, 16);
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_truncated, false);
+    assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes(privateDetail), false);
+    assert.ok(diagnosticCommand.argv.includes("ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true"));
+    assert.ok(
+      diagnosticCommand.argv.some((value) =>
+        value.includes("^TestProductionCacheTransferDiagnostic$")
+        && value.includes("load_zapna_database_environment")
+        && value.includes("load_zapna_upload_provider_environment")),
+    );
+    assert.ok(diagnosticCommand.argv.some((value) =>
+      value.includes("uploadrc.test")
+      && value.endsWith(":/usr/local/bin/uploadrc-diagnostic:ro")));
+    assert.ok(buildCommand.argv.includes(`${join(repoRoot, "services/core")}:/workspace/services/core:ro`));
+    assert.ok(buildCommand.argv.some((value) => value.endsWith("-upload-cache-candidate")));
+    assert.ok(buildCommand.argv.includes("/out/uploadrc.test"));
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up classifies Kratos migration failures by causal signature without retaining stderr", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-kratos-migration-diagnostic-red-"));
+  const privateDetail = "private-database-detail-must-not-escape";
+  try {
+    for (const [name, stderr, expected] of [
+      ["connect", `dial tcp postgres:5432: connect: connection refused ${privateDetail}\n`, "kratos-database-connect-failed"],
+      ["migration", `migration failed using --config /run/kratos/kratos.yaml SQLSTATE 42501 ${privateDetail}\n`, "kratos-migration-failed"],
+      ["configuration", `yaml: line 17: failed to parse configuration ${privateDetail}\n`, "kratos-configuration-invalid"],
+    ]) {
+      const secretsRoot = join(parent, `secrets-${name}`);
+      const artifactRoot = join(parent, `artifacts-${name}`);
+      mkdirSync(artifactRoot, { mode: 0o700 });
+      synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+      const report = synthetic.executeSyntheticTestUp({
+        composePath: compose,
+        composePaths: [compose, testCompose],
+        secretsRoot,
+        reportFile: join(artifactRoot, "report.json"),
+        repoRoot,
+      }, {
+        run(command) {
+          if (command.phase_id === "synthetic.openbao_initialized") {
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+            };
+          }
+          if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+            return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+            return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+          }
+          if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+            return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+          }
+          if (command.phase_id === "synthetic.kratos_migration_completed") {
+            return { exitCode: 255, stdout: stderr, stderr: "" };
+          }
+          return { exitCode: 0, stdout: "" };
+        },
+        provisionOpenBao(options) {
+          writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+          return {
+            schema_version: "v2-029.operator.v1",
+            command: "provision-openbao",
+            ok: true,
+            failed_phase_ids: [],
+            phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+          };
+        },
+      });
+
+      assert.equal(report.ok, false, name);
+      assert.equal(report.failure_diagnostic?.classification, expected, name);
+      assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/, name);
+      assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/, name);
+      assert.equal(JSON.stringify(report).includes(privateDetail), false, name);
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up classifies oversized Kratos migration output without retaining raw bytes", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-kratos-migration-oversized-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const privateDetail = "private-oversized-database-detail-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const oversizedFailure = synthetic.runSyntheticFixedCommand({
+      phase_id: "synthetic.kratos_migration_completed",
+      executable: process.execPath,
+      argv: [
+        "-e",
+        `process.stderr.write(String.fromCodePoint(0x1f642).repeat(32700)); process.stderr.write(" SQLSTATE 42501 ${privateDetail}\\n"); process.exit(255);`,
+      ],
+    });
+    assert.notEqual(oversizedFailure.exitCode, 0);
+    assert.equal(oversizedFailure.stdout, "");
+    assert.equal(oversizedFailure.stderr, "");
+
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.kratos_migration_completed") return oversizedFailure;
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "kratos-migration-failed");
+    assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.notEqual(report.failure_diagnostic?.command_output_sha256, createHash("sha256").update("").digest("hex"));
+    assert.equal(JSON.stringify(report).includes(privateDetail), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up classifies Core auth-session startup failure without retaining its log", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-core-startup-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const privateDetail = "+919876543210 otp=123456 private-token-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.core_started") {
+          return { exitCode: 1, stdout: "", stderr: "container core is unhealthy" };
+        }
+        if (command.phase_id === "synthetic.failure_service_status") {
+          return { exitCode: 0, stdout: JSON.stringify({ State: "restarting", ExitCode: 1 }) };
+        }
+        if (command.phase_id === "synthetic.failure_service_logs") {
+          return {
+            exitCode: 0,
+            stdout: `V2-026 auth session proof verifier unavailable: invalid issuer ${privateDetail}\ncore: V2-026 OTP login session runtime unavailable\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "service:core:unhealthy");
+    assert.equal(report.failure_diagnostic?.service_log_classification, "core-auth-session-runtime-unavailable");
+    assert.match(report.failure_diagnostic?.service_log_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes(privateDetail), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("test-up classifies the storage bootstrap allowlisted failure code without retaining stderr", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-storage-bootstrap-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const secretSentinel = "sensitive-provider-detail-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.storage_policy_applied") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: `storage bootstrap failed: put_bucket_versioning\n${secretSentinel}\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "storage-bootstrap-put-bucket-versioning");
+    assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes("storage bootstrap failed"), false);
+    assert.equal(JSON.stringify(report).includes(secretSentinel), false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -1195,6 +1812,14 @@ test("test-up removes the exact marked root after every startup or provisioning 
     "synthetic.storage_policy_applied",
     "synthetic.storage_bootstrap_stopped",
     "synthetic.storage_bootstrap_removed",
+    "synthetic.long_lived_prerequisites_started",
+    "synthetic.kratos_migration_completed",
+    "synthetic.kratos_started",
+    "synthetic.database_baseline_completed",
+    "synthetic.database_authority_completed",
+    "synthetic.database_migration_completed",
+    "synthetic.cache_candidate_seeded",
+    "synthetic.core_started",
     "synthetic.stack_started",
   ];
   const authoritySentinels = ["synthetic-unseal-share-rollback", "synthetic-root-token-rollback", "SYNTHETIC_runtime_token_rollback"];
@@ -1253,6 +1878,21 @@ test("fixture validation rejects non-regular entries, symlink aliases, and certi
     cpSync(template, mismatch, { recursive: true });
     writeFileSync(join(mismatch, "seaweed_tls_key.pem"), readFileSync(join(mismatch, "openbao_tls_key.pem")));
     assert.throws(() => synthetic.validateSyntheticFixtureRoot(mismatch, repoRoot, false));
+
+    const kratosMismatch = join(parent, "kratos-mismatch");
+    cpSync(template, kratosMismatch, { recursive: true });
+    writeFileSync(join(kratosMismatch, "kratos_tls_key.pem"), readFileSync(join(kratosMismatch, "openbao_tls_key.pem")));
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(kratosMismatch, repoRoot, false));
+
+    const malformedStepUp = join(parent, "malformed-step-up");
+    cpSync(template, malformedStepUp, { recursive: true });
+    writeFileSync(join(malformedStepUp, "core_step_up_signing_key.json"), '{"kid":"synthetic-invalid"}\n');
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(malformedStepUp, repoRoot, false));
+
+    const oversizedCipher = join(parent, "oversized-cipher");
+    cpSync(template, oversizedCipher, { recursive: true });
+    writeFileSync(join(oversizedCipher, "kratos_cipher_secret"), `${"SYNTHETIC_".padEnd(48, "x")}\n`);
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(oversizedCipher, repoRoot, false));
 
     for (const [name, filename, value] of [
       ["candidate", "candidate_sha", "invalid\n"],
@@ -1428,6 +2068,14 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
+      "synthetic.long_lived_prerequisites_started",
+      "synthetic.kratos_migration_completed",
+      "synthetic.kratos_started",
+      "synthetic.database_baseline_completed",
+      "synthetic.database_authority_completed",
+      "synthetic.database_migration_completed",
+      "synthetic.cache_candidate_seeded",
+      "synthetic.core_started",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",

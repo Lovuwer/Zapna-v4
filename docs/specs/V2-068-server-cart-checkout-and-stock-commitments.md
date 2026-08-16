@@ -1,396 +1,62 @@
 spec_id: V2-068
-title: Server Cart, Checkout Quote, And Atomic Order Admission
-contract_status: approved_direction_pending_implementation
-production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
-amendment_status: proposal_pending_explicit_owner_acceptance
-amendment_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
-updated_at: 2026-07-22
+title: Phase 1 Server Cart, COD Admission, And Stock Commitments
+status: Active bounded-pilot contract
+production_readiness: Pending implementation and candidate-bound journey
+updated_for: single-supermarket COD pilot
+updated_at: 2026-08-10
 
-# V2-068: Server Cart, Checkout Quote, And Atomic Order Admission
+# V2-068: Phase 1 Server Cart, COD Admission, And Stock Commitments
 
-## Status And Purpose
+## Authority
 
-V2-068 is the deep `orderroot` module between published catalog facts and the
-V2-003 order lifecycle. It owns the server cart, current checkout quote, and
-every transaction that creates or mutates an order root.
-
-The existing product direction remains approved pending implementation. The
-all-tenant migration dependency added below is a proposal requiring explicit
-V2-068 owner acceptance. Committing this text does not accept the amendment,
-authorize Plan 03 implementation, or make the slice production ready.
-
-Atomic Order Admission either commits the order, every line's stock
-commitment, and one delivery/pickup booking, or commits nothing. There is no
-checkout stock-hold session and no separate capacity-hold subsystem.
+V2-068 owns the server cart, checkout preview, and one atomic `admit_order`
+transaction. It is the only path from customer intent to an order and stock/
+window commitment.
 
 ## Phase 1 Scope
 
-- One authenticated customer's active cart for the one outlet.
-- Online-only cart and checkout mutations with idempotency and expected version.
-- Backend totals from current selling price, optional MRP, configured minimum
-  order subtotal, one delivery fee, and one free-delivery subtotal threshold.
-- Delivery and optional store-pickup quote modes.
-- Payment eligibility for `razorpay`, `cod`, and `pay_at_pickup`.
-- A current, expiring quote with typed blockers and no client-trusted totals.
-- One `admit_order` command that atomically:
-  - locks and revalidates the quote and customer context;
-  - revalidates catalog, price, stock, serviceability, payment mode, and window;
-  - creates the V2-003 order and frozen item/price/address/window snapshots;
-  - commits every stock line;
-  - consumes exactly one V2-071 delivery or pickup capacity unit; and
-  - consumes the cart/quote.
-- Exact-once stock/window release for legal unpaid expiry, pre-pick
-  cancellation, or all-lines-unavailable cancellation.
-- Reorder into a fresh current cart, never a copy of the old quote.
+- One authenticated customer, one active cart, one pilot outlet, delivery only.
+- Cart lines reference V2-024 listing IDs and desired integer quantities.
+- Every read reconciles current visibility, image readiness, fixed pack, price,
+  stock, and orderability; the server returns the authoritative bill in paise.
+- Checkout preview binds the selected V2-067 address/version, current V2-014
+  serviceability decision, one V2-071 window, current commercial configuration,
+  and COD as the only payment method.
+- `admit_order` revalidates all inputs and atomically creates the V2-003 order,
+  freezes lines/fees/address/window, commits every stock line, consumes one
+  window-capacity unit, and records one idempotency result — or changes nothing.
+- The same idempotency key and canonical payload returns the original result;
+  a payload mismatch fails.
+- After admission, cart cleanup may be retried without affecting the order.
 
-## Out Of Scope
+## Stock Rules
 
-- Temporary stock/capacity holds before order creation, hold confirmation,
-  hold reapers, offline mutations, guest carts, substitutions, variable-weight
-  products, coupons, bank offers, membership, wallet, loyalty, tips, handling
-  fees, surge pricing, stored payment instruments, PhonePe, POS/ERP lookup or
-  writeback, automatic reconciliation, or multi-outlet routing.
-- Razorpay execution/verification (V2-012), invoice issuance (V2-040), catalog
-  publishing (V2-024/V2-025), and window configuration (V2-071).
+All money is integer paise. Stock decrement and transition are exact-once
+ledgered operations. Picker unavailability closes that line commitment without
+returning the missing units to sellable availability, sets the listing to zero,
+and reduces COD due by the frozen line total; all-unavailable cancels and
+releases the window without returning missing units. Customer cancellation
+before the first `picked` line atomically returns only commitments still in the
+reserved/pickable state and releases capacity once; unavailable commitments
+remain closed and zeroed. Every per-line settlement is compare-and-set and
+idempotent. Stock never goes negative.
 
-## Deep Order-Root Module
+## Deferred
 
-The `orderroot` module exposes one interface:
+Razorpay/prepaid, pickup/pay-at-pickup, promotions/coupons/tips, stock holds
+before admission, multiple stores/carts, reorder, substitutions, physical-count
+reconciliation, automated return disposition, and provider refund state are
+deferred.
 
-- read/mutate/reconcile the active cart;
-- produce a current checkout quote;
-- admit an order;
-- apply one legal V2-003 order fact, including expiry, cancellation, picker line
-  resolution, payment fact, and fulfilment fact; and
-- read the resulting order and available actions.
+## Interfaces
 
-HTTP routes, generated clients, apps, jobs, and other domains cannot reach cart,
-quote, stock-account, commitment, window-counter, or order repositories
-directly. The interface never accepts or returns a database transaction,
-repository, query object, or lock token.
+Generated V2-050 contracts cover cart read/replace/reconcile, checkout preview,
+available COD method, order admission, and order reads. Clients cannot submit
+tenant/store/price/stock authority.
 
-The `orderroot` implementation starts the tenant-scoped Postgres transaction,
-executes all order, quote, capacity, stock, idempotency-result, and outbox writes
-behind that interface, and alone commits or rolls it back. V2-003 and V2-071
-supply lifecycle and capacity rules; they do not expose caller-transaction
-commands. Atomic composition never uses internal HTTP or provider calls.
+## Acceptance
 
-## Dependencies And Authority
-
-| Spec | Contract |
-|---|---|
-| V2-003 | Supplies order construction and owns all post-admission legal order states. |
-| V2-004 | Postgres transactions, RLS, idempotency, request IDs, audit, problems, and the separately accepted/merged dedicated migration authority required by Plan 03's all-existing-snapshot backfill. |
-| V2-012 | Executes/validates Razorpay only after an `awaiting_payment` order exists. |
-| V2-014 | Supplies the authoritative delivery serviceability decision. |
-| V2-024/V2-025 | Supply canonical published listings, prices, imported stock base, and rebase input. |
-| V2-026 | Customer ownership and operator recovery capabilities. |
-| V2-039 | Supplies operator-configured minimum, delivery fee, and free-delivery threshold only. |
-| V2-050 | `/v1`, OpenAPI, and generated clients. |
-| V2-067 | Supplies authenticated customer, selected address, and receiver snapshot. |
-| V2-071 | Supplies advisory windows and deterministic capacity eligibility/release rules; V2-068 privately performs booking/counter writes. |
-
-## Plan 03 All-Tenant Backfill Amendment Proposal
-
-Plan 03 must create exactly one `listing_stock_account` for every existing
-scoped V2-024 `stock_snapshot`, including snapshots from at least two tenants.
-`stock_snapshot` remains the sole source for this bootstrap. The backfill does
-not create a tenant registry, infer tenants from another table, or introduce a
-second stock authority.
-
-Implementation is blocked until all of these prerequisites are true:
-
-1. The V2-004 dedicated migration-authority amendment is explicitly accepted.
-2. V2-004 Plans 08 and 09 are implemented, freshly verified, independently
-   reviewed, and merged into the accepted reconciled trunk.
-3. The external dependency router owner records that merged prerequisite.
-4. The V2-068 owner explicitly accepts this exact proposal and its source hash.
-
-The migration uses only the merged V2-004 deployment interface. Ordinary Goose
-DDL runs as the non-login, non-bypass object owner. The exact all-tenant fill
-runs only inside the authenticated deployment migrator's bounded block: lock
-the forced-RLS source, grant temporary exact source/target table privileges,
-switch locally to the migrator, insert deterministically, require inserted and
-final target parity with the complete source, restore the owner, revoke the
-temporary privileges, and install continuous account coverage before the same
-transaction and source lock complete. Search path is pinned, RLS stays enabled
-and forced, and the transaction proves `READ COMMITTED` before the source scan
-so a publisher that commits while the migration waits is visible after the
-lock. A non-default isolation level, role, parity, trigger, or revocation
-failure rolls back the DDL, ACLs, rows, trigger, and Goose version.
-
-The continuous-coverage trigger is a narrow security-invoker `AFTER INSERT`
-trigger on `stock_snapshot`. It executes with the publishing caller's tenant
-authority and target RLS/ACLs, creates only a zero/unknown/version-one account,
-and does not read provenance, rebase stock, or grant cross-tenant authority.
-Plan 07's later stock-rebase behavior must preserve or replace this coverage
-with equivalent same-transaction proof.
-
-The real consumer test must use the V2-004 dedicated PostgreSQL 16.8 allocator
-and exact admin/migrator/runtime credential separation. It seeds tenant A and
-tenant B only through distinct tenant-scoped runtime helpers, proves an
-unscoped seed fails, proves tenant context expires at commit, and then applies
-the migration through the owner-switching runner. It must also prove source
-publish races in both lock orders, rollback/retry, runner serialization,
-temporary-grant cleanup, missing/cross-tenant denial, and unchanged
-`stock_snapshot` owner, ACLs, policies, `relrowsecurity`, and
-`relforcerowsecurity`. A hostile non-default-isolation case must fail before
-grants or source access, and the publisher-first case must commit while the
-migration waits and still appear in the post-lock source and target key sets.
-
-Reserved migration `202607200068` may receive a final-source edit in a new
-commit only after a fresh ref/worktree scan and an authoritative release and
-environment audit prove it is absent from the accepted trunk and unapplied in
-every persistent, shared, or deployable database. Local candidate ancestry or
-a disposable cached test database is not application evidence. If the
-migration has been accepted or applied anywhere authoritative, its existing
-bytes are immutable and V2-068 must reserve a fresh collision-free forward
-repair.
-
-The integration-harness correction is separate from production semantics:
-fixtures use tenant-scoped helpers, while replacing
-`sha256.New().Sum(nil)` with explicit `sha256.Sum256(nil)` is clarity only. Both
-express the same valid 32-byte SHA-256 digest and merely ensure the duplicate
-cart case reaches `customer_cart_one_active_idx`; the change grants no
-migration authority.
-
-V2-068 does not own the database roles, privileged credentials, deployment
-authentication policy, global tenant registry, or a maintenance route,
-function, service, or SDK. It never gives runtime bypass, disables RLS, weakens
-tenant policies, or uses a one-tenant fixture as all-tenant evidence.
-
-## Commercial And Quote Rules
-
-- All money is integer paise; floats are forbidden.
-- The supermarket sets selling price and may supply MRP. Produce MRP may be
-  absent.
-- `minimum_order_subtotal_paise > 0`.
-- `free_delivery_subtotal_threshold_paise >=
-  minimum_order_subtotal_paise`.
-- Delivery fee is zero when current line subtotal meets the threshold;
-  otherwise the configured delivery fee applies.
-- Pickup has no delivery fee.
-- Minimum-order and free-delivery decisions freeze at successful order
-  admission. Picker shortages never add a fee or cancel remaining available
-  lines.
-- The quote is a proposal, not a stock or window hold.
-- If any commercial fact changes before `admit_order`, admission stops and
-  returns a refreshed quote. The customer is never charged a changed amount.
-- Accepted orders are immutable; changes require eligible cancellation and a
-  fresh order.
-
-The quote returns:
-
-- quote id/version/expiry and cart/context versions;
-- frozen line names, packs, quantities, selling prices, optional MRP, and
-  subtotal in paise;
-- minimum-order status;
-- delivery fee and free-delivery threshold/progress in paise;
-- final payable total in paise;
-- fulfilment mode plus selected V2-071 slot id/version;
-- serviceability snapshot for delivery;
-- eligible payment modes and safe disabled reasons; and
-- typed blockers/refetch requirements.
-
-### Single-Use Quote And Idempotency
-
-- `checkout_quote` records nullable `consumed_at` and `consumed_order_id`.
-- `admit_order` locks the quote and accepts it only once. The successful
-  transaction sets both fields and creates exactly that referenced order.
-- Replay of the same V2-004 idempotency key and request fingerprint returns the
-  stored success. Reuse of that same key with a different fingerprint fails
-  under the V2-004 idempotency-key conflict before quote evaluation. A different
-  valid idempotency key attempting the consumed quote returns
-  `checkout.quote_consumed` and creates nothing.
-- The successful response is completed through the existing V2-004
-  transaction-aware idempotency operation inside the same transaction as the
-  order, quote consumption, stock commitments, and window booking. The HTTP
-  adapter emits success only after commit.
-- If the transaction rolls back, neither the order nor a completed success
-  result exists. An ambiguous client outcome is resolved by replaying the same
-  idempotency key; it never creates a second order.
-
-## Stock Account And Commitment Model
-
-V2-024 remains the customer-visible current stock projection. V2-068 maintains
-the transactional account:
-
-```text
-available_to_sell = max(
-  0,
-  imported_on_hand
-  - active_unfulfilled_commitments
-  - fulfilled_consumption_after_source_observed_at
-)
-```
-
-Rules:
-
-- Every Phase 1 cart, quote, commitment, release, and consumption quantity is a
-  whole fixed-pack count encoded with the implemented V2-024 fixed-scale
-  representation as `N.000`. Non-`.000` quantities are rejected before locks;
-  arithmetic uses the existing exact quantity representation and never floats.
-- Admission locks stock accounts in ascending `listing_id`.
-- Every required line commits or no order exists.
-- Approved import apply and admission use the same account/snapshot lock.
-- Imports carry active commitments and post-observation consumption forward.
-- A lower import clamps availability to zero and records recovery; it never
-  silently cancels an accepted order.
-- Picker `Picked` consumes the corresponding commitment once.
-- Picker `Unavailable` releases that line once and sets its online availability
-  to zero pending operator review.
-
-## Global Lock And Transaction Contract
-
-All create/release commands preserve:
-
-```text
-V2-004 idempotency record
--> quote or existing order root
--> fulfilment window slot
--> listing stock accounts in ascending listing_id
--> order, booking, and commitment child rows
-```
-
-The `orderroot` implementation owns this lock order and transaction. It
-rechecks server time and every expected version after locks are held. No
-Razorpay, Google, messaging, or internal HTTP call occurs inside it.
-
-## Core Data Model
-
-| Record | Purpose |
-|---|---|
-| `customer_cart` / `customer_cart_line` | Authenticated customer cart with listing targets and expected versions. |
-| `checkout_quote` / `checkout_quote_line` | Current immutable proposal, commercial/context/window versions, blockers, and expiry. |
-| `listing_stock_account` | Imported base, observation provenance, commitments, consumption, availability, and version. |
-| `stock_commitment_group` / `stock_commitment` | One admitted order's all-line commitments and terminal line states. |
-| `stock_consumption_ledger` | Unique append-only fulfilled line fact. |
-| `stock_overcommitment_exception` | Import/base conflict requiring operator review. |
-
-## HTTP Adapter Contract
-
-| Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/customer/cart` | Read authoritative cart. |
-| `PUT` | `/v1/customer/cart/lines/{listing_id}` | Set target quantity; zero removes. |
-| `POST` | `/v1/customer/cart/reconcile` | Revalidate current listing/price/stock/context facts. |
-| `POST` | `/v1/customer/checkout/preview` | Produce/replay a current quote. |
-| `GET` | `/v1/customer/checkout/payment-methods?quote_id=` | Return eligible Razorpay/COD/pay-at-pickup modes. |
-| `POST` | `/v1/customer/orders` | V2-003 adapter invoking `admit_order`; requires current quote, slot, mode, idempotency, and expected versions. |
-
-There are no public checkout-session, stock-hold, or capacity-hold mutation
-routes.
-
-Stable problems include:
-
-```text
-cart.revision_conflict
-cart.listing_not_addable
-cart.quantity_capped
-cart.reconcile_required
-checkout.quote_stale
-checkout.quote_expired
-checkout.quote_consumed
-checkout.minimum_not_met
-checkout.unserviceable
-checkout.payment_mode_unavailable
-checkout.stock_changed
-fulfilment_window.full
-fulfilment_window.cutoff_passed
-stock.commitment_conflict
-stock.rebase_overcommitted
-```
-
-## Failure And Recovery
-
-- Razorpay admission creates `awaiting_payment`; its initial expiry is 10
-  minutes. Expiry changes order state and releases all stock/window facts once.
-- COD and pay-at-pickup admission enter fulfilment without Razorpay.
-- Customer cancellation is legal only before the first line becomes `Picked`;
-  accepted cancellation releases every unconsumed commitment and the window in
-  the same transaction.
-- All-lines-unavailable cancels the order and releases the window. Partial
-  unavailable lines do not recalculate delivery eligibility.
-- Database failure rolls back order, stock, window, and quote consumption.
-- Unknown payment state never releases stock merely because the app disconnects.
-  V2-012 reconciliation resolves verified provider facts.
-- No offline mutation queue exists; a failed network request must be retried
-  online with the same idempotency key.
-
-## Guards
-
-| Guard | Default | Effect |
-|---|---|---|
-| `commerce.cart.enabled` | off | Enables cart reads/mutations. |
-| `commerce.checkout_preview.enabled` | off | Enables quote creation. |
-| `commerce.order_admission.enabled` | off | Enables atomic order admission. |
-| `commerce.cod.enabled` | off | Enables delivery COD eligibility. |
-| `commerce.pay_at_pickup.enabled` | off | Enables store pickup payment-at-handoff. |
-| `commerce.razorpay.enabled` | off | Enables Razorpay quote/admission after V2-012 evidence. |
-
-Disabling admission never blocks exact-once expiry/cancellation release,
-consumption, payment reconciliation, reads, audit, or recovery.
-
-## Verification Evidence Required
-
-- RLS, idempotency, expected-version, and cross-customer cart/order tests.
-- Single-use quote and atomic successful-idempotency-completion tests, including
-  concurrent different-key admission and ambiguous-response replay.
-- Integer-paise tests for minimum, threshold equality, delivery fee, pickup fee,
-  and shortage behavior.
-- Fixed-pack tests proving `N.000` admission and rejection of fractional
-  cart/order quantities without changing V2-024 storage.
-- Concurrent last-unit and last-window-capacity tests proving one winner and no
-  partial order.
-- Import-versus-admission and create-versus-release tests using the global lock
-  order.
-- Quote invalidation tests for price, stock, address, serviceability, payment,
-  fulfilment mode, slot, and cutoff changes.
-- Ten-minute Razorpay expiry, COD/pay-at-pickup, first-Picked cancellation gate,
-  unavailable-line release, and all-unavailable tests.
-- OpenAPI/generated-client tests proving no public hold routes.
-- Fresh dedicated-database evidence proving one zero/unknown stock account per
-  existing `stock_snapshot` across at least two tenants, source-write fencing,
-  bounded migrator role switching, exact parity, rollback/retry, and unchanged
-  forced-RLS source security.
-
-## Parallel Worktree Contract
-
-- The V2-068 integration worktree alone owns order/cart/quote/commitment files,
-  new cross-domain transaction migrations, and wiring to the V2-003 and V2-071
-  rule modules.
-- V2-003 and V2-071 may finish their rule modules independently against stable
-  data-only facts and fixtures. V2-068 wires them only after their contracts are
-  merged; no worktree imports code from another unmerged branch.
-- Catalog work remains on the implemented V2-024/V2-025 fixed-scale contract.
-  V2-068 adds no catalog migration and uses canonical `N.000` fixtures for
-  fixed-pack orders.
-- Exact file paths and migration identifiers must be reserved in the
-  implementation plan so concurrent worktrees have disjoint ownership.
-
-## Definition Of Done
-
-- One deep `orderroot` interface owns cart, quote, admission, and every
-  transaction that mutates an admitted order root.
-- No caller coordinates a transaction across order, stock, or window modules.
-- Quote consumption and the stored successful idempotency result commit with
-  the order or all roll back.
-- Order, every stock line, and exactly one delivery/pickup booking commit or
-  roll back together.
-- Pricing/minimum/fee decisions use integer paise and current backend facts.
-- No temporary hold/reaper, offline mutation, substitution, promotion, wallet,
-  POS/ERP authority, or parallel commerce module is introduced.
-- Plan 03 remains blocked until the exact V2-004 migration authority is
-  accepted, implemented, independently reviewed, verified, merged, and recorded
-  by the dependency router owner; no plan or local worktree substitutes for
-  that prerequisite.
-
-## Foundation Usage Evidence
-
-- Owning product/spec slice: V2-068 cart, quote, and Atomic Order Admission.
-- Foundation owners: V2-004 runtime/RLS/idempotency, V2-026 capabilities,
-  V2-050 OpenAPI/generated clients, and V2-001 release evidence.
-- Existing V2-003, V2-024/V2-025, and V2-071 seams are extended.
-- Forbidden/deferred: V2-048, PhonePe, live POS/ERP, automatic reconciliation,
-  substitutions, promotions, wallet, multi-outlet, and hold infrastructure.
-- New foundation introduced: No.
+Tests cover stale price/stock/address/window, insufficient stock, capacity
+races, mixed-line atomicity, idempotent retry/mismatch, cancellations, and
+partial/all unavailability. The cross-app journey must place a real COD order
+from a real published product without direct database changes.

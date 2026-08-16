@@ -26,6 +26,221 @@ func TestNewSCRAMVerifierDoesNotExposePlaintext(t *testing.T) {
 	}
 }
 
+func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		version int64
+		want    bool
+	}{
+		{cutoverVersion, true},
+		{ownerBootstrapAuthorityLegacyHead, true},
+		{ownerBootstrapAuthorityCurrentHead, true},
+		{ownerBootstrapAuthorityWidgetLoginHead, true},
+		{ownerBootstrapAuthorityOTPReissueHead, true},
+		{ownerBootstrapAuthorityRepeatOTPReissueHead, true},
+		{phase1RuntimeGrantsAuthorityHead, true},
+		{serviceabilityPolicyRepairAuthorityHead, true},
+		{storeSettingsConflictRepairAuthorityHead, true},
+		{customerAddressSetupPolicyAuthorityHead, true},
+		{customerCartSetupPolicyAuthorityHead, true},
+		{cutoverVersion - 1, false},
+		{cutoverVersion + 1, false},
+		{ownerBootstrapAuthorityMigrationVersion, false},
+		{ownerBootstrapAuthorityCurrentHead + 1, false},
+		{ownerBootstrapAuthorityRepeatOTPReissueHead + 1, false},
+		{phase1RuntimeGrantsAuthorityHead + 1, false},
+		{customerCartSetupPolicyAuthorityHead + 1, false},
+	} {
+		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
+			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
+		}
+	}
+}
+
+func TestOwnerBootstrapAuthorityCurrentHeadIncludesPhase1StaffProvisioning(t *testing.T) {
+	const phase1StaffProvisioningMigration int64 = 202608110026
+	if ownerBootstrapAuthorityCurrentHead != phase1StaffProvisioningMigration {
+		t.Fatalf(
+			"owner bootstrap authority head = %d, want Phase 1 staff migration %d",
+			ownerBootstrapAuthorityCurrentHead,
+			phase1StaffProvisioningMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(phase1StaffProvisioningMigration) {
+		t.Fatal("Phase 1 staff-provisioning head is not an accepted authority boundary")
+	}
+}
+
+func TestOwnerBootstrapAuthorityWidgetLoginHeadIncludesOTPFlowBinding(t *testing.T) {
+	const widgetLoginFlowBindingMigration int64 = 202608130030
+	if ownerBootstrapAuthorityWidgetLoginHead != widgetLoginFlowBindingMigration {
+		t.Fatalf(
+			"widget-login authority head = %d, want OTP flow-binding migration %d",
+			ownerBootstrapAuthorityWidgetLoginHead,
+			widgetLoginFlowBindingMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(widgetLoginFlowBindingMigration) {
+		t.Fatal("OTP flow-binding head is not an accepted authority boundary")
+	}
+}
+
+func TestOwnerBootstrapAuthorityOTPReissueHeadIncludesExpiredReissue(t *testing.T) {
+	const expiredOTPReissueMigration int64 = 202608130031
+	if ownerBootstrapAuthorityOTPReissueHead != expiredOTPReissueMigration {
+		t.Fatalf(
+			"OTP-reissue authority head = %d, want expired OTP reissue migration %d",
+			ownerBootstrapAuthorityOTPReissueHead,
+			expiredOTPReissueMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(expiredOTPReissueMigration) {
+		t.Fatal("expired OTP reissue head is not an accepted authority boundary")
+	}
+	if acceptedOwnerBootstrapOTPReissueRelationSHA256 != acceptedOwnerBootstrapWidgetLoginRelationSHA256 {
+		t.Fatal("expired OTP reissue unexpectedly changes unrelated relation authority")
+	}
+}
+
+func TestOwnerBootstrapAuthorityRepeatOTPReissueHeadIncludesPerProofRecovery(t *testing.T) {
+	const repeatOTPReissueMigration int64 = 202608130032
+	if ownerBootstrapAuthorityRepeatOTPReissueHead != repeatOTPReissueMigration {
+		t.Fatalf(
+			"repeat OTP-reissue authority head = %d, want per-proof migration %d",
+			ownerBootstrapAuthorityRepeatOTPReissueHead,
+			repeatOTPReissueMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(repeatOTPReissueMigration) {
+		t.Fatal("repeat OTP-reissue head is not an accepted authority boundary")
+	}
+	if acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256 != acceptedOwnerBootstrapOTPReissueRelationSHA256 {
+		t.Fatal("repeat OTP reissue unexpectedly changes unrelated relation authority")
+	}
+}
+
+func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing.T) {
+	const phase1RuntimeGrantsMigration int64 = 202608130034
+	const serviceabilityPolicyRepairMigration int64 = 202608140035
+	const storeSettingsConflictRepairMigration int64 = 202608140036
+	const customerAddressSetupPolicyMigration int64 = 202608150037
+	const customerCartSetupPolicyMigration int64 = 202608150038
+	if phase1RuntimeGrantsAuthorityHead != phase1RuntimeGrantsMigration {
+		t.Fatalf(
+			"Phase 1 runtime authority head = %d, want runtime grants migration %d",
+			phase1RuntimeGrantsAuthorityHead,
+			phase1RuntimeGrantsMigration,
+		)
+	}
+	if serviceabilityPolicyRepairAuthorityHead != serviceabilityPolicyRepairMigration {
+		t.Fatalf(
+			"serviceability repair authority head = %d, want repair migration %d",
+			serviceabilityPolicyRepairAuthorityHead,
+			serviceabilityPolicyRepairMigration,
+		)
+	}
+	if storeSettingsConflictRepairAuthorityHead != storeSettingsConflictRepairMigration {
+		t.Fatalf(
+			"store-settings conflict repair authority head = %d, want repair migration %d",
+			storeSettingsConflictRepairAuthorityHead,
+			storeSettingsConflictRepairMigration,
+		)
+	}
+	if customerAddressSetupPolicyAuthorityHead != customerAddressSetupPolicyMigration {
+		t.Fatalf(
+			"customer-address setup-policy authority head = %d, want repair migration %d",
+			customerAddressSetupPolicyAuthorityHead,
+			customerAddressSetupPolicyMigration,
+		)
+	}
+	if customerCartSetupPolicyAuthorityHead != customerCartSetupPolicyMigration {
+		t.Fatalf(
+			"customer-cart setup-policy authority head = %d, want repair migration %d",
+			customerCartSetupPolicyAuthorityHead,
+			customerCartSetupPolicyMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(phase1RuntimeGrantsMigration) ||
+		!authorityCutoverVersionAllowed(serviceabilityPolicyRepairMigration) ||
+		!authorityCutoverVersionAllowed(storeSettingsConflictRepairMigration) ||
+		!authorityCutoverVersionAllowed(customerAddressSetupPolicyMigration) ||
+		!authorityCutoverVersionAllowed(customerCartSetupPolicyMigration) {
+		t.Fatal("serviceability deployment boundaries are not accepted authority heads")
+	}
+	if acceptedServiceabilityPolicyRepairRelationSHA256 != acceptedPhase1RuntimeGrantsRelationSHA256 {
+		t.Fatal("serviceability function repair unexpectedly changes unrelated relation authority")
+	}
+	if acceptedStoreSettingsConflictRepairRelationSHA256 != acceptedServiceabilityPolicyRepairRelationSHA256 {
+		t.Fatal("store-settings function repair unexpectedly changes unrelated relation authority")
+	}
+	if acceptedCustomerAddressSetupPolicyRelationSHA256 != acceptedStoreSettingsConflictRepairRelationSHA256 {
+		t.Fatal("customer-address function repair unexpectedly changes unrelated relation authority")
+	}
+	if acceptedCustomerCartSetupPolicyRelationSHA256 != acceptedCustomerAddressSetupPolicyRelationSHA256 {
+		t.Fatal("customer-cart function repair unexpectedly changes unrelated relation authority")
+	}
+}
+
+func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
+	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
+	for _, test := range []struct {
+		name    string
+		version int64
+		hash    string
+		count   int
+		want    bool
+	}{
+		{"original boundary", cutoverVersion, acceptedFunctionInventorySHA256, 0, true},
+		{"legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"repeat OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityRepeatOTPReissueHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"Phase 1 runtime grants head", phase1RuntimeGrantsAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"serviceability repair head", serviceabilityPolicyRepairAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"store-settings conflict repair head", storeSettingsConflictRepairAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"customer-address setup-policy repair head", customerAddressSetupPolicyAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"customer-cart setup-policy repair head", customerCartSetupPolicyAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
+		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at repeat OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityRepeatOTPReissueHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at Phase 1 runtime grants head", phase1RuntimeGrantsAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at serviceability repair head", serviceabilityPolicyRepairAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at store-settings conflict repair head", storeSettingsConflictRepairAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at customer-address setup-policy repair head", customerAddressSetupPolicyAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at customer-cart setup-policy repair head", customerCartSetupPolicyAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateAuthorityFunctionInventoryPhase(test.version, test.hash, test.count)
+			if (err == nil) != test.want {
+				t.Fatalf("inventory phase validation error = %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUnrelatedRelationInventoryHashIsDeterministicAndExact(t *testing.T) {
+	first := map[string]string{
+		"public.beta":  "r\x1fzapna_core_owner\x1f",
+		"public.alpha": "r\x1fzapna_core_owner\x1f",
+	}
+	second := map[string]string{
+		"public.alpha": "r\x1fzapna_core_owner\x1f",
+		"public.beta":  "r\x1fzapna_core_owner\x1f",
+	}
+	baseline := hashUnrelatedRelationInventory(first)
+	if baseline != hashUnrelatedRelationInventory(second) {
+		t.Fatal("relation inventory hash depends on map iteration order")
+	}
+	second["public.beta"] = "r\x1fzapna_core_owner\x1fextra"
+	if baseline == hashUnrelatedRelationInventory(second) {
+		t.Fatal("relation inventory hash ignored authority drift")
+	}
+}
+
 func TestValidateRelationOwnershipTransition(t *testing.T) {
 	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
 	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
@@ -842,10 +1057,10 @@ func TestV2033PostCutoverFunctionInventoryPreservesTheOriginalHashPhase(t *testi
 		want  bool
 	}{
 		{"original inventory", acceptedFunctionInventorySHA256, 0, true},
-		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 5, true},
+		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures), true},
 		{"post-cutover hash without identities", acceptedV2033PostCutoverFunctionInventorySHA256, 0, false},
-		{"original hash after post-cutover", acceptedFunctionInventorySHA256, 5, false},
-		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 4, false},
+		{"original hash after post-cutover", acceptedFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures), false},
+		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures) - 1, false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			err := validateV2033FunctionInventorySHA256(testCase.hash, testCase.count)
@@ -1660,7 +1875,10 @@ func validMigrationSnapshot() migrationSnapshot {
 			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
 		},
 		ReferenceACL: map[string][]aclState{
-			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"store": {
+				{Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantee: ownerRole, Privilege: "REFERENCES"},
+			},
 			"outlet": {
 				{Grantee: runtimeRole, Privilege: "INSERT"},
 				{Grantee: runtimeRole, Privilege: "SELECT"},
@@ -1676,7 +1894,10 @@ func validMigrationSnapshot() migrationSnapshot {
 				{Grantee: ownerRole, Privilege: "UPDATE"},
 			},
 		},
-		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
+		V2033DependencyACL: []aclState{
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
 		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},
 		V2026RegistryAuthority:  validV2026RegistryAuthorityState(v2026RegistryAuthorityExact),
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},

@@ -10,7 +10,7 @@ GPT-5.4 and GPT-5.5 models are forbidden for all implementation, review, plannin
 
 The workflow keyword is `MODEL-ORCHESTRATION`.
 
-The repository-root `AGENTS.md` will contain the concise mandatory routing policy and a link to `docs/agent-guides/model-orchestration.md`. Agents must read that linked workflow before selecting models, dispatching implementation agents, launching reviewers, adjudicating findings, or deciding production readiness.
+The repository-root `AGENTS.md` will contain the concise mandatory routing policy and invoke `pnpm repo:context`, backed by `tools/repo-layout/config/agent-routing.v1.json`.
 
 The detailed workflow belongs in one dedicated guide so model responsibilities, risk tiers, and review loops are not duplicated across plans or agent instructions.
 
@@ -98,7 +98,7 @@ An explicit higher-level repository or user policy may narrow the workflow furth
 ## Success Criteria
 
 - `AGENTS.md` replaces its current GPT-5.4/GPT-5.5 policy with the concise `MODEL-ORCHESTRATION` routing rule and link.
-- `docs/agent-guides/model-orchestration.md` contains the detailed executable workflow.
+- `tools/repo-layout/config/agent-routing.v1.json` contains the machine-readable routing workflow.
 - No active instruction recommends or mandates GPT-5.4 or GPT-5.5.
 - Trivial changes use deterministic checks rather than automatic multi-agent review.
 - Material findings are confirmed before repair.

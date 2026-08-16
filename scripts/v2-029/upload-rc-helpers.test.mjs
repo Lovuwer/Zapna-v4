@@ -17,7 +17,22 @@ const seaweedDataPreparationPath = join(repoRoot, "infra/v2-029-upload-evidence/
 const coreLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-tests.sh");
 const coreServiceLauncherPath = join(repoRoot, "infra/v2-029-upload-evidence/run-core-service.sh");
 const coreRuntimeEnvironmentLibraryPath = join(repoRoot, "infra/v2-029-upload-evidence/lib/core-runtime-environment.lib");
+const clamdConfigPath = join(repoRoot, "infra/v2-029-upload-evidence/clamd/clamd.conf");
 const attendedInputPath = join(repoRoot, "scripts/v2-029/openbao-attended-input.ps1");
+
+test("ClamAV effective limits match the Core upload scanner contract", async () => {
+  const source = await readFile(clamdConfigPath, "utf8");
+  for (const directive of [
+    "StreamMaxLength 40M",
+    "MaxScanSize 160M",
+    "MaxFileSize 40M",
+    "MaxRecursion 8",
+    "MaxFiles 5000",
+    "AlertExceedsMax yes",
+  ]) {
+    assert.match(source, new RegExp(`^${directive}$`, "m"));
+  }
+});
 
 test("attended stdin reader stops after the 64 KiB limit plus one detection byte", async () => {
   const { readBoundedAttendedInput } = await import("./upload-rc-secrets.ts");

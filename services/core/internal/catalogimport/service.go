@@ -88,6 +88,7 @@ type Service interface {
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
+	ReviewBatch(context.Context, Scope, ReviewBatchCommand) (ReviewBatchResult, error)
 	BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error)
 	Approve(context.Context, Scope, ApprovalCommand) (ApprovalResult, error)
 	ApplyApprovedImport(context.Context, Scope, ApprovedImportCommand) (SealedApplyResult, error)

@@ -450,6 +450,9 @@ func applyConfigurationTx(
 		command.PreparationLeadMinute, slotState, databaseNow); err != nil {
 		return Template{}, fmt.Errorf("apply fulfilment window configuration: %w", err)
 	}
+	if _, err := materializeHorizonTx(ctx, tx, request.Scope); err != nil {
+		return Template{}, err
+	}
 	if err := appendConfigurationEventTx(ctx, tx, request, template.TemplateID); err != nil {
 		return Template{}, err
 	}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ test("validates Expo app baselines and keeps production submission blocked", asy
   await mkdir(join(appRoot, "src"), { recursive: true });
   await writeFile(join(appRoot, "package.json"), JSON.stringify({
     name: "@zapna/customer-app",
-    zapna: { baseline: { expoSdk: "56", react: "19.2.0", reactNative: "0.85", newArchitecture: true } },
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
     scripts: { "expo:doctor": "node ../../scripts/repo/expo-gate.ts doctor" }
   }));
   await writeFile(join(appRoot, "app.config.ts"), "export default { expo: { newArchEnabled: true, extra: { bd001StoreSubmission: 'blocked' } } };\n");
@@ -30,6 +30,31 @@ test("validates Expo app baselines and keeps production submission blocked", asy
   assert.equal(checks.every((check) => check.status !== "fail"), true);
 });
 
+test("accepts an Expo Router layout as the application entry route", async () => {
+  const root = join(tmpdir(), "zapna-expo-layout-entry-test");
+  const appRoot = join(root, "apps/customer-app");
+  await mkdir(join(appRoot, "app"), { recursive: true });
+  await mkdir(join(appRoot, "src"), { recursive: true });
+  await writeFile(join(appRoot, "package.json"), JSON.stringify({
+    name: "@zapna/customer-app",
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
+  }));
+  await writeFile(join(appRoot, "app.config.ts"), "export default { expo: { newArchEnabled: true } };\n");
+  await writeFile(join(appRoot, "tsconfig.json"), "{}\n");
+  await writeFile(join(appRoot, "app/_layout.tsx"), "export default function Layout() { return null; }\n");
+  await writeFile(join(appRoot, "src/app-metadata.ts"), "export const appMetadata = {};\n");
+  await writeFile(join(appRoot, "eas.json"), JSON.stringify({
+    build: { development: {}, preview: {}, production: {} },
+    submit: { production: { storeSubmissionBlockedBy: "BD-001" } },
+  }));
+
+  const checks = await expoGate.collectExpoChecks(root, ["customer-app"]);
+  assert.equal(checks.some((item) =>
+    item.code === "V2-001-POLICY-EXPO-PATH"
+      && item.message === "customer-app has an Expo Router entry route."
+      && item.status === "pass"), true);
+});
+
 test("validates V2-050 EAS profiles channels runtime policy and remote versioning", async () => {
   const root = join(tmpdir(), "zapna-expo-v2-050-gate-test");
   const appRoot = join(root, "apps/customer-app");
@@ -37,7 +62,7 @@ test("validates V2-050 EAS profiles channels runtime policy and remote versionin
   await mkdir(join(appRoot, "src"), { recursive: true });
   await writeFile(join(appRoot, "package.json"), JSON.stringify({
     name: "@zapna/customer-app",
-    zapna: { baseline: { expoSdk: "56", react: "19.2.0", reactNative: "0.85", newArchitecture: true } },
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
     scripts: {
       "expo:doctor": "node ../../scripts/repo/expo-gate.ts doctor customer-app",
       "eas:validate": "node ../../scripts/repo/expo-gate.ts eas customer-app"
@@ -98,6 +123,74 @@ export function handleCustomerProtectedDeepLink() { return Promise.resolve(true)
   assert.equal(checks.every((check) => check.status !== "fail"), true);
 });
 
+test("accepts the customer Router layout hook and Android Maps build-key reference", async () => {
+  const root = join(tmpdir(), "zapna-expo-v2-050-router-maps-test");
+  const appRoot = join(root, "apps/customer-app");
+  await rm(root, { recursive: true, force: true });
+  await mkdir(join(appRoot, "app"), { recursive: true });
+  await mkdir(join(appRoot, "src"), { recursive: true });
+  await writeFile(join(appRoot, "package.json"), JSON.stringify({
+    name: "@zapna/customer-app",
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
+    scripts: { "eas:validate": "node ../../scripts/repo/expo-gate.ts eas customer-app" }
+  }));
+  await writeFile(join(appRoot, "app.config.ts"), `
+declare const process: { env?: { GOOGLE_MAPS_ANDROID_API_KEY?: string } };
+const googleMapsAndroidAPIKey = process.env?.GOOGLE_MAPS_ANDROID_API_KEY ?? "";
+export default {
+  expo: {
+    newArchEnabled: true,
+    version: "1.2.3",
+    runtimeVersion: { policy: "appVersion" },
+    android: { config: { googleMaps: { apiKey: googleMapsAndroidAPIKey } } },
+    extra: {
+      eas: { projectId: "fixture-customer-app" },
+      zapna: {
+        bd001StoreSubmission: "blocked",
+        environmentChannels: { development: "development", preview: "preview", staging: "staging", production: "production" }
+      }
+    }
+  }
+};\n`);
+  await writeFile(join(appRoot, "tsconfig.json"), "{}\n");
+  await writeFile(join(appRoot, "app/_layout.tsx"), `
+import { registerCustomerLoginCompletionPolicyCheck } from "../src/api-client";
+registerCustomerLoginCompletionPolicyCheck();
+export default function Layout() { return null; }\n`);
+  await writeFile(join(appRoot, "src/api-client.ts"), `
+import { Linking } from "react-native";
+export function installCustomerAppLifecycleHandlers(runtime) {
+  return Linking.addEventListener("url", async event => {
+    await handleCustomerProtectedDeepLink(event.url, runtime);
+  });
+}
+function isCustomerBlockedClientSupportDeepLink(parsed) {
+  return parsed.pathname === "/support/blocked-client" ||
+    (parsed.hostname === "support" && parsed.pathname === "/blocked-client");
+}
+export function triggerCustomerLoginComplete() { return Promise.resolve(null); }
+export function registerCustomerLoginCompletionPolicyCheck() {
+  globalThis.__ZAPNA_AUTH_LIFECYCLE__ = { customer: { onLoginComplete: triggerCustomerLoginComplete } };
+}
+export function handleCustomerProtectedDeepLink() { return Promise.resolve(true); }\n`);
+  await writeFile(join(appRoot, "src/app-metadata.ts"), "export const appMetadata = { apiClientVersion: '1.0.0' };\n");
+  await writeFile(join(appRoot, "eas.json"), JSON.stringify({
+    cli: { version: ">= 13.0.0", appVersionSource: "remote" },
+    build: {
+      development: { environment: "development", developmentClient: true, distribution: "internal", channel: "development" },
+      preview: { environment: "preview", distribution: "internal", channel: "preview" },
+      staging: { environment: "preview", distribution: "internal", channel: "staging" },
+      production: { environment: "production", distribution: "store", channel: "production", autoIncrement: true }
+    },
+    submit: { production: { storeSubmissionBlockedBy: "BD-001" } }
+  }));
+  await writeV2050EvidenceFixtures(root);
+
+  const checks = await expoGate.collectExpoChecks(root, ["customer-app"], { spec: "V2-050" });
+  assert.equal(checks.find((check) => check.code === "EVIDENCE-V2-050-SECRET-EXPOSURE")?.status, "pass");
+  assert.equal(checks.find((check) => check.code === "EVIDENCE-V2-050-LOGIN-COMPLETION-HOOK")?.status, "pass");
+});
+
 test("fails V2-050 Expo validation when rollout fixture omits rollback update group evidence", async () => {
   const root = join(tmpdir(), "zapna-expo-v2-050-evidence-fail-test");
   const appRoot = join(root, "apps/customer-app");
@@ -105,7 +198,7 @@ test("fails V2-050 Expo validation when rollout fixture omits rollback update gr
   await mkdir(join(appRoot, "src"), { recursive: true });
   await writeFile(join(appRoot, "package.json"), JSON.stringify({
     name: "@zapna/customer-app",
-    zapna: { baseline: { expoSdk: "56", react: "19.2.0", reactNative: "0.85", newArchitecture: true } },
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
     scripts: { "eas:validate": "node ../../scripts/repo/expo-gate.ts eas customer-app --spec V2-050 --report json" }
   }));
   await writeFile(join(appRoot, "app.config.ts"), `export default {
@@ -142,7 +235,7 @@ test("fails V2-050 Expo validation when dry-run rollout fixture claims live prod
   await mkdir(join(appRoot, "src"), { recursive: true });
   await writeFile(join(appRoot, "package.json"), JSON.stringify({
     name: "@zapna/customer-app",
-    zapna: { baseline: { expoSdk: "56", react: "19.2.0", reactNative: "0.85", newArchitecture: true } },
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
     scripts: { "eas:validate": "node ../../scripts/repo/expo-gate.ts eas customer-app --spec V2-050 --report json" }
   }));
   await writeFile(join(appRoot, "app.config.ts"), `export default {
@@ -183,7 +276,7 @@ test("fails V2-050 Expo validation for prefixed production channel and public se
   await mkdir(join(appRoot, "src"), { recursive: true });
   await writeFile(join(appRoot, "package.json"), JSON.stringify({
     name: "@zapna/customer-app",
-    zapna: { baseline: { expoSdk: "56", react: "19.2.0", reactNative: "0.85", newArchitecture: true } },
+    zapna: { baseline: { expoSdk: "54", react: "19.1.0", reactNative: "0.81", newArchitecture: true } },
     scripts: { "eas:validate": "node ../../scripts/repo/expo-gate.ts eas customer-app" }
   }));
   await writeFile(join(appRoot, "app.config.ts"), `export default {

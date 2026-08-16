@@ -31,7 +31,8 @@
 ## Mandatory Worker Skills
 
 - [x] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [x] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; route architecture/source-authority findings to Terra and forensic security/failure/test review to Luna xhigh before marking this plan complete.
+- [x] Run `pnpm repo:context` and apply its emitted independent review route
+  plus `zapna-slice-review-verdict` before marking this plan complete.
 
 ## V2-033 Compatibility Invariant
 

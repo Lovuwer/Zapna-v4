@@ -1,0 +1,8 @@
+diff --git a/services/core/internal/orders/list.go b/services/core/internal/orders/list.go
+index 1111111..2222222 100644
+--- a/services/core/internal/orders/list.go
++++ b/services/core/internal/orders/list.go
+@@ -20,7 +20,7 @@ func ListOrders(ctx context.Context, db DB, tenantID uuid.UUID) ([]Order, error)
+-	return withtenant.Query(ctx, db, tenantID, listOrdersSQL)
++	return db.Query(ctx, listOrdersSQL)
+ }

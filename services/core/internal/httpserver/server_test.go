@@ -26,10 +26,394 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
+	"github.com/zapna/core/internal/orderroot"
+	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/serviceability"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 )
+
+func TestServerOrderAdmissionUsesAuthorizedCustomerContextAndProductIdempotency(t *testing.T) {
+	service := &serverAdmissionStub{
+		result: orderroot.AdmissionResult{
+			OrderID:          "44444444-4444-4444-8444-444444444444",
+			OrderNumber:      "ZP-444444444444",
+			Status:           "confirmed",
+			SubtotalPaise:    15000,
+			DeliveryFeePaise: 500,
+			TotalPaise:       15500,
+			CODDuePaise:      15500,
+		},
+	}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:           api.EnvironmentProduction,
+		OrderAdmissionService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID:           "22222222-2222-4222-8222-222222222222",
+					Type:         "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(
+		`{"quote_id":"33333333-3333-4333-8333-333333333333"}`,
+	))
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Idempotency-Key", "customer-order-admission-0001")
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if service.calls != 1 ||
+		service.authorization.TenantID != "11111111-1111-4111-8111-111111111111" ||
+		service.authorization.ActorID != "22222222-2222-4222-8222-222222222222" ||
+		service.authorization.ActorType != "customer" ||
+		service.authorization.Capability != "customer.order.admit" {
+		t.Fatalf("authorization = %#v", service.authorization)
+	}
+}
+
+func TestServerCustomerCartRoutesUseTrustedScopeHeadersAndService(t *testing.T) {
+	service := &serverCartStub{snapshot: orderroot.CartSnapshot{
+		CartID: "55555555-5555-4555-8555-555555555555", Version: 1,
+		State: "active", Lines: []orderroot.CartLineSnapshot{}, SubtotalPaise: 0,
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:         api.EnvironmentProduction,
+		CustomerCartService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{TenantID: "11111111-1111-4111-8111-111111111111", Exists: true},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/customer/cart", nil)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.readCalls != 1 ||
+		service.authorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.authorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.authorization.Capability != "customer.cart.read" {
+		t.Fatalf("status/body/calls/auth = %d %s %d %#v", recorder.Code, recorder.Body.String(), service.readCalls, service.authorization)
+	}
+}
+
+func TestServerCustomerFulfilmentWindowsUseConfirmedAddressAndTrustedOutlet(t *testing.T) {
+	service := &serverCheckoutStub{result: orderroot.CheckoutWindowsResult{
+		AddressID:      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion: 3,
+		Windows:        []orderroot.CheckoutWindow{},
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:             api.EnvironmentProduction,
+		CustomerCheckoutService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{TenantID: "11111111-1111-4111-8111-111111111111", Exists: true},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/customer/fulfilment-windows?address_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&address_version=3",
+		nil,
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.calls != 1 ||
+		service.authorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.authorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.authorization.Capability != "customer.checkout.preview" ||
+		service.query.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.query.AddressVersion != 3 {
+		t.Fatalf(
+			"status/body/calls/auth/query = %d %s %d %#v %#v",
+			recorder.Code, recorder.Body.String(), service.calls, service.authorization, service.query,
+		)
+	}
+}
+
+func TestServerCustomerCheckoutPreviewUsesConfirmedAddressSlotAndTrustedOutlet(t *testing.T) {
+	service := &serverCheckoutStub{quote: orderroot.CheckoutQuoteResult{
+		QuoteID:               "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		CartID:                "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+		CartVersion:           4,
+		AddressID:             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion:        3,
+		ServiceabilityVersion: 5,
+		Window: orderroot.CheckoutWindow{
+			SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			Version:          2,
+			LocalServiceDate: "2026-08-14",
+			StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+			EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+			CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+		},
+		CommercialConfigurationVersion: 6,
+		SubtotalPaise:                  15000,
+		DeliveryFeePaise:               500,
+		TotalPaise:                     15500,
+		PaymentMethod:                  "cod",
+		ExpiresAt:                      time.Date(2026, 8, 14, 3, 40, 0, 0, time.UTC),
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:             api.EnvironmentProduction,
+		CustomerCheckoutService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/customer/checkout/preview",
+		strings.NewReader(`{
+			"address_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			"address_version":3,
+			"window_slot_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			"window_slot_version":2,
+			"payment_method":"cod"
+		}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Idempotency-Key", "customer-checkout-preview-0001")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated ||
+		service.previewCalls != 1 ||
+		service.previewAuthorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.previewAuthorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.previewAuthorization.Capability != "customer.checkout.preview" ||
+		service.previewCommand.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.previewCommand.WindowSlotID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" ||
+		service.previewCommand.PaymentMethod != "cod" {
+		t.Fatalf(
+			"status/body/calls/auth/command = %d %s %d %#v %#v",
+			recorder.Code,
+			recorder.Body.String(),
+			service.previewCalls,
+			service.previewAuthorization,
+			service.previewCommand,
+		)
+	}
+}
+
+func TestServerCustomerLocationAutocompleteUsesProtectedProviderRoute(t *testing.T) {
+	provider := &serverLocationProviderStub{
+		suggestions: []serviceability.PlaceSuggestion{{
+			PlaceID: "ChIJpilot", PrimaryText: "Kanjikuzhy",
+			SecondaryText: "Kottayam, Kerala, India",
+			FullText:      "Kanjikuzhy, Kottayam, Kerala, India",
+		}},
+	}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:              api.EnvironmentProduction,
+		CustomerLocationProvider: provider,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/customer/locations/autocomplete",
+		strings.NewReader(`{
+		  "query":"Kanjikuzhy",
+		  "session_token":"33333333-3333-4333-8333-333333333333"
+		}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Idempotency-Key", "customer-location-query-0001")
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || provider.autocompleteCalls != 1 ||
+		provider.autocomplete.Query != "Kanjikuzhy" {
+		t.Fatalf(
+			"status/body/calls/input = %d %s %d %#v",
+			recorder.Code, recorder.Body.String(),
+			provider.autocompleteCalls, provider.autocomplete,
+		)
+	}
+}
+
+type serverAdmissionStub struct {
+	calls         int
+	authorization orderroot.AdmissionAuthorization
+	result        orderroot.AdmissionResult
+}
+
+type serverCartStub struct {
+	readCalls     int
+	authorization orderroot.CartAuthorization
+	snapshot      orderroot.CartSnapshot
+}
+
+type serverCheckoutStub struct {
+	calls                int
+	authorization        orderroot.CheckoutAuthorization
+	query                orderroot.CheckoutWindowsQuery
+	result               orderroot.CheckoutWindowsResult
+	previewCalls         int
+	previewAuthorization orderroot.CheckoutAuthorization
+	previewCommand       orderroot.CheckoutPreviewCommand
+	quote                orderroot.CheckoutQuoteResult
+}
+
+func (stub *serverCheckoutStub) ListWindows(
+	_ context.Context,
+	authorization orderroot.CheckoutAuthorization,
+	query orderroot.CheckoutWindowsQuery,
+) (orderroot.CheckoutWindowsResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	stub.query = query
+	return stub.result, nil
+}
+
+func (stub *serverCheckoutStub) Preview(
+	_ context.Context,
+	authorization orderroot.CheckoutAuthorization,
+	command orderroot.CheckoutPreviewCommand,
+) (orderroot.CheckoutQuoteResult, error) {
+	stub.previewCalls++
+	stub.previewAuthorization = authorization
+	stub.previewCommand = command
+	return stub.quote, nil
+}
+
+type serverLocationProviderStub struct {
+	autocompleteCalls int
+	autocomplete      serviceability.AutocompleteRequest
+	suggestions       []serviceability.PlaceSuggestion
+	resolved          serviceability.ResolvedPlace
+}
+
+func (stub *serverLocationProviderStub) Autocomplete(
+	_ context.Context,
+	request serviceability.AutocompleteRequest,
+) ([]serviceability.PlaceSuggestion, error) {
+	stub.autocompleteCalls++
+	stub.autocomplete = request
+	return stub.suggestions, nil
+}
+
+func (stub *serverLocationProviderStub) PlaceDetails(
+	context.Context,
+	serviceability.PlaceDetailsRequest,
+) (serviceability.ResolvedPlace, error) {
+	return stub.resolved, nil
+}
+
+func (stub *serverLocationProviderStub) ReverseGeocode(
+	context.Context,
+	serviceability.ReverseGeocodeRequest,
+) (serviceability.ResolvedPlace, error) {
+	return stub.resolved, nil
+}
+
+func (stub *serverCartStub) Read(
+	_ context.Context,
+	authorization orderroot.CartAuthorization,
+	_ string,
+) (orderroot.CartSnapshot, error) {
+	stub.readCalls++
+	stub.authorization = authorization
+	return stub.snapshot, nil
+}
+
+func (stub *serverCartStub) Replace(
+	context.Context,
+	orderroot.CartAuthorization,
+	orderroot.CartReplaceCommand,
+) (orderroot.CartSnapshot, error) {
+	return stub.snapshot, nil
+}
+
+func (stub *serverAdmissionStub) Admit(
+	_ context.Context,
+	authorization orderroot.AdmissionAuthorization,
+	_ orderroot.AdmissionCommand,
+) (orderroot.AdmissionResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	return stub.result, nil
+}
 
 func testBuildInfo() buildinfo.Info {
 	return buildinfo.Info{
@@ -371,13 +755,35 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 		},
 	}}
 	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
 		StepUpChallengeService: service,
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			const tenantID = "11111111-1111-4111-8111-111111111111"
+			const actorID = "22222222-2222-4222-8222-222222222222"
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
 	})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/step-up/challenges/"+challengeID+"/verify", strings.NewReader(`{"proof_method":"otp","proof_evidence_ref":"kratos-proof-ref","challenge_nonce":"AAAAAAAAAAAAAAAAAAAAAA"}`))
 	request.Header.Set(api.RequestIDHeader, "11111111-1111-4111-8111-111111111111")
 	request.Header.Set("Authorization", "Bearer kratos-session")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
 	request.Header.Set("X-Zapna-Challenge-TTL-Seconds", "180")
 	request.Header.Set(idempotency.Header, "idem-verify-route-001")
 	response := httptest.NewRecorder()
@@ -392,6 +798,217 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 	}
 	if service.verifyLast.RawSessionEvidence != "Bearer kratos-session" {
 		t.Fatalf("session evidence = %q", service.verifyLast.RawSessionEvidence)
+	}
+
+}
+
+func TestStepUpChallengeCreateDoesNotPreemptServiceOwnedIdempotency(t *testing.T) {
+	const (
+		tenantID = "11111111-1111-4111-8111-111111111111"
+		actorID  = "22222222-2222-4222-8222-222222222222"
+		key      = "operator-step-up-create-0001"
+	)
+	store := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
+	service := &selfIdempotentStepUpChallengeAPI{store: store}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: service,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability, "commercial.configuration.activate"},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID:   "commercial-configuration-v1:store:outlet",
+					Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges",
+		strings.NewReader(`{"action_key":"commercial_configuration_activate","target_type":"commercial_configuration","target_id":"commercial-configuration-v1:store:outlet","expected_version":0,"device_binding_proof":"v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set(idempotency.Header, key)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", response.Code, response.Body.String())
+	}
+	if service.createCalls != 1 || len(store.began) != 1 {
+		t.Fatalf("service calls/idempotency begins = %d/%d, want 1/1", service.createCalls, len(store.began))
+	}
+	if store.began[0].Scope != authstepup.DefaultStepUpChallengeIdempotencyScope ||
+		store.began[0].Key != key {
+		t.Fatalf("service-owned idempotency record = %#v", store.began[0])
+	}
+}
+
+func TestStepUpChallengeVerifyDoesNotPreemptServiceOwnedIdempotency(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+		key         = "operator-step-up-verify-0001"
+	)
+	store := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
+	service := &selfIdempotentStepUpChallengeAPI{store: store}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: service,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability, "commercial.configuration.activate"},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges/"+challengeID+"/verify",
+		strings.NewReader(`{"proof_method":"totp","proof_evidence_ref":"hmac-sha256:opaque","challenge_nonce":"MDEyMzQ1Njc4OWFiY2RlZg"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set(idempotency.Header, key)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if service.verifyCalls != 1 || len(store.began) != 1 {
+		t.Fatalf("service calls/idempotency begins = %d/%d, want 1/1", service.verifyCalls, len(store.began))
+	}
+	if store.began[0].Scope != authstepup.DefaultStepUpProofVerifyIdempotencyScope ||
+		store.began[0].Key != key {
+		t.Fatalf("service-owned idempotency record = %#v", store.began[0])
+	}
+}
+
+func TestSharedStepUpMobileSessionCannotSpoofOperatorWebCompatibility(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+	)
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: &fakeStepUpChallengeAPI{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "customer", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeCustomer, TenantID: tenantID,
+					ClientSurface: authstepup.CustomerAppClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges/"+challengeID+"/verify",
+		strings.NewReader(`{"proof_method":"otp","proof_evidence_ref":"kratos-proof-ref","challenge_nonce":"AAAAAAAAAAAAAAAAAAAAAA"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set("X-Zapna-Client-Surface", authstepup.OperatorWebClientSurface)
+	request.Header.Set(idempotency.Header, "idem-verify-route-002")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusBadRequest, "api.invalid_version_policy_request")
+}
+
+func TestOperatorWebTOTPEnrollmentUsesDedicatedProductionResolverWithoutMobileHeaders(t *testing.T) {
+	service := &fakeTOTPAPI{startResponse: authstepup.TOTPEnrollmentStartResponse{
+		EnrollmentID:     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		ProvisioningURI:  "otpauth://totp/Zapna%20Pilot?secret=REDACTED&issuer=Zapna",
+		ExpiresInSeconds: 300,
+	}}
+	resolverCalls := 0
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentProduction,
+		TOTPService: service,
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			resolverCalls++
+			const tenantID = "11111111-1111-4111-8111-111111111111"
+			const actorID = "22222222-2222-4222-8222-222222222222"
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: tenantID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/totp/enrollments",
+		strings.NewReader(`{}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(idempotency.Header, "operator-totp-enrollment-0001")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated || service.startCalls != 1 || resolverCalls != 1 {
+		t.Fatalf("status/body/service/resolver = %d %s %d %d", response.Code, response.Body.String(), service.startCalls, resolverCalls)
 	}
 }
 
@@ -1339,7 +1956,7 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 			ExpiresInSeconds:  300,
 			RetryAfterSeconds: 30,
 		},
-		verifyResult: authstepup.OTPVerifyResponse{IdentityContext: authstepup.OTPIdentityContext{
+		verifyResult: authstepup.OTPVerifyResponse{SessionToken: "opaque-native-session-token", IdentityContext: authstepup.OTPIdentityContext{
 			ActorID:        "11111111-1111-4111-8111-111111111111",
 			ActorType:      authstepup.ActorTypeCustomer,
 			AssuranceLevel: authstepup.AssuranceLevel1,
@@ -1373,7 +1990,7 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 		t.Fatalf("service send request missing propagated facts: %#v", service.lastSend)
 	}
 
-	verify := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	verify := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	verify.Header.Set(api.RequestIDHeader, requestID)
 	verify.Header.Set(idempotency.Header, "verify-idem-key-a")
 	verify.Header.Set("Authorization", "Bearer current-session-proof")
@@ -1385,6 +2002,11 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 	}
 	if !strings.Contains(verifyResponse.Body.String(), `"identity_context"`) || strings.Contains(verifyResponse.Body.String(), "123456") {
 		t.Fatalf("OTP verify response shape/privacy = %s", verifyResponse.Body.String())
+	}
+	if verifyResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-native-session-token" ||
+		strings.Contains(verifyResponse.Body.String(), "opaque-native-session-token") ||
+		verifyResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("OTP native session response was not header-only/no-store")
 	}
 	if service.lastVerify.RequestID != requestID || service.lastVerify.CurrentSessionEvidence == "" {
 		t.Fatalf("service verify request missing request ID: %#v", service.lastVerify)
@@ -1399,6 +2021,356 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 		lastLog["actor_id_hash"] == "none" ||
 		lastLog["actor_type"] != "customer" {
 		t.Fatalf("protected route log missing hashed actor/tenant fields: %#v", lastLog)
+	}
+}
+
+func TestServerAuthOTPVerifyUsesHttpOnlyCookieForOperatorSession(t *testing.T) {
+	now := fixedHTTPTestNow()
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{
+		SessionToken: "opaque-operator-session-token",
+		TenantID:     "33333333-3333-4333-8333-333333333333",
+		IdentityContext: authstepup.OTPIdentityContext{
+			ActorID:        "11111111-1111-4111-8111-111111111111",
+			ActorType:      authstepup.ActorTypeTenantMember,
+			AssuranceLevel: authstepup.AssuranceLevel1,
+			RiskLevel:      "low",
+			ExpiresAt:      now.Add(10 * time.Minute),
+		},
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    func() time.Time { return now },
+		OTPService:             service,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/otp/verify",
+		strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"operator_web","app_version":"1.0.0","runtime_version":"1.0.0"}`),
+	)
+	request.Header.Set(idempotency.Header, "operator-verify-key")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("operator OTP verify status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get(authstepup.NativeSessionHeader) != "" ||
+		strings.Contains(response.Body.String(), "opaque-operator-session-token") {
+		t.Fatalf("operator session token escaped cookie-only transport")
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 ||
+		cookies[0].Name != "zapna_kratos_session" ||
+		cookies[0].Value != "opaque-operator-session-token" ||
+		!cookies[0].HttpOnly ||
+		!cookies[0].Secure ||
+		cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Fatalf("operator session cookie = %#v", cookies)
+	}
+}
+
+func TestServerAuthOTPVerifyAllowsNonSecureCookieOnlyForLocalLoopback(t *testing.T) {
+	now := fixedHTTPTestNow()
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{
+		SessionToken: "opaque-operator-session-token",
+		IdentityContext: authstepup.OTPIdentityContext{
+			ActorID:        "11111111-1111-4111-8111-111111111111",
+			ActorType:      authstepup.ActorTypeTenantMember,
+			AssuranceLevel: authstepup.AssuranceLevel1,
+			RiskLevel:      "low",
+			ExpiresAt:      now.Add(10 * time.Minute),
+		},
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentLocal,
+		Now:         func() time.Time { return now },
+		OTPService:  service,
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"http://localhost:3000/v1/auth/otp/verify",
+		strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"operator_web","app_version":"1.0.0","runtime_version":"1.0.0"}`),
+	)
+	request.Header.Set(idempotency.Header, "operator-local-verify-key")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("local operator OTP verify status = %d: %s", response.Code, response.Body.String())
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Secure {
+		t.Fatalf("local loopback cookie = %#v, want non-Secure development cookie", cookies)
+	}
+}
+
+func TestServerOwnerSignupRouteUsesInviteBoundService(t *testing.T) {
+	service := &fakeOwnerSignupService{result: owneronboarding.StartSignupResult{
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OTPChallengeID:  "opaque-owner-signup-proof-flow",
+		DeliveryHint:    "if_allowed",
+		ExpiresIn:       300,
+		RetryAfter:      30,
+		State:           owneronboarding.SignupStateOTPSent,
+	}, completeResult: owneronboarding.CompleteSignupResult{
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OwnerActorID:    "10000000-0000-4000-8000-000000000012",
+		TenantID:        "10000000-0000-4000-8000-000000000013",
+		StoreID:         "10000000-0000-4000-8000-000000000014",
+		State:           owneronboarding.SignupStateBootstrapped,
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		OwnerSignupService:     service,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	})
+	body := `{
+		"invite_secret":"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+		"owner_phone_e164":"+919876543210",
+		"client_surface":"owner_portal"
+	}`
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/owner/signup/start",
+		strings.NewReader(body),
+	)
+	request.Header.Set(api.RequestIDHeader, "owner-signup-route-request-v1")
+	request.Header.Set(idempotency.Header, "owner-signup-route-idempotency-v1")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if service.last.InviteSecret == "" ||
+		service.last.OwnerPhoneE164 != "+919876543210" ||
+		service.last.IdempotencyKey != "owner-signup-route-idempotency-v1" {
+		t.Fatalf("owner signup service request = %#v", service.last)
+	}
+	if !strings.Contains(response.Body.String(), `"state":"otp_sent"`) ||
+		strings.Contains(response.Body.String(), "+919876543210") ||
+		strings.Contains(response.Body.String(), service.last.InviteSecret) {
+		t.Fatalf("owner signup response privacy/shape = %s", response.Body.String())
+	}
+
+	completeBody := `{
+		"invite_secret":"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+		"owner_phone_e164":"+919876543210",
+		"signup_attempt_id":"10000000-0000-4000-8000-000000000011",
+		"otp_challenge_id":"opaque-owner-signup-proof-flow",
+		"otp_code":"123456",
+		"client_surface":"owner_portal"
+	}`
+	complete := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/owner/signup/complete",
+		strings.NewReader(completeBody),
+	)
+	complete.Header.Set(api.RequestIDHeader, "owner-signup-route-request-v2")
+	complete.Header.Set(idempotency.Header, "owner-signup-route-idempotency-v2")
+	completeResponse := httptest.NewRecorder()
+	server.ServeHTTP(completeResponse, complete)
+	if completeResponse.Code != http.StatusCreated ||
+		service.completeLast.OTPCode != "123456" ||
+		!strings.Contains(completeResponse.Body.String(), `"state":"bootstrapped"`) {
+		t.Fatalf(
+			"complete status=%d request=%#v body=%s",
+			completeResponse.Code,
+			service.completeLast,
+			completeResponse.Body.String(),
+		)
+	}
+	for _, secret := range []string{
+		"+919876543210",
+		"123456",
+		"opaque-owner-signup-proof-flow",
+		"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+	} {
+		if strings.Contains(completeResponse.Body.String(), secret) {
+			t.Fatalf("complete response exposed sensitive value")
+		}
+	}
+}
+
+func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
+	reader := &fakeOwnerStoreShellReader{result: owneronboarding.StoreShell{
+		OwnerActorID: "local-route-actor",
+		TenantID:     "00000000-0000-4000-8000-000000000004",
+		StoreID:      "10000000-0000-4000-8000-000000000014",
+		OutletID:     "10000000-0000-4000-8000-000000000015",
+		Name:         "Pilot supermarket",
+		Status:       "setup",
+	}}
+	auditWriter := &audit.MemoryWriter{}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		OwnerStoreShellReader:  reader,
+		IdempotencyAuditWriter: auditWriter,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000015")
+	request.Header.Set("Authorization", "Bearer current-owner-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if reader.query.OwnerActorID == "" ||
+		reader.query.TenantID != "00000000-0000-4000-8000-000000000004" ||
+		reader.query.RequestID != "10000000-0000-4000-8000-000000000015" {
+		t.Fatalf("store shell query = %#v", reader.query)
+	}
+	if !strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000014"`) ||
+		!strings.Contains(response.Body.String(), `"outlet_id":"10000000-0000-4000-8000-000000000015"`) ||
+		!strings.Contains(response.Body.String(), `"status":"setup"`) {
+		t.Fatalf("store shell response = %s", response.Body.String())
+	}
+	if len(auditWriter.Entries) != 1 ||
+		auditWriter.Entries[0].Action != "owner.store_shell.read" ||
+		auditWriter.Entries[0].TargetID != reader.result.StoreID {
+		t.Fatalf("store shell audit entries = %#v", auditWriter.Entries)
+	}
+}
+
+func TestServerOperatorWorkspaceUsesAuthenticatedRouteScope(t *testing.T) {
+	reader := &fakeOwnerStoreShellReader{result: owneronboarding.StoreShell{
+		TenantID: "00000000-0000-4000-8000-000000000004",
+		StoreID:  "10000000-0000-4000-8000-000000000024",
+		OutletID: "10000000-0000-4000-8000-000000000025",
+		Name:     "Pilot supermarket",
+		Status:   "active",
+	}}
+	auditWriter := &audit.MemoryWriter{}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		OwnerStoreShellReader:  reader,
+		IdempotencyAuditWriter: auditWriter,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/operator/workspace", nil)
+	request.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	request.Header.Set("Authorization", "Bearer current-operator-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if reader.query.OwnerActorID == "" ||
+		reader.query.TenantID != "00000000-0000-4000-8000-000000000004" {
+		t.Fatalf("workspace query = %#v", reader.query)
+	}
+	if !strings.Contains(response.Body.String(), `"actor_id":`) ||
+		!strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000024"`) ||
+		!strings.Contains(response.Body.String(), `"outlet_id":"10000000-0000-4000-8000-000000000025"`) {
+		t.Fatalf("workspace response = %s", response.Body.String())
+	}
+	if len(auditWriter.Entries) != 1 ||
+		auditWriter.Entries[0].Action != "operator.workspace.read" ||
+		auditWriter.Entries[0].Capability != "commercial.configuration.read" {
+		t.Fatalf("workspace audit entries = %#v", auditWriter.Entries)
+	}
+}
+
+func TestServerOperatorStoreSettingsRoutesUseTheProductTransactionalHandler(t *testing.T) {
+	settings := &fakeStoreSettingsAPI{result: serviceability.StoreSettingsSnapshot{
+		StoreID:    "10000000-0000-4000-8000-000000000024",
+		OutletID:   "10000000-0000-4000-8000-000000000025",
+		Configured: true, Version: 1,
+		LegalName:        "Pilot Supermarket Private Limited",
+		SupportPhoneE164: "+919876543210",
+		AddressLine1:     "12 Market Road", City: "Kottayam",
+		State: "Kerala", PostalCode: "686001",
+		TimeZone: "Asia/Kolkata", OpensAtLocal: "08:00", ClosesAtLocal: "22:00",
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                          fixedHTTPTestNow,
+		OperatorStoreSettingsService: settings,
+	})
+
+	readRequest := httptest.NewRequest(http.MethodGet, "/v1/operator/store-settings", nil)
+	readRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	readRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	readResponse := httptest.NewRecorder()
+	server.ServeHTTP(readResponse, readRequest)
+	if readResponse.Code != http.StatusOK || settings.readCalls != 1 ||
+		settings.lastAuthorization.Capability != "commercial.configuration.read" {
+		t.Fatalf("read status=%d calls=%d auth=%#v body=%s", readResponse.Code, settings.readCalls, settings.lastAuthorization, readResponse.Body.String())
+	}
+
+	updateRequest := httptest.NewRequest(http.MethodPut, "/v1/operator/store-settings", strings.NewReader(`{
+		"expected_version":0,
+		"legal_name":"Pilot Supermarket Private Limited",
+		"support_phone_e164":"+919876543210",
+		"address_line_1":"12 Market Road",
+		"city":"Kottayam",
+		"state":"Kerala",
+		"postal_code":"686001",
+		"time_zone":"Asia/Kolkata",
+		"opens_at_local":"08:00",
+		"closes_at_local":"22:00"
+	}`))
+	updateRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000027")
+	updateRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	updateRequest.Header.Set("Idempotency-Key", "operator-store-settings-0001")
+	updateResponse := httptest.NewRecorder()
+	server.ServeHTTP(updateResponse, updateRequest)
+	if updateResponse.Code != http.StatusOK || settings.updateCalls != 1 ||
+		settings.lastAuthorization.Capability != "operator.owner" ||
+		settings.lastCommand.IdempotencyKey != "operator-store-settings-0001" {
+		t.Fatalf("update status=%d calls=%d auth=%#v command=%#v body=%s", updateResponse.Code, settings.updateCalls, settings.lastAuthorization, settings.lastCommand, updateResponse.Body.String())
+	}
+}
+
+func TestServerOperatorServiceabilityPolicyReadAndConfigureUseTheSamePersistedService(t *testing.T) {
+	policy := &fakeServiceabilityPolicyAPI{result: serviceability.PolicySnapshot{
+		StoreID:  "10000000-0000-4000-8000-000000000024",
+		OutletID: "10000000-0000-4000-8000-000000000025",
+		Version:  3, CenterLatitudeE7: 95940000,
+		CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 7500,
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                                 fixedHTTPTestNow,
+		OperatorServiceabilityPolicyService: policy,
+	})
+
+	readRequest := httptest.NewRequest(http.MethodGet, "/v1/operator/serviceability/policy", nil)
+	readRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	readRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	readResponse := httptest.NewRecorder()
+	server.ServeHTTP(readResponse, readRequest)
+	if readResponse.Code != http.StatusOK || policy.readCalls != 1 ||
+		policy.lastAuthorization.Capability != "commercial.configuration.read" {
+		t.Fatalf("read status=%d calls=%d auth=%#v body=%s",
+			readResponse.Code, policy.readCalls, policy.lastAuthorization, readResponse.Body.String())
+	}
+
+	configureRequest := httptest.NewRequest(http.MethodPut, "/v1/operator/serviceability/policy", strings.NewReader(`{
+		"expected_version":3,
+		"center_latitude_e7":95940000,
+		"center_longitude_e7":765238000,
+		"delivery_radius_meters":7500
+	}`))
+	configureRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000027")
+	configureRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	configureRequest.Header.Set("Idempotency-Key", "operator-serviceability-policy-0001")
+	configureResponse := httptest.NewRecorder()
+	server.ServeHTTP(configureResponse, configureRequest)
+	if configureResponse.Code != http.StatusOK || policy.configureCalls != 1 ||
+		policy.lastAuthorization.Capability != "operator.owner" ||
+		policy.lastCommand.IdempotencyKey != "operator-serviceability-policy-0001" {
+		t.Fatalf("configure status=%d calls=%d auth=%#v command=%#v body=%s",
+			configureResponse.Code, policy.configureCalls, policy.lastAuthorization,
+			policy.lastCommand, configureResponse.Body.String())
 	}
 }
 
@@ -1501,9 +2473,9 @@ func TestServerAuthRoutesOTPReplayAndKeyReuseUseIdempotencyStore(t *testing.T) {
 	assertProblem(t, reuseResponse, http.StatusConflict, "idempotency.key_reuse")
 }
 
-func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) {
+func TestServerAuthRoutesOTPVerifyResourceRefreshReturnsFreshNativeSessionOnExactRetry(t *testing.T) {
 	now := fixedHTTPTestNow()
-	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{IdentityContext: authstepup.OTPIdentityContext{
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{SessionToken: "opaque-first-response-session", IdentityContext: authstepup.OTPIdentityContext{
 		ActorID:        "11111111-1111-4111-8111-111111111111",
 		ActorType:      authstepup.ActorTypeCustomer,
 		AssuranceLevel: authstepup.AssuranceLevel1,
@@ -1516,7 +2488,7 @@ func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) 
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`
+	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`
 	first := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
 	first.Header.Set(idempotency.Header, "verify-replay-key")
 	first.Header.Set("Authorization", "Bearer current-session-proof-a")
@@ -1526,23 +2498,25 @@ func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) 
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("first OTP verify status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
 	}
+	if firstResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-first-response-session" {
+		t.Fatalf("first OTP verify did not return native session header")
+	}
 
-	replayMissingSession := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
-	replayMissingSession.Header.Set(idempotency.Header, "verify-replay-key")
-	replayMissingSession.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
-	replayMissingResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayMissingResponse, replayMissingSession)
-	assertProblem(t, replayMissingResponse, http.StatusConflict, "idempotency.key_reuse")
-
-	replayDifferentSession := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
-	replayDifferentSession.Header.Set(idempotency.Header, "verify-replay-key")
-	replayDifferentSession.Header.Set("Authorization", "Bearer current-session-proof-b")
-	replayDifferentSession.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
-	replayDifferentResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayDifferentResponse, replayDifferentSession)
-	assertProblem(t, replayDifferentResponse, http.StatusConflict, "idempotency.key_reuse")
-	if service.verifyCalls != 1 {
-		t.Fatalf("OTP verify service calls = %d, want only original verification", service.verifyCalls)
+	exactRetry := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
+	exactRetry.Header.Set(idempotency.Header, "verify-replay-key")
+	exactRetry.Header.Set("Authorization", "Bearer current-session-proof-a")
+	exactRetry.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
+	exactRetryResponse := httptest.NewRecorder()
+	server.ServeHTTP(exactRetryResponse, exactRetry)
+	if exactRetryResponse.Code != http.StatusOK ||
+		exactRetryResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-first-response-session" {
+		t.Fatalf("exact retry status/session = %d/%q: %s", exactRetryResponse.Code, exactRetryResponse.Header().Get(authstepup.NativeSessionHeader), exactRetryResponse.Body.String())
+	}
+	if exactRetryResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "" {
+		t.Fatalf("resource refresh incorrectly replayed a stored response")
+	}
+	if service.verifyCalls != 2 {
+		t.Fatalf("OTP verify service calls = %d, want a fresh session on retry", service.verifyCalls)
 	}
 }
 
@@ -1560,7 +2534,7 @@ func TestAuthOTPVerifyRateLimitUsesCommittedServerWindowWithoutClientTTL(t *test
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	request.Header.Set(idempotency.Header, "verify-missing-ttl-key")
 	request.Header.Set("Authorization", "Bearer current-session-proof")
 	response := httptest.NewRecorder()
@@ -1592,7 +2566,7 @@ func TestAuthOTPVerifyRateLimitUsesProofFlowBucket(t *testing.T) {
 	})
 	var limited *httptest.ResponseRecorder
 	for i := 0; i <= 5; i++ {
-		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 		request.Header.Set(idempotency.Header, "verify-proof-flow-key-"+strconv.Itoa(i))
 		request.Header.Set("Authorization", "Bearer current-session-proof")
 		request.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "120")
@@ -1610,7 +2584,7 @@ func TestAuthOTPVerifyRateLimitUsesProofFlowBucket(t *testing.T) {
 		t.Fatalf("OTP verify service calls = %d, want exactly 5 before proof-flow bucket denial", service.verifyCalls)
 	}
 
-	differentFlow := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"different-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	differentFlow := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"different-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	differentFlow.Header.Set(idempotency.Header, "verify-proof-flow-key-different")
 	differentFlow.Header.Set("Authorization", "Bearer current-session-proof")
 	differentFlow.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "120")
@@ -1636,7 +2610,7 @@ func TestAuthOTPVerifyRateLimitIgnoresClientSpoofedTTL(t *testing.T) {
 		IdempotencyStore:       idempotency.NewMemoryStoreWithClock(func() time.Time { return now }),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`
+	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`
 	for i := 0; i < 5; i++ {
 		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
 		request.Header.Set(idempotency.Header, "verify-spoofed-ttl-key-"+strconv.Itoa(i))
@@ -2016,7 +2990,7 @@ func TestAuthRateLimitFailsClosedWhenRequiredAuditUnavailable(t *testing.T) {
 	assertProblem(t, limited, http.StatusInternalServerError, "system.internal")
 }
 
-func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T) {
+func TestSessionContextRouteDelegatesDurableIdempotencyToService(t *testing.T) {
 	now := fixedHTTPTestNow()
 	tenantID := "22222222-2222-4222-8222-222222222222"
 	service := &fakeHTTPSessionService{
@@ -2030,10 +3004,11 @@ func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T
 			ExpiresAt:       now.Add(30 * time.Minute),
 		},
 	}
+	outerStore := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	server := NewWithOptions(testBuildInfo(), Options{
 		Now:                    func() time.Time { return now },
 		SessionService:         service,
-		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyStore:       outerStore,
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
 	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
@@ -2045,29 +3020,14 @@ func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("first session context status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
 	}
-
-	replay := httptest.NewRequest(http.MethodPost, "/v1/auth/session/context", strings.NewReader(body))
-	replay.Header.Set(idempotency.Header, "session-context-route-replay")
-	replay.Header.Set("Authorization", "Bearer current-session-proof")
-	replayResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayResponse, replay)
-	if replayResponse.Code != http.StatusOK ||
-		replayResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
-		replayResponse.Header().Get("Idempotency-Replayed") != "true" {
-		t.Fatalf("session context replay response = %d headers=%q/%q body=%s", replayResponse.Code, replayResponse.Header().Get("X-Zapna-Idempotency-Replayed"), replayResponse.Header().Get("Idempotency-Replayed"), replayResponse.Body.String())
-	}
 	if service.contextCalls != 1 {
-		t.Fatalf("session context service calls = %d, want exactly one side effect", service.contextCalls)
+		t.Fatalf("session context service calls = %d, want 1", service.contextCalls)
 	}
-
-	conflict := httptest.NewRequest(http.MethodPost, "/v1/auth/session/context", strings.NewReader(`{"client_surface":"customer_app","device_binding_proof":"different-proof"}`))
-	conflict.Header.Set(idempotency.Header, "session-context-route-replay")
-	conflict.Header.Set("Authorization", "Bearer current-session-proof")
-	conflictResponse := httptest.NewRecorder()
-	server.ServeHTTP(conflictResponse, conflict)
-	assertProblem(t, conflictResponse, http.StatusConflict, "idempotency.key_reuse")
-	if service.contextCalls != 1 {
-		t.Fatalf("session context conflict service calls = %d, want still one", service.contextCalls)
+	if service.lastContext.IdempotencyKey != "session-context-route-replay" {
+		t.Fatalf("session context idempotency key = %q, want delegated key", service.lastContext.IdempotencyKey)
+	}
+	if len(outerStore.began) != 0 {
+		t.Fatalf("outer route idempotency began %#v, want handler-owned storage only", outerStore.began)
 	}
 }
 
@@ -2154,7 +3114,7 @@ func TestRouteIdempotencyUsesResolvedSecurityTenantAndActor(t *testing.T) {
 	}
 }
 
-func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T) {
+func TestSessionContextRouteDelegatesBearerEvidenceToService(t *testing.T) {
 	now := fixedHTTPTestNow()
 	tenantID := "22222222-2222-4222-8222-222222222222"
 	service := &fakeHTTPSessionService{
@@ -2171,7 +3131,7 @@ func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T
 	server := NewWithOptions(testBuildInfo(), Options{
 		Now:                    func() time.Time { return now },
 		SessionService:         service,
-		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyStore:       &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()},
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
 	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
@@ -2190,13 +3150,14 @@ func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T
 	crossBearerResponse := httptest.NewRecorder()
 	server.ServeHTTP(crossBearerResponse, crossBearer)
 
-	assertProblem(t, crossBearerResponse, http.StatusConflict, "idempotency.key_reuse")
-	if crossBearerResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "" ||
-		crossBearerResponse.Header().Get("Idempotency-Replayed") != "" {
-		t.Fatalf("cross-bearer request must not receive replay headers: %#v", crossBearerResponse.Header())
+	if crossBearerResponse.Code != http.StatusOK {
+		t.Fatalf("second delegated session context status = %d, want 200: %s", crossBearerResponse.Code, crossBearerResponse.Body.String())
 	}
-	if service.contextCalls != 1 {
-		t.Fatalf("session context service calls = %d, want still one", service.contextCalls)
+	if service.contextCalls != 2 {
+		t.Fatalf("session context service calls = %d, want both attempts delegated", service.contextCalls)
+	}
+	if service.lastContext.RawSessionEvidence != "Bearer current-session-proof-b" {
+		t.Fatalf("session context bearer evidence was not delegated to the service")
 	}
 }
 
@@ -3339,36 +4300,10 @@ func TestServerAuthSessionRoutesFailClosedWithoutConfiguredService(t *testing.T)
 	assertProblem(t, response, http.StatusServiceUnavailable, "auth.identity_adapter_unavailable")
 }
 
-func TestServerAuthSessionContextRequiresDurableIdempotencyStoreBeforeService(t *testing.T) {
-	service := &fakeHTTPSessionService{}
-	server := NewWithOptions(testBuildInfo(), Options{
-		Now:                    fixedHTTPTestNow,
-		Environment:            api.EnvironmentProduction,
-		SessionService:         service,
-		IdempotencyAuditWriter: &audit.MemoryWriter{},
-		CompatibilityStateResolver: compatibilityStateResolverFunc(func(context.Context, apiversioning.MobileHeaders, apiversioning.RouteContext, string) (apiversioning.CompatibilityState, error) {
-			return apiversioning.CompatibilityState{
-				Policy:     testHTTPCompatibilityPolicy(t, fixedHTTPTestNow()),
-				Registered: true,
-			}, nil
-		}),
-		MobileSurfaceRegistered: func(apiversioning.MobileHeaders, string) bool {
-			return true
-		},
-	})
-	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
-	request := mobileHTTPRequest(http.MethodPost, "/v1/auth/session/context")
-	request.Body = io.NopCloser(strings.NewReader(body))
-	request.ContentLength = int64(len(body))
-	request.Header.Set(idempotency.Header, "session-context-no-durable-store")
-	request.Header.Set("Authorization", "Bearer current-session-proof")
-	response := httptest.NewRecorder()
-
-	server.ServeHTTP(response, request)
-
-	assertProblem(t, response, http.StatusInternalServerError, "system.internal")
-	if service.contextCalls != 0 {
-		t.Fatalf("session context service calls = %d, want 0 without durable idempotency store", service.contextCalls)
+func TestSessionContextHandlerOwnsDurableIdempotency(t *testing.T) {
+	record := routeRecordsByKey(api.RuntimeRouteRecords(testBuildInfo()))[routeKey(http.MethodPost, "/v1/auth/session/context")]
+	if !routeHandlerOwnsDurableIdempotency(record) {
+		t.Fatal("session context must own its durable idempotency transaction")
 	}
 }
 
@@ -3608,6 +4543,106 @@ func (fn compatibilityStateResolverFunc) ResolveCompatibilityState(ctx context.C
 	return fn(ctx, mobile, route, environment)
 }
 
+type fakeOwnerSignupService struct {
+	result         owneronboarding.StartSignupResult
+	err            error
+	last           owneronboarding.StartSignupRequest
+	completeResult owneronboarding.CompleteSignupResult
+	completeErr    error
+	completeLast   owneronboarding.CompleteSignupRequest
+}
+
+type fakeOwnerStoreShellReader struct {
+	query  owneronboarding.StoreShellQuery
+	result owneronboarding.StoreShell
+	err    error
+}
+
+type fakeStoreSettingsAPI struct {
+	result            serviceability.StoreSettingsSnapshot
+	readCalls         int
+	updateCalls       int
+	lastAuthorization serviceability.Authorization
+	lastCommand       serviceability.UpdateStoreSettingsCommand
+}
+
+type fakeServiceabilityPolicyAPI struct {
+	readCalls         int
+	configureCalls    int
+	lastAuthorization serviceability.Authorization
+	lastCommand       serviceability.ConfigurePolicyCommand
+	result            serviceability.PolicySnapshot
+}
+
+func (s *fakeServiceabilityPolicyAPI) ReadPolicy(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	_ string,
+) (serviceability.PolicySnapshot, error) {
+	s.readCalls++
+	s.lastAuthorization = authorization
+	return s.result, nil
+}
+
+func (s *fakeServiceabilityPolicyAPI) ConfigurePolicy(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	command serviceability.ConfigurePolicyCommand,
+) (serviceability.PolicySnapshot, error) {
+	s.configureCalls++
+	s.lastAuthorization = authorization
+	s.lastCommand = command
+	return s.result, nil
+}
+
+func (s *fakeStoreSettingsAPI) Read(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	_ string,
+) (serviceability.StoreSettingsSnapshot, error) {
+	s.readCalls++
+	s.lastAuthorization = authorization
+	return s.result, nil
+}
+
+func (s *fakeStoreSettingsAPI) Update(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	command serviceability.UpdateStoreSettingsCommand,
+) (serviceability.StoreSettingsSnapshot, error) {
+	s.updateCalls++
+	s.lastAuthorization = authorization
+	s.lastCommand = command
+	return s.result, nil
+}
+
+func (s *fakeOwnerStoreShellReader) ReadStoreShell(
+	_ context.Context,
+	query owneronboarding.StoreShellQuery,
+) (owneronboarding.StoreShell, error) {
+	s.query = query
+	result := s.result
+	result.OwnerActorID = query.OwnerActorID
+	result.TenantID = query.TenantID
+	return result, s.err
+}
+
+func (s *fakeOwnerSignupService) CompleteSignup(
+	_ context.Context,
+	request owneronboarding.CompleteSignupRequest,
+) (owneronboarding.CompleteSignupResult, error) {
+	s.completeLast = request
+	return s.completeResult, s.completeErr
+}
+
+func (s *fakeOwnerSignupService) StartSignup(
+	_ context.Context,
+	request owneronboarding.StartSignupRequest,
+) (owneronboarding.StartSignupResult, error) {
+	s.last = request
+	return s.result, s.err
+}
+
 type fakeHTTPOTPService struct {
 	sendResult   authstepup.OTPSendResponse
 	verifyResult authstepup.OTPVerifyResponse
@@ -3638,6 +4673,99 @@ type fakeStepUpChallengeAPI struct {
 	verifyErr      error
 	createLast     authstepup.StepUpChallengeRequest
 	verifyLast     authstepup.StepUpChallengeVerifyRequest
+}
+
+type selfIdempotentStepUpChallengeAPI struct {
+	store       *capturingIdempotencyStore
+	createCalls int
+	verifyCalls int
+}
+
+func (s *selfIdempotentStepUpChallengeAPI) CreateStepUpChallenge(
+	ctx context.Context,
+	request authstepup.StepUpChallengeRequest,
+) (authstepup.StepUpChallengeResponse, error) {
+	s.createCalls++
+	begin, err := s.store.Begin(ctx, idempotency.Record{
+		TenantID:    "11111111-1111-4111-8111-111111111111",
+		Scope:       authstepup.DefaultStepUpChallengeIdempotencyScope,
+		Key:         request.IdempotencyKey,
+		RequestHash: strings.Repeat("a", 64),
+		ActorType:   "tenant_member",
+		ActorID:     "22222222-2222-4222-8222-222222222222",
+		RequestID:   request.RequestID,
+	})
+	if err != nil {
+		return authstepup.StepUpChallengeResponse{}, err
+	}
+	if begin.Outcome != idempotency.BeginStarted {
+		return authstepup.StepUpChallengeResponse{}, authstepup.StepUpChallengeProblem(
+			"idempotency."+begin.Outcome,
+			0,
+			errors.New(begin.Outcome),
+		)
+	}
+	return authstepup.StepUpChallengeResponse{
+		ChallengeID:          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		Nonce:                "MDEyMzQ1Njc4OWFiY2RlZg",
+		RequiredProofMethods: []string{"totp"},
+		ExpiresInSeconds:     120,
+	}, nil
+}
+
+func (s *selfIdempotentStepUpChallengeAPI) VerifyStepUpChallenge(
+	ctx context.Context,
+	request authstepup.StepUpChallengeVerifyRequest,
+) (authstepup.StepUpChallengeVerifyResponse, error) {
+	s.verifyCalls++
+	begin, err := s.store.Begin(ctx, idempotency.Record{
+		TenantID:    "11111111-1111-4111-8111-111111111111",
+		Scope:       authstepup.DefaultStepUpProofVerifyIdempotencyScope,
+		Key:         request.IdempotencyKey,
+		RequestHash: strings.Repeat("b", 64),
+		ActorType:   "tenant_member",
+		ActorID:     "22222222-2222-4222-8222-222222222222",
+		RequestID:   request.RequestID,
+	})
+	if err != nil {
+		return authstepup.StepUpChallengeVerifyResponse{}, err
+	}
+	if begin.Outcome != idempotency.BeginStarted {
+		return authstepup.StepUpChallengeVerifyResponse{}, authstepup.StepUpChallengeProblem(
+			"idempotency."+begin.Outcome,
+			0,
+			errors.New(begin.Outcome),
+		)
+	}
+	return authstepup.StepUpChallengeVerifyResponse{
+		StepUpToken:      "compact.step-up.token",
+		ActionKey:        authstepup.StepUpActionCommercialConfigurationActivate,
+		ExpiresInSeconds: 120,
+		TokenClaims: authstepup.StepUpTokenPublicClaims{
+			Audience:   authstepup.StepUpTokenAudience,
+			Capability: "commercial.configuration.activate",
+			TargetHash: "v1:target_hash",
+			NonceHash:  "v1:nonce_hash",
+		},
+	}, nil
+}
+
+type fakeTOTPAPI struct {
+	startResponse authstepup.TOTPEnrollmentStartResponse
+	startCalls    int
+}
+
+func (s *fakeTOTPAPI) StartEnrollment(context.Context, authstepup.TOTPRequestContext) (authstepup.TOTPEnrollmentStartResponse, error) {
+	s.startCalls++
+	return s.startResponse, nil
+}
+
+func (*fakeTOTPAPI) ConfirmEnrollment(context.Context, authstepup.TOTPRequestContext, string, string) (authstepup.TOTPEnrollmentConfirmResponse, error) {
+	return authstepup.TOTPEnrollmentConfirmResponse{State: "enrolled"}, nil
+}
+
+func (*fakeTOTPAPI) CreateEvidence(context.Context, authstepup.TOTPRequestContext, string, string, string) (authstepup.TOTPEvidenceResponse, error) {
+	return authstepup.TOTPEvidenceResponse{ProofMethod: string(authstepup.ProofMethodTOTP), ProofEvidenceRef: "hmac-sha256:opaque"}, nil
 }
 
 func (s *fakeStepUpChallengeAPI) CreateStepUpChallenge(_ context.Context, request authstepup.StepUpChallengeRequest) (authstepup.StepUpChallengeResponse, error) {

@@ -7,9 +7,22 @@ export type OperatorRuntimeConfig = Readonly<{
   production: boolean;
 }>;
 
+export type OperatorApiRuntimeConfig = Readonly<{
+  apiOrigin: string;
+  authMode: OperatorAuthMode;
+  production: boolean;
+}>;
+
+export type OperatorLoginRuntimeConfig = Readonly<{
+  authMode: "cookie";
+  apiOrigin: string;
+  production: boolean;
+}>;
+
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
   authMode?: unknown;
+  kratosPublicOrigin?: unknown;
   uploadStorageOrigins?: unknown;
   production?: unknown;
 }>;
@@ -35,6 +48,26 @@ export function parseOperatorRuntimeConfig(input: RuntimeInput = readDeploymentI
   const authMode = parseAuthMode(input.authMode);
   const uploadStorageOrigins = parseStorageOrigins(input.uploadStorageOrigins, production);
   return Object.freeze({ apiOrigin, authMode, uploadStorageOrigins, production });
+}
+
+export function parseOperatorApiRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorApiRuntimeConfig {
+  const production = input.production === true || input.production === "true";
+  const apiOrigin = parseCanonicalOrigin(input.apiOrigin, { production, field: "api_origin" });
+  const authMode = parseAuthMode(input.authMode);
+  return Object.freeze({ apiOrigin, authMode, production });
+}
+
+export function parseOperatorLoginRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorLoginRuntimeConfig {
+  const production = input.production === true || input.production === "true";
+  const authMode = parseAuthMode(input.authMode);
+  if (authMode !== "cookie") {
+    throw new OperatorRuntimeConfigError("login_auth_mode_requires_cookie");
+  }
+  const apiOrigin = parseCanonicalOrigin(input.apiOrigin, {
+    production,
+    field: "api_origin"
+  });
+  return Object.freeze({ authMode, apiOrigin, production });
 }
 
 export function parseCanonicalOrigin(value: unknown, options: { production: boolean; field?: string }): string {
@@ -85,6 +118,7 @@ function readDeploymentInput(): RuntimeInput {
   return {
     apiOrigin: env?.ZAPNA_OPERATOR_API_ORIGIN,
     authMode: env?.ZAPNA_OPERATOR_AUTH_MODE,
+    kratosPublicOrigin: env?.ZAPNA_OPERATOR_KRATOS_PUBLIC_ORIGIN,
     uploadStorageOrigins: env?.ZAPNA_OPERATOR_UPLOAD_STORAGE_ORIGINS,
     production: env?.NODE_ENV === "production"
   };

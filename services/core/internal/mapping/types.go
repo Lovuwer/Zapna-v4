@@ -1,7 +1,6 @@
 package mapping
 
 import (
-	"reflect"
 	"strconv"
 
 	"github.com/zapna/core/internal/importparser"
@@ -135,7 +134,7 @@ func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, [
 	seenRows := make(map[string]struct{}, len(sample.Rows))
 	for _, row := range sample.Rows {
 		if row.StagedRowRef == "" || row.RowHash == "" ||
-			!reflect.DeepEqual(firstHeaders, row.Headers) {
+			!sameSampleHeaders(firstHeaders, row.Headers) {
 			return nil, nil, ErrInvalidSuggestion
 		}
 		sourceRef := "row:" + row.StagedRowRef
@@ -164,4 +163,21 @@ func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, [
 		})
 	}
 	return columns, rows, nil
+}
+
+func sameSampleHeaders(
+	left []importparser.SafeDownstreamValue,
+	right []importparser.SafeDownstreamValue,
+) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index].Name != right[index].Name ||
+			left[index].Value != right[index].Value ||
+			left[index].RemovedCode != right[index].RemovedCode {
+			return false
+		}
+	}
+	return true
 }

@@ -25,10 +25,14 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	RegisterHealthRoutes(app, info)
 	registerV2050MetaDocumentationRoutes(app)
 	registerV2024CatalogDocumentationRoutes(app)
+	registerV2014ServiceabilityDocumentationRoutes(app)
+	registerV2068OrderDocumentationRoutes(app)
+	registerV2071FulfilmentWindowDocumentationRoutes(app)
 	registerV2029UploadDocumentationRoutes(app)
 	registerV2033ImportParserDocumentationRoutes(app)
 	registerV2050OperatorImportDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
+	registerOwnerOnboardingDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
 	applyV2026AuthSchemaConstraints(app)
@@ -170,12 +174,13 @@ type CatalogCategoryListEnvelope struct {
 }
 
 type CatalogListingProductResponse struct {
-	ProductID     string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
-	DisplayName   string  `json:"display_name" minLength:"1" maxLength:"180"`
-	Brand         *string `json:"brand,omitempty" maxLength:"120"`
-	PackSize      string  `json:"pack_size" minLength:"1" maxLength:"80"`
-	UnitOfMeasure string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
-	ImageUploadID *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+	ProductID       string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName     string  `json:"display_name" minLength:"1" maxLength:"180"`
+	Brand           *string `json:"brand,omitempty" maxLength:"120"`
+	PackSize        string  `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure   string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	ImageUploadID   *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+	PrimaryImageRef string  `json:"primary_image_ref" minLength:"1" maxLength:"2048" doc:"Safe public reference for the approved primary image variant. Never an object key or signed URL."`
 }
 
 type CatalogListingCategoryResponse struct {
@@ -184,8 +189,10 @@ type CatalogListingCategoryResponse struct {
 }
 
 type CatalogListingPriceResponse struct {
-	MRPPaise          *int32 `json:"mrp_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
-	SellingPricePaise *int32 `json:"selling_price_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	MRPPaise            *int32 `json:"mrp_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	SellingPricePaise   *int32 `json:"selling_price_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	DisplayMRP          string `json:"display_mrp" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
+	DisplaySellingPrice string `json:"display_selling_price" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
 }
 
 type CatalogListingStockResponse struct {
@@ -246,6 +253,538 @@ type CatalogListingDetailResponse struct {
 type CatalogListingDetailEnvelope struct {
 	Data CatalogListingDetailResponse `json:"data"`
 	Meta ResponseMeta                 `json:"meta"`
+}
+
+type CustomerOrderAdmissionRequest struct {
+	QuoteID string `json:"quote_id" required:"true" format:"uuid" doc:"Server-issued, unexpired COD checkout quote."`
+}
+
+type CustomerCheckoutPreviewRequest struct {
+	AddressID         string `json:"address_id" required:"true" format:"uuid"`
+	AddressVersion    int64  `json:"address_version" required:"true" minimum:"1"`
+	WindowSlotID      string `json:"window_slot_id" required:"true" format:"uuid"`
+	WindowSlotVersion int64  `json:"window_slot_version" required:"true" minimum:"1"`
+	PaymentMethod     string `json:"payment_method" required:"true" pattern:"^cod$" doc:"Phase 1 checkout is cash on delivery only."`
+}
+
+type customerCheckoutPreviewInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Stable key for exact replay of this checkout preview."`
+	Body           CustomerCheckoutPreviewRequest
+}
+
+type CustomerCartReadRequest struct {
+	CatalogScopeHeaders
+}
+
+type CustomerCartLineRequest struct {
+	ListingID string `json:"listing_id" required:"true" format:"uuid"`
+	Quantity  int32  `json:"quantity" required:"true" minimum:"1" maximum:"99"`
+}
+
+type CustomerCartReplaceRequest struct {
+	ExpectedVersion int64                     `json:"expected_version" minimum:"0" doc:"Zero creates the first active cart; otherwise this must match the current server version."`
+	Lines           []CustomerCartLineRequest `json:"lines" nullable:"false" maxItems:"99"`
+}
+
+type customerCartReplaceInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Stable key for exact replay of this cart replacement."`
+	Body           CustomerCartReplaceRequest
+}
+
+type customerCartReadInput struct {
+	CatalogScopeHeaders
+}
+
+type CustomerCartLineResponse struct {
+	ListingID        string `json:"listing_id" format:"uuid"`
+	ProductID        string `json:"product_id" format:"uuid"`
+	DisplayName      string `json:"display_name" minLength:"1" maxLength:"180"`
+	PackSize         string `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure    string `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	ImageUploadID    string `json:"image_upload_id" format:"uuid"`
+	Quantity         int32  `json:"quantity" minimum:"1" maximum:"99"`
+	UnitPricePaise   int64  `json:"unit_price_paise" minimum:"0"`
+	LineTotalPaise   int64  `json:"line_total_paise" minimum:"0"`
+	DisplayUnitPrice string `json:"display_unit_price" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
+	DisplayLineTotal string `json:"display_line_total" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
+	AvailableToSell  int64  `json:"available_to_sell" minimum:"0"`
+	ListingVersion   int64  `json:"listing_version" minimum:"1"`
+	StockVersion     int64  `json:"stock_version" minimum:"1"`
+}
+
+type CustomerCartResponse struct {
+	CartID          string                     `json:"cart_id,omitempty" format:"uuid" doc:"Present only when an active server cart exists."`
+	Version         int64                      `json:"version" minimum:"0" doc:"Zero only when state is empty."`
+	State           string                     `json:"state" enum:"empty,active"`
+	Lines           []CustomerCartLineResponse `json:"lines" nullable:"false" maxItems:"99"`
+	SubtotalPaise   int64                      `json:"subtotal_paise" minimum:"0"`
+	DisplaySubtotal string                     `json:"display_subtotal" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
+}
+
+type CustomerCartEnvelope struct {
+	Data CustomerCartResponse `json:"data"`
+	Meta ResponseMeta         `json:"meta"`
+}
+
+type CustomerFulfilmentWindowsRequest struct {
+	CatalogScopeHeaders
+	AddressID      string `query:"address_id" required:"true" format:"uuid"`
+	AddressVersion int64  `query:"address_version" required:"true" minimum:"1"`
+}
+
+type customerFulfilmentWindowsInput struct {
+	CatalogScopeHeaders
+	AddressID      string `query:"address_id" required:"true" format:"uuid"`
+	AddressVersion int64  `query:"address_version" required:"true" minimum:"1"`
+}
+
+type CustomerFulfilmentWindowResponse struct {
+	SlotID           string    `json:"slot_id" format:"uuid"`
+	Version          int64     `json:"version" minimum:"1"`
+	LocalServiceDate string    `json:"local_service_date" format:"date"`
+	StartsAt         time.Time `json:"starts_at" format:"date-time"`
+	EndsAt           time.Time `json:"ends_at" format:"date-time"`
+	CutoffAt         time.Time `json:"cutoff_at" format:"date-time"`
+}
+
+type CustomerFulfilmentWindowsResponse struct {
+	AddressID      string                             `json:"address_id" format:"uuid"`
+	AddressVersion int64                              `json:"address_version" minimum:"1"`
+	Windows        []CustomerFulfilmentWindowResponse `json:"windows" nullable:"false"`
+}
+
+type CustomerFulfilmentWindowsEnvelope struct {
+	Data CustomerFulfilmentWindowsResponse `json:"data"`
+	Meta ResponseMeta                      `json:"meta"`
+}
+
+type CustomerCheckoutPreviewResponse struct {
+	QuoteID                        string                           `json:"quote_id" format:"uuid"`
+	CartID                         string                           `json:"cart_id" format:"uuid"`
+	CartVersion                    int64                            `json:"cart_version" minimum:"1"`
+	AddressID                      string                           `json:"address_id" format:"uuid"`
+	AddressVersion                 int64                            `json:"address_version" minimum:"1"`
+	ServiceabilityVersion          int64                            `json:"serviceability_version" minimum:"1"`
+	Window                         CustomerFulfilmentWindowResponse `json:"window"`
+	CommercialConfigurationVersion int64                            `json:"commercial_configuration_version" minimum:"1"`
+	SubtotalPaise                  int64                            `json:"subtotal_paise" minimum:"0"`
+	DeliveryFeePaise               int64                            `json:"delivery_fee_paise" minimum:"0"`
+	TotalPaise                     int64                            `json:"total_paise" minimum:"0"`
+	PaymentMethod                  string                           `json:"payment_method" pattern:"^cod$"`
+	ExpiresAt                      time.Time                        `json:"expires_at" format:"date-time"`
+}
+
+type CustomerCheckoutPreviewEnvelope struct {
+	Data CustomerCheckoutPreviewResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type customerCheckoutPreviewOutput struct {
+	Status int                             `status:"201"`
+	Body   CustomerCheckoutPreviewEnvelope `nameHint:"CustomerCheckoutPreviewEnvelope"`
+}
+
+type customerFulfilmentWindowsOutput struct {
+	Body CustomerFulfilmentWindowsEnvelope `nameHint:"CustomerFulfilmentWindowsEnvelope"`
+}
+
+type OperatorFulfilmentWindowTemplateListRequest struct {
+	CatalogScopeHeaders
+	Limit  int    `query:"limit" minimum:"1" maximum:"100"`
+	Cursor string `query:"cursor,omitempty" maxLength:"512"`
+}
+
+type operatorFulfilmentWindowTemplateListInput struct {
+	CatalogScopeHeaders
+	Limit  int    `query:"limit" minimum:"1" maximum:"100"`
+	Cursor string `query:"cursor,omitempty" maxLength:"512"`
+}
+
+type OperatorFulfilmentWindowTemplateCreateRequest struct {
+	Mode                   string  `json:"mode" required:"true" enum:"delivery"`
+	LocalStartMinute       int     `json:"local_start_minute" required:"true" minimum:"0" maximum:"1439"`
+	Capacity               int     `json:"capacity" required:"true" minimum:"1"`
+	PreparationLeadMinutes *int    `json:"preparation_lead_minutes,omitempty" minimum:"0" maximum:"1440"`
+	EffectiveFrom          string  `json:"effective_from" required:"true" format:"date"`
+	EffectiveTo            *string `json:"effective_to,omitempty" format:"date"`
+	State                  string  `json:"state" required:"true" enum:"enabled,disabled"`
+	ExpectedVersion        int64   `json:"expected_version" minimum:"0"`
+}
+
+type operatorFulfilmentWindowTemplateCreateInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           OperatorFulfilmentWindowTemplateCreateRequest
+}
+
+type OperatorFulfilmentWindowTemplateResponse struct {
+	TemplateID            string     `json:"template_id" format:"uuid"`
+	Version               int64      `json:"version" minimum:"1"`
+	Mode                  string     `json:"mode" enum:"delivery"`
+	LocalStartMinute      int        `json:"local_start_minute" minimum:"0" maximum:"1439"`
+	DurationMinutes       int        `json:"duration_minutes" minimum:"120" maximum:"120"`
+	Capacity              int        `json:"capacity" minimum:"1"`
+	PreparationLeadMinute int        `json:"preparation_lead_minutes" minimum:"0" maximum:"1440"`
+	EffectiveFrom         time.Time  `json:"effective_from" format:"date-time"`
+	EffectiveTo           *time.Time `json:"effective_to,omitempty" format:"date-time"`
+	State                 string     `json:"state" enum:"enabled,disabled"`
+}
+
+type OperatorFulfilmentWindowTemplatePage struct {
+	Items      []OperatorFulfilmentWindowTemplateResponse `json:"items" nullable:"false"`
+	NextCursor string                                     `json:"next_cursor,omitempty"`
+}
+
+type operatorFulfilmentWindowTemplateListOutput struct {
+	Body OperatorFulfilmentWindowTemplatePage `nameHint:"OperatorFulfilmentWindowTemplatePage"`
+}
+
+type OperatorFulfilmentWindowTemplateEnvelopeData struct {
+	Template OperatorFulfilmentWindowTemplateResponse `json:"template"`
+}
+
+type OperatorFulfilmentWindowTemplateEnvelope struct {
+	Data OperatorFulfilmentWindowTemplateEnvelopeData `json:"data"`
+}
+
+type operatorFulfilmentWindowTemplateCreateOutput struct {
+	Status int                                      `status:"201"`
+	Body   OperatorFulfilmentWindowTemplateEnvelope `nameHint:"OperatorFulfilmentWindowTemplateEnvelope"`
+}
+
+type CustomerAddressConfirmRequest struct {
+	Label        string `json:"label" required:"true" minLength:"1" maxLength:"40"`
+	AddressLine1 string `json:"address_line_1" required:"true" minLength:"1" maxLength:"180"`
+	AddressLine2 string `json:"address_line_2,omitempty" maxLength:"180"`
+	City         string `json:"city" required:"true" minLength:"1" maxLength:"100"`
+	State        string `json:"state" required:"true" minLength:"1" maxLength:"100"`
+	PostalCode   string `json:"postal_code" required:"true" pattern:"^[0-9]{6}$"`
+	LatitudeE7   int32  `json:"latitude_e7" required:"true" minimum:"-900000000" maximum:"900000000" doc:"Explicitly confirmed WGS84 latitude scaled by 1e7."`
+	LongitudeE7  int32  `json:"longitude_e7" required:"true" minimum:"-1800000000" maximum:"1800000000" doc:"Explicitly confirmed WGS84 longitude scaled by 1e7."`
+}
+
+type customerAddressConfirmInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           CustomerAddressConfirmRequest
+}
+
+type CustomerAddressConfirmResponse struct {
+	AddressID             string `json:"address_id" format:"uuid"`
+	AddressVersion        int64  `json:"address_version" minimum:"1"`
+	DecisionID            string `json:"decision_id" format:"uuid"`
+	ServiceabilityVersion int64  `json:"serviceability_version" minimum:"1"`
+	StoreID               string `json:"store_id" format:"uuid"`
+	OutletID              string `json:"outlet_id" format:"uuid"`
+	Serviceable           bool   `json:"serviceable"`
+	Reason                string `json:"reason" enum:"within_radius,outside_radius"`
+	DistanceMeters        int64  `json:"distance_meters" minimum:"0"`
+}
+
+type CustomerAddressConfirmEnvelope struct {
+	Data CustomerAddressConfirmResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type customerAddressConfirmOutput struct {
+	Body CustomerAddressConfirmEnvelope `nameHint:"CustomerAddressConfirmEnvelope"`
+}
+
+type CustomerSelectedAddressResponse struct {
+	AddressID             string `json:"address_id" format:"uuid"`
+	AddressVersion        int64  `json:"address_version" minimum:"1"`
+	Label                 string `json:"label" minLength:"1" maxLength:"40"`
+	AddressLine1          string `json:"address_line_1" minLength:"1" maxLength:"180"`
+	AddressLine2          string `json:"address_line_2,omitempty" maxLength:"180"`
+	City                  string `json:"city" minLength:"1" maxLength:"100"`
+	State                 string `json:"state" minLength:"1" maxLength:"100"`
+	PostalCode            string `json:"postal_code" pattern:"^[0-9]{6}$"`
+	LatitudeE7            int32  `json:"latitude_e7" minimum:"-900000000" maximum:"900000000"`
+	LongitudeE7           int32  `json:"longitude_e7" minimum:"-1800000000" maximum:"1800000000"`
+	DecisionID            string `json:"decision_id" format:"uuid"`
+	ServiceabilityVersion int64  `json:"serviceability_version" minimum:"1"`
+	StoreID               string `json:"store_id" format:"uuid"`
+	OutletID              string `json:"outlet_id" format:"uuid"`
+	Serviceable           bool   `json:"serviceable"`
+	Reason                string `json:"reason" enum:"within_radius,outside_radius"`
+	DistanceMeters        int64  `json:"distance_meters" minimum:"0"`
+}
+
+type CustomerSelectedAddressEnvelope struct {
+	Data CustomerSelectedAddressResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type customerSelectedAddressOutput struct {
+	Body CustomerSelectedAddressEnvelope `nameHint:"CustomerSelectedAddressEnvelope"`
+}
+
+type CustomerLocationAutocompleteRequest struct {
+	Query        string `json:"query" required:"true" minLength:"2" maxLength:"120"`
+	SessionToken string `json:"session_token" required:"true" format:"uuid" doc:"Client-generated Google Autocomplete session token reused for the selected Place Details call."`
+}
+
+type customerLocationAutocompleteInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           CustomerLocationAutocompleteRequest
+}
+
+type CustomerLocationSuggestion struct {
+	PlaceID       string `json:"place_id" minLength:"5" maxLength:"256"`
+	PrimaryText   string `json:"primary_text" minLength:"1" maxLength:"180"`
+	SecondaryText string `json:"secondary_text" maxLength:"256"`
+	FullText      string `json:"full_text" minLength:"1" maxLength:"320"`
+}
+
+type CustomerLocationAutocompleteResponse struct {
+	Suggestions []CustomerLocationSuggestion `json:"suggestions" nullable:"false" maxItems:"5"`
+}
+
+type CustomerLocationAutocompleteEnvelope struct {
+	Data CustomerLocationAutocompleteResponse `json:"data"`
+	Meta ResponseMeta                         `json:"meta"`
+}
+
+type customerLocationAutocompleteOutput struct {
+	Body CustomerLocationAutocompleteEnvelope `nameHint:"CustomerLocationAutocompleteEnvelope"`
+}
+
+type CustomerLocationPlaceDetailsRequest struct {
+	PlaceID      string `json:"place_id" required:"true" minLength:"5" maxLength:"256"`
+	SessionToken string `json:"session_token" required:"true" format:"uuid"`
+}
+
+type customerLocationPlaceDetailsInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           CustomerLocationPlaceDetailsRequest
+}
+
+type CustomerLocationReverseGeocodeRequest struct {
+	LatitudeE7  int32 `json:"latitude_e7" required:"true" minimum:"-900000000" maximum:"900000000"`
+	LongitudeE7 int32 `json:"longitude_e7" required:"true" minimum:"-1800000000" maximum:"1800000000"`
+}
+
+type customerLocationReverseGeocodeInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           CustomerLocationReverseGeocodeRequest
+}
+
+type CustomerLocationResolvedPlaceResponse struct {
+	ProviderPlaceID  string `json:"provider_place_id" minLength:"5" maxLength:"256"`
+	FormattedAddress string `json:"formatted_address" minLength:"1" maxLength:"320"`
+	AddressLine1     string `json:"address_line_1" minLength:"1" maxLength:"180"`
+	AddressLine2     string `json:"address_line_2,omitempty" maxLength:"180"`
+	City             string `json:"city" maxLength:"100"`
+	State            string `json:"state" maxLength:"100"`
+	PostalCode       string `json:"postal_code" pattern:"^$|^[0-9]{6}$"`
+	LatitudeE7       int32  `json:"latitude_e7" minimum:"-900000000" maximum:"900000000"`
+	LongitudeE7      int32  `json:"longitude_e7" minimum:"-1800000000" maximum:"1800000000"`
+}
+
+type CustomerLocationResolvedPlaceEnvelope struct {
+	Data CustomerLocationResolvedPlaceResponse `json:"data"`
+	Meta ResponseMeta                          `json:"meta"`
+}
+
+type customerLocationResolvedPlaceOutput struct {
+	Body CustomerLocationResolvedPlaceEnvelope `nameHint:"CustomerLocationResolvedPlaceEnvelope"`
+}
+
+type OperatorServiceabilityPolicyConfigureRequest struct {
+	ExpectedVersion      int64 `json:"expected_version" minimum:"0"`
+	CenterLatitudeE7     int32 `json:"center_latitude_e7" minimum:"-900000000" maximum:"900000000"`
+	CenterLongitudeE7    int32 `json:"center_longitude_e7" minimum:"-1800000000" maximum:"1800000000"`
+	DeliveryRadiusMeters int64 `json:"delivery_radius_meters" minimum:"100" maximum:"100000"`
+}
+
+type operatorServiceabilityPolicyConfigureInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           OperatorServiceabilityPolicyConfigureRequest
+}
+
+type OperatorServiceabilityPolicyResponse struct {
+	StoreID              string `json:"store_id" format:"uuid"`
+	OutletID             string `json:"outlet_id" format:"uuid"`
+	Version              int64  `json:"version" minimum:"1"`
+	CenterLatitudeE7     int32  `json:"center_latitude_e7" minimum:"-900000000" maximum:"900000000"`
+	CenterLongitudeE7    int32  `json:"center_longitude_e7" minimum:"-1800000000" maximum:"1800000000"`
+	DeliveryRadiusMeters int64  `json:"delivery_radius_meters" minimum:"100" maximum:"100000"`
+}
+
+type OperatorServiceabilityPolicyEnvelope struct {
+	Data OperatorServiceabilityPolicyResponse `json:"data"`
+	Meta ResponseMeta                         `json:"meta"`
+}
+
+type operatorServiceabilityPolicyOutput struct {
+	Body OperatorServiceabilityPolicyEnvelope `nameHint:"OperatorServiceabilityPolicyEnvelope"`
+}
+
+type OperatorStoreSettingsUpdateRequest struct {
+	ExpectedVersion  int64  `json:"expected_version" minimum:"0"`
+	LegalName        string `json:"legal_name" minLength:"1" maxLength:"160"`
+	SupportPhoneE164 string `json:"support_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	AddressLine1     string `json:"address_line_1" minLength:"1" maxLength:"180"`
+	AddressLine2     string `json:"address_line_2,omitempty" maxLength:"180"`
+	City             string `json:"city" minLength:"1" maxLength:"100"`
+	State            string `json:"state" minLength:"1" maxLength:"100"`
+	PostalCode       string `json:"postal_code" minLength:"6" maxLength:"6" pattern:"^[0-9]{6}$"`
+	TimeZone         string `json:"time_zone" enum:"Asia/Kolkata"`
+	OpensAtLocal     string `json:"opens_at_local" pattern:"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"`
+	ClosesAtLocal    string `json:"closes_at_local" pattern:"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"`
+}
+
+type OperatorStoreSettingsResponse struct {
+	StoreID          string `json:"store_id" format:"uuid"`
+	OutletID         string `json:"outlet_id" format:"uuid"`
+	Configured       bool   `json:"configured"`
+	Version          int64  `json:"version" minimum:"0"`
+	LegalName        string `json:"legal_name" maxLength:"160"`
+	SupportPhoneE164 string `json:"support_phone_e164" maxLength:"13"`
+	AddressLine1     string `json:"address_line_1" maxLength:"180"`
+	AddressLine2     string `json:"address_line_2,omitempty" maxLength:"180"`
+	City             string `json:"city" maxLength:"100"`
+	State            string `json:"state" maxLength:"100"`
+	PostalCode       string `json:"postal_code" maxLength:"6"`
+	TimeZone         string `json:"time_zone"`
+	OpensAtLocal     string `json:"opens_at_local"`
+	ClosesAtLocal    string `json:"closes_at_local"`
+}
+
+type OperatorStoreSettingsEnvelope struct {
+	Data OperatorStoreSettingsResponse `json:"data"`
+	Meta ResponseMeta                  `json:"meta"`
+}
+
+type operatorStoreSettingsReadInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type operatorStoreSettingsUpdateInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body               OperatorStoreSettingsUpdateRequest
+}
+
+type operatorStoreSettingsOutput struct {
+	Body OperatorStoreSettingsEnvelope `nameHint:"OperatorStoreSettingsEnvelope"`
+}
+
+type customerCartOutput struct {
+	Body CustomerCartEnvelope `nameHint:"CustomerCartEnvelope"`
+}
+
+type customerOrderAdmissionInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Stable key for exact replay of this atomic order admission."`
+	Body           CustomerOrderAdmissionRequest
+}
+
+type CustomerOrderAdmissionResponse struct {
+	OrderID          string `json:"order_id" format:"uuid"`
+	OrderNumber      string `json:"order_number" minLength:"1" maxLength:"64"`
+	Status           string `json:"status" pattern:"^confirmed$"`
+	SubtotalPaise    int64  `json:"subtotal_paise" minimum:"0"`
+	DeliveryFeePaise int64  `json:"delivery_fee_paise" minimum:"0"`
+	TotalPaise       int64  `json:"total_paise" minimum:"0"`
+	CODDuePaise      int64  `json:"cod_due_paise" minimum:"0" doc:"Amount due in cash at delivery."`
+}
+
+type CustomerOrderAdmissionEnvelope struct {
+	Data CustomerOrderAdmissionResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type customerOrderAdmissionOutput struct {
+	Status int                            `status:"201"`
+	Body   CustomerOrderAdmissionEnvelope `nameHint:"CustomerOrderAdmissionEnvelope"`
+}
+
+type OrderListRequest struct{}
+
+type orderListInput struct{}
+
+type FulfilmentActionRequest struct {
+	Action        string `json:"action" required:"true" enum:"picker_claim,line_picked,line_unavailable,pack,rider_claim,rider_pickup,out_for_delivery,cod_collected,delivered,delivery_failed"`
+	OrderLineID   string `json:"order_line_id,omitempty" format:"uuid" doc:"Required only for a picker line decision."`
+	CODPaise      int64  `json:"cod_paise,omitempty" minimum:"0" doc:"Required only when recording exact COD collection."`
+	FailureReason string `json:"failure_reason,omitempty" enum:"customer_unavailable,address_unreachable,customer_refused" doc:"Allowlisted only for delivery_failed."`
+}
+
+type fulfilmentActionInput struct {
+	OrderID        string `path:"order_id" required:"true" format:"uuid"`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           FulfilmentActionRequest
+}
+
+type OrderLineProjectionResponse struct {
+	OrderLineID      string         `json:"order_line_id" format:"uuid"`
+	ListingID        string         `json:"listing_id" format:"uuid"`
+	ProductID        string         `json:"product_id" format:"uuid"`
+	ApprovedName     string         `json:"approved_name" minLength:"1" maxLength:"180"`
+	PackSnapshot     map[string]any `json:"pack_snapshot"`
+	Quantity         int32          `json:"quantity" minimum:"1" maximum:"99"`
+	UnitPricePaise   int64          `json:"unit_price_paise" minimum:"0"`
+	DisplayUnitPrice string         `json:"display_unit_price" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	LineTotalPaise   int64          `json:"line_total_paise" minimum:"0"`
+	DisplayLineTotal string         `json:"display_line_total" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	State            string         `json:"state" enum:"reserved,picked,unavailable,released,fulfilled"`
+}
+
+type OrderProjectionResponse struct {
+	OrderID             string                        `json:"order_id" format:"uuid"`
+	OrderNumber         string                        `json:"order_number" minLength:"1" maxLength:"64"`
+	StoreName           string                        `json:"store_name" minLength:"1" maxLength:"180"`
+	Status              string                        `json:"status" enum:"confirmed,scheduled,picking,packed,rider_claimed,out_for_delivery,delivered,cancelled,delivery_failed"`
+	PaymentMethod       string                        `json:"payment_method" enum:"cod"`
+	SubtotalPaise       int64                         `json:"subtotal_paise" minimum:"0"`
+	DisplaySubtotal     string                        `json:"display_subtotal" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	DeliveryFeePaise    int64                         `json:"delivery_fee_paise" minimum:"0"`
+	DisplayDeliveryFee  string                        `json:"display_delivery_fee" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	TotalPaise          int64                         `json:"total_paise" minimum:"0"`
+	DisplayTotal        string                        `json:"display_total" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	CODDuePaise         int64                         `json:"cod_due_paise" minimum:"0"`
+	DisplayCODDue       string                        `json:"display_cod_due" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	AddressSnapshot     map[string]any                `json:"address_snapshot,omitempty" doc:"Own customer address, or claimed rider address after pickup; omitted from other projections."`
+	WindowSnapshot      map[string]any                `json:"window_snapshot"`
+	Lines               []OrderLineProjectionResponse `json:"lines" nullable:"false" maxItems:"99"`
+	PickerTaskID        string                        `json:"picker_task_id,omitempty" format:"uuid"`
+	PickerTaskState     string                        `json:"picker_task_state,omitempty" enum:"available,claimed,packed,cancelled"`
+	DeliveryTaskID      string                        `json:"delivery_task_id,omitempty" format:"uuid"`
+	DeliveryTaskState   string                        `json:"delivery_task_state,omitempty" enum:"available,claimed,picked_up,out_for_delivery,delivered,failed"`
+	CODCollectedPaise   int64                         `json:"cod_collected_paise" minimum:"0"`
+	DisplayCODCollected string                        `json:"display_cod_collected" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	Version             int64                         `json:"version" minimum:"1"`
+	AdmittedAt          string                        `json:"admitted_at" format:"date-time"`
+	UpdatedAt           string                        `json:"updated_at" format:"date-time"`
+}
+
+type OrderListEnvelope struct {
+	Data []OrderProjectionResponse `json:"data" nullable:"false" maxItems:"100"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
+type orderListOutput struct {
+	Body OrderListEnvelope `nameHint:"OrderListEnvelope"`
+}
+
+type FulfilmentActionResponse struct {
+	OrderID           string `json:"order_id" format:"uuid"`
+	OrderNumber       string `json:"order_number" minLength:"1" maxLength:"64"`
+	Status            string `json:"status" enum:"confirmed,scheduled,picking,packed,rider_claimed,out_for_delivery,delivered,cancelled,delivery_failed"`
+	CODDuePaise       int64  `json:"cod_due_paise" minimum:"0"`
+	CODCollectedPaise int64  `json:"cod_collected_paise" minimum:"0"`
+	TaskState         string `json:"task_state" enum:"available,claimed,packed,cancelled,picked_up,out_for_delivery,delivered,failed"`
+	Version           int64  `json:"version" minimum:"1"`
+}
+
+type FulfilmentActionEnvelope struct {
+	Data FulfilmentActionResponse `json:"data"`
+	Meta ResponseMeta             `json:"meta"`
+}
+
+type fulfilmentActionOutput struct {
+	Body FulfilmentActionEnvelope `nameHint:"FulfilmentActionEnvelope"`
 }
 
 type CatalogSnapshotRequest struct {
@@ -319,6 +858,71 @@ type CatalogVisibilityResponse struct {
 type CatalogVisibilityEnvelope struct {
 	Data CatalogVisibilityResponse `json:"data"`
 	Meta ResponseMeta              `json:"meta"`
+}
+
+type CatalogPrimaryImageRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ImageUploadID          string `json:"image_upload_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"A V2-029 product-image upload that has passed scanning, metadata stripping, safe transformation, and readiness checks."`
+	ExpectedListingVersion int64  `json:"expected_listing_version" required:"true" minimum:"1" doc:"Required optimistic-lock version for the current listing."`
+}
+
+type CatalogPrimaryImageListingResponse struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ProductID         string `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ImageUploadID     string `json:"image_upload_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	PrimaryImageRef   string `json:"primary_image_ref" minLength:"1" maxLength:"2048"`
+	PrimaryImageState string `json:"primary_image_state" enum:"ready"`
+	Status            string `json:"status" enum:"published,hidden"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+}
+
+type CatalogPrimaryImageResponse struct {
+	Listing       CatalogPrimaryImageListingResponse `json:"listing"`
+	AuditEventRef string                             `json:"audit_event_ref" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogPrimaryImageEnvelope struct {
+	Data CatalogPrimaryImageResponse `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type OperatorCatalogListing struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" format:"uuid"`
+	ProductID         string `json:"product_id" minLength:"36" maxLength:"36" format:"uuid"`
+	CategoryID        string `json:"category_id" minLength:"36" maxLength:"36" format:"uuid"`
+	CategoryName      string `json:"category_name" minLength:"1" maxLength:"240"`
+	StockSnapshotID   string `json:"stock_snapshot_id,omitempty" minLength:"36" maxLength:"36" format:"uuid"`
+	DisplayName       string `json:"display_name" minLength:"1" maxLength:"240"`
+	Brand             string `json:"brand,omitempty" maxLength:"160"`
+	PackSize          string `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure     string `json:"unit_of_measure" minLength:"1" maxLength:"32"`
+	LocalSKU          string `json:"local_sku,omitempty" maxLength:"160"`
+	ImageUploadID     string `json:"image_upload_id,omitempty" format:"uuid"`
+	MRPPaise          *int32 `json:"mrp_paise,omitempty" minimum:"0"`
+	SellingPricePaise *int32 `json:"selling_price_paise,omitempty" minimum:"0"`
+	AvailableStock    string `json:"available_stock,omitempty" pattern:"^[0-9]+\\.[0-9]{3}$"`
+	StockState        string `json:"stock_state,omitempty" enum:"unknown,in_stock,low_stock,out_of_stock,paused"`
+	PrimaryImageState string `json:"primary_image_state" enum:"pending,ready,blocked"`
+	Status            string `json:"status" enum:"draft,published,hidden,out_of_stock,archived"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	StockVersion      int64  `json:"stock_version,omitempty" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" format:"uuid"`
+}
+
+type OperatorCatalogResponse struct {
+	Listings   []OperatorCatalogListing `json:"listings" nullable:"false" maxItems:"200"`
+	NextCursor string                   `json:"next_cursor,omitempty" format:"uuid"`
+	HasMore    bool                     `json:"has_more"`
+}
+
+type OperatorCatalogEnvelope struct {
+	Data OperatorCatalogResponse `json:"data"`
+	Meta ResponseMeta            `json:"meta"`
 }
 
 type CatalogPublishApplyRequest struct {
@@ -464,6 +1068,27 @@ type catalogVisibilityOutput struct {
 	ZapnaIdempotencyReplayed string                    `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                    `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     CatalogVisibilityEnvelope `nameHint:"CatalogVisibilityEnvelope"`
+}
+
+type catalogPrimaryImageInput struct {
+	ListingID      string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the existing imported catalogue row."`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this image attachment request."`
+	Body           CatalogPrimaryImageRequest
+}
+
+type catalogPrimaryImageOutput struct {
+	ZapnaIdempotencyReplayed string                      `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                      `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogPrimaryImageEnvelope `nameHint:"CatalogPrimaryImageEnvelope"`
+}
+
+type operatorCatalogListInput struct {
+	Limit          int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	AfterListingID string `query:"after_listing_id,omitempty" format:"uuid"`
+}
+
+type operatorCatalogListOutput struct {
+	Body OperatorCatalogEnvelope `nameHint:"OperatorCatalogEnvelope"`
 }
 
 type uploadScopeHeaders struct {
@@ -921,6 +1546,112 @@ type authJWKSOutput struct {
 	Body StepUpJWKS `nameHint:"StepUpJWKS"`
 }
 
+type InitialOwnerSignupStartRequest struct {
+	InviteSecret   string `json:"invite_secret" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$"`
+	OwnerPhoneE164 string `json:"owner_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	ClientSurface  string `json:"client_surface" pattern:"^owner_portal$"`
+}
+
+type InitialOwnerSignupStartResponse struct {
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OTPChallengeID  string `json:"otp_challenge_id"`
+	DeliveryHint    string `json:"delivery_hint"`
+	ExpiresIn       int    `json:"expires_in_seconds" minimum:"1" maximum:"300"`
+	RetryAfter      int    `json:"retry_after_seconds" minimum:"0"`
+	State           string `json:"state" pattern:"^otp_sent$"`
+}
+
+type InitialOwnerSignupStartEnvelope struct {
+	Data InitialOwnerSignupStartResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type initialOwnerSignupStartInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this owner signup start request."`
+	Body           InitialOwnerSignupStartRequest
+}
+
+type initialOwnerSignupStartOutput struct {
+	Status int                             `status:"202"`
+	Body   InitialOwnerSignupStartEnvelope `nameHint:"InitialOwnerSignupStartEnvelope"`
+}
+
+type InitialOwnerSignupCompleteRequest struct {
+	InviteSecret    string `json:"invite_secret" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$"`
+	OwnerPhoneE164  string `json:"owner_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OTPChallengeID  string `json:"otp_challenge_id"`
+	OTPCode         string `json:"otp_code" minLength:"4" maxLength:"8" pattern:"^[0-9]{4,8}$"`
+	ClientSurface   string `json:"client_surface" pattern:"^owner_portal$"`
+}
+
+type InitialOwnerSignupCompleteResponse struct {
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OwnerActorID    string `json:"owner_actor_id" format:"uuid"`
+	TenantID        string `json:"tenant_id" format:"uuid"`
+	StoreID         string `json:"store_id" format:"uuid"`
+	State           string `json:"state" pattern:"^bootstrapped$"`
+}
+
+type InitialOwnerSignupCompleteEnvelope struct {
+	Data InitialOwnerSignupCompleteResponse `json:"data"`
+	Meta ResponseMeta                       `json:"meta"`
+}
+
+type initialOwnerSignupCompleteInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this owner signup completion request."`
+	Body           InitialOwnerSignupCompleteRequest
+}
+
+type initialOwnerSignupCompleteOutput struct {
+	Status int                                `status:"201"`
+	Body   InitialOwnerSignupCompleteEnvelope `nameHint:"InitialOwnerSignupCompleteEnvelope"`
+}
+
+type InitialOwnerStoreShellResponse struct {
+	OwnerActorID string `json:"owner_actor_id" format:"uuid"`
+	TenantID     string `json:"tenant_id" format:"uuid"`
+	StoreID      string `json:"store_id" format:"uuid"`
+	OutletID     string `json:"outlet_id" format:"uuid"`
+	Name         string `json:"name" minLength:"1"`
+	Status       string `json:"status" pattern:"^(setup|active|paused|closed)$"`
+}
+
+type InitialOwnerStoreShellEnvelope struct {
+	Data InitialOwnerStoreShellResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type initialOwnerStoreShellInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type initialOwnerStoreShellOutput struct {
+	Body InitialOwnerStoreShellEnvelope `nameHint:"InitialOwnerStoreShellEnvelope"`
+}
+
+type OperatorWorkspaceResponse struct {
+	ActorID  string `json:"actor_id" format:"uuid"`
+	TenantID string `json:"tenant_id" format:"uuid"`
+	StoreID  string `json:"store_id" format:"uuid"`
+	OutletID string `json:"outlet_id" format:"uuid"`
+	Name     string `json:"name" minLength:"1"`
+	Status   string `json:"status" pattern:"^(setup|active|paused|closed)$"`
+}
+
+type OperatorWorkspaceEnvelope struct {
+	Data OperatorWorkspaceResponse `json:"data"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
+type operatorWorkspaceInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type operatorWorkspaceOutput struct {
+	Body OperatorWorkspaceEnvelope `nameHint:"OperatorWorkspaceEnvelope"`
+}
+
 type OTPSendRequest struct {
 	PhoneE164         string `json:"phone_e164"`
 	Purpose           string `json:"purpose"`
@@ -938,8 +1669,12 @@ type OTPSendResponse struct {
 
 type OTPVerifyRequest struct {
 	ProofFlowRef       string `json:"proof_flow_ref"`
+	PhoneE164          string `json:"phone_e164"`
 	OTPCode            string `json:"otp_code"`
 	DeviceBindingProof string `json:"device_binding_proof"`
+	ClientSurface      string `json:"client_surface"`
+	AppVersion         string `json:"app_version"`
+	RuntimeVersion     string `json:"runtime_version"`
 }
 
 type OTPIdentityContext struct {
@@ -969,11 +1704,25 @@ type AuthSessionContextResponse struct {
 	ExpiresAt       time.Time `json:"expires_at"`
 }
 
+type AuthDeviceBindingEnrollmentRequest struct {
+	ClientSurface       string `json:"client_surface" enum:"operator_web,customer_app,picker_app,rider_app"`
+	DeviceBindingID     string `json:"device_binding_id" format:"uuid"`
+	DeviceBindingSecret string `json:"device_binding_secret" minLength:"43" maxLength:"43" doc:"Device-generated 256-bit base64url secret. Never log or persist the raw value server-side."`
+	AppVersion          string `json:"app_version" minLength:"1" maxLength:"64"`
+	RuntimeVersion      string `json:"runtime_version" minLength:"1" maxLength:"64"`
+}
+
+type AuthDeviceBindingEnrollmentResponse struct {
+	DeviceBindingID string    `json:"device_binding_id" format:"uuid"`
+	ClientSurface   string    `json:"client_surface" enum:"operator_web,customer_app,picker_app,rider_app"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 type AuthStepUpChallengeCreateRequest struct {
-	ActionKey          string  `json:"action_key"`
-	TargetType         string  `json:"target_type"`
-	TargetID           string  `json:"target_id"`
-	CaseID             *string `json:"case_id"`
+	ActionKey  string  `json:"action_key"`
+	TargetType string  `json:"target_type"`
+	TargetID   string  `json:"target_id"`
+	CaseID     *string `json:"case_id"`
 	// ExpectedVersion is required by resource-bound actions whose registry
 	// metadata enables authoritative version binding. It remains optional for
 	// actor/tenant/case-bound actions that do not have a mutable resource
@@ -989,6 +1738,32 @@ type AuthStepUpChallengeCreateResponse struct {
 	RequiredProofMethods []string `json:"required_proof_methods" nullable:"false" minItems:"1"`
 	ExpiresInSeconds     int      `json:"expires_in_seconds"`
 	Nonce                string   `json:"nonce"`
+}
+
+type AuthTOTPEnrollmentStartRequest struct{}
+
+type AuthTOTPEnrollmentStartResponse struct {
+	EnrollmentID     string `json:"enrollment_id" format:"uuid"`
+	ProvisioningURI  string `json:"provisioning_uri" pattern:"^otpauth://totp/" doc:"Transient authenticator provisioning URI. Never log or persist it."`
+	ExpiresInSeconds int    `json:"expires_in_seconds" minimum:"1" maximum:"3600"`
+}
+
+type AuthTOTPEnrollmentConfirmRequest struct {
+	TOTPCode string `json:"totp_code" pattern:"^[0-9]{6}$" doc:"Transient authenticator code. Never log or persist it."`
+}
+
+type AuthTOTPEnrollmentConfirmResponse struct {
+	State string `json:"state" enum:"enrolled"`
+}
+
+type AuthTOTPEvidenceRequest struct {
+	ChallengeNonce string `json:"challenge_nonce" minLength:"16" maxLength:"128"`
+	TOTPCode       string `json:"totp_code" pattern:"^[0-9]{6}$" doc:"Transient authenticator code. Never log or persist it."`
+}
+
+type AuthTOTPEvidenceResponse struct {
+	ProofMethod      string `json:"proof_method" enum:"totp"`
+	ProofEvidenceRef string `json:"proof_evidence_ref" minLength:"16" maxLength:"256"`
 }
 
 type AuthStepUpChallengeVerifyRequest struct {
@@ -1084,9 +1859,29 @@ type AuthSessionContextEnvelope struct {
 	Meta ResponseMeta               `json:"meta"`
 }
 
+type AuthDeviceBindingEnrollmentEnvelope struct {
+	Data AuthDeviceBindingEnrollmentResponse `json:"data"`
+	Meta ResponseMeta                        `json:"meta"`
+}
+
 type AuthStepUpChallengeCreateEnvelope struct {
 	Data AuthStepUpChallengeCreateResponse `json:"data"`
 	Meta ResponseMeta                      `json:"meta"`
+}
+
+type AuthTOTPEnrollmentStartEnvelope struct {
+	Data AuthTOTPEnrollmentStartResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type AuthTOTPEnrollmentConfirmEnvelope struct {
+	Data AuthTOTPEnrollmentConfirmResponse `json:"data"`
+	Meta ResponseMeta                      `json:"meta"`
+}
+
+type AuthTOTPEvidenceEnvelope struct {
+	Data AuthTOTPEvidenceResponse `json:"data"`
+	Meta ResponseMeta             `json:"meta"`
 }
 
 type AuthStepUpChallengeVerifyEnvelope struct {
@@ -1144,6 +1939,16 @@ type authSessionContextOutput struct {
 	Body                     AuthSessionContextEnvelope `nameHint:"AuthSessionContextEnvelope"`
 }
 
+type authDeviceBindingEnrollmentInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this device enrollment request."`
+	Body           AuthDeviceBindingEnrollmentRequest
+}
+
+type authDeviceBindingEnrollmentOutput struct {
+	Status int                                 `status:"201"`
+	Body   AuthDeviceBindingEnrollmentEnvelope `nameHint:"AuthDeviceBindingEnrollmentEnvelope"`
+}
+
 type authStepUpChallengeCreateInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this step-up challenge request."`
 	Body           AuthStepUpChallengeCreateRequest
@@ -1154,6 +1959,39 @@ type authStepUpChallengeCreateOutput struct {
 	IdempotencyReplayed      string                            `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Status                   int                               `status:"201"`
 	Body                     AuthStepUpChallengeCreateEnvelope `nameHint:"AuthStepUpChallengeCreateEnvelope"`
+}
+
+type authTOTPEnrollmentStartInput struct {
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEnrollmentStartRequest
+}
+
+type authTOTPEnrollmentStartOutput struct {
+	Status int                             `status:"201"`
+	Body   AuthTOTPEnrollmentStartEnvelope `nameHint:"AuthTOTPEnrollmentStartEnvelope"`
+}
+
+type authTOTPEnrollmentConfirmInput struct {
+	EnrollmentID       string `path:"enrollment_id" required:"true" format:"uuid"`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEnrollmentConfirmRequest
+}
+
+type authTOTPEnrollmentConfirmOutput struct {
+	Body AuthTOTPEnrollmentConfirmEnvelope `nameHint:"AuthTOTPEnrollmentConfirmEnvelope"`
+}
+
+type authTOTPEvidenceInput struct {
+	ChallengeID        string `path:"challenge_id" required:"true" format:"uuid"`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEvidenceRequest
+}
+
+type authTOTPEvidenceOutput struct {
+	Body AuthTOTPEvidenceEnvelope `nameHint:"AuthTOTPEvidenceEnvelope"`
 }
 
 type authStepUpChallengeVerifyInput struct {
@@ -1557,7 +2395,7 @@ type CatalogImportRunResponse struct {
 	ApprovedDecisionSetHash string                              `json:"approved_decision_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	IdentityBindingSetHash  string                              `json:"identity_binding_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	Summary                 *CatalogImportPreviewSummary        `json:"summary,omitempty"`
-	ActionCoordinates       *CatalogImportActionCoordinates      `json:"action_coordinates,omitempty"`
+	ActionCoordinates       *CatalogImportActionCoordinates     `json:"action_coordinates,omitempty"`
 }
 
 type CatalogImportActionCoordinates struct {
@@ -1681,6 +2519,29 @@ type RecordCatalogImportDecisionRequest struct {
 	ReopenRevokedApproval bool                              `json:"reopen_revoked_approval,omitempty"`
 }
 
+type CatalogImportReviewBatchAcceptedRowRequest struct {
+	StagedRowID        string                           `json:"staged_row_id" required:"true" format:"uuid"`
+	ExpectedRowVersion uint64                           `json:"expected_row_version" required:"true" minimum:"1"`
+	ApprovedCandidate  CatalogImportNormalizedCandidate `json:"approved_candidate" required:"true"`
+	Observation        *CatalogImportObservationRequest `json:"observation,omitempty"`
+	IdentitySelection  CatalogIdentitySelectionsRequest `json:"identity_selection" required:"true"`
+}
+
+type RecordCatalogImportReviewBatchRequest struct {
+	ExpectedRunVersion  uint64                                       `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedPreviewHash string                                       `json:"expected_preview_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	AcceptedRows        []CatalogImportReviewBatchAcceptedRowRequest `json:"accepted_rows" required:"true" nullable:"false" maxItems:"10000"`
+	RejectUnlisted      bool                                         `json:"reject_unlisted" required:"true"`
+}
+
+type CatalogImportReviewBatchResponse struct {
+	AcceptedCount          uint64 `json:"accepted_count"`
+	RejectedCount          uint64 `json:"rejected_count"`
+	RunVersion             uint64 `json:"run_version" minimum:"1"`
+	DecisionSetHash        string `json:"decision_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	IdentityBindingSetHash string `json:"identity_binding_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
 type CatalogImportDecisionResponse struct {
 	Decision                string `json:"decision" enum:"accept,edit_accept,reject,hold"`
 	RowVersion              uint64 `json:"row_version" minimum:"1"`
@@ -1762,7 +2623,7 @@ type CatalogImportRepairResponse struct {
 type CatalogIdentityEntityRequest struct {
 	Disposition     string `json:"disposition" required:"true" enum:"existing,create_new"`
 	SelectedID      string `json:"selected_id,omitempty" format:"uuid"`
-	ExpectedVersion uint64 `json:"expected_version" required:"true" minimum:"1"`
+	ExpectedVersion uint64 `json:"expected_version" required:"true" minimum:"0"`
 	RenameIntent    string `json:"rename_intent" required:"true" enum:"preserve,rename_to_approved_display,not_applicable"`
 	ApprovedName    string `json:"approved_name,omitempty" maxLength:"180"`
 }
@@ -1844,8 +2705,8 @@ type GetCatalogImportPreviewRequest struct {
 }
 
 type GetCatalogImportRowActionCoordinateRequest struct {
-	ImportRunID  string `path:"import_run_id" required:"true" format:"uuid"`
-	StagedRowID  string `path:"staged_row_id" required:"true" format:"uuid"`
+	ImportRunID string `path:"import_run_id" required:"true" format:"uuid"`
+	StagedRowID string `path:"staged_row_id" required:"true" format:"uuid"`
 }
 
 type recordCatalogImportDecisionInput struct {
@@ -1853,6 +2714,13 @@ type recordCatalogImportDecisionInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
 	DecisionID     string `path:"decision_id" required:"true" format:"uuid"`
 	Body           RecordCatalogImportDecisionRequest
+}
+
+type recordCatalogImportReviewBatchInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           RecordCatalogImportReviewBatchRequest
 }
 
 type BindCatalogImportIdentityInput struct {
@@ -1893,7 +2761,7 @@ type getCatalogImportRowActionCoordinateInput struct {
 type approveCatalogImportInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
-	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" doc:"Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session."`
 	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
 	Body           CatalogImportApprovalRequest
 }
@@ -1901,7 +2769,7 @@ type approveCatalogImportInput struct {
 type applyCatalogImportInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
-	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" doc:"Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session."`
 	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
 	Body           CatalogImportApplyRequest
 }
@@ -1938,6 +2806,11 @@ type CatalogImportDecisionEnvelope struct {
 	Meta ResponseMeta                  `json:"meta"`
 }
 
+type CatalogImportReviewBatchEnvelope struct {
+	Data CatalogImportReviewBatchResponse `json:"data"`
+	Meta ResponseMeta                     `json:"meta"`
+}
+
 type CatalogIdentityBindingEnvelope struct {
 	Data CatalogIdentityBindingResultResponse `json:"data"`
 	Meta ResponseMeta                         `json:"meta"`
@@ -1969,6 +2842,10 @@ type catalogImportPreviewOutput struct {
 
 type catalogImportDecisionOutput struct {
 	Body CatalogImportDecisionEnvelope `nameHint:"CatalogImportDecisionEnvelope"`
+}
+
+type catalogImportReviewBatchOutput struct {
+	Body CatalogImportReviewBatchEnvelope `nameHint:"CatalogImportReviewBatchEnvelope"`
 }
 
 type catalogIdentityBindingOutput struct {
@@ -2375,6 +3252,424 @@ func registerV2024CatalogDocumentationRoutes(app huma.API) {
 			Meta: sampleResponseMeta(),
 		}}, nil
 	})
+	huma.Register(app, operationWithProblem(operatorCatalogListRouteRecord(), "listOperatorCatalogListings"), func(context.Context, *operatorCatalogListInput) (*operatorCatalogListOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		return &operatorCatalogListOutput{Body: OperatorCatalogEnvelope{
+			Data: OperatorCatalogResponse{
+				Listings: []OperatorCatalogListing{{
+					ListingID: "33333333-3333-4333-8333-333333333333", ProductID: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					DisplayName: "Basmati Rice", Brand: "Zapna", PackSize: "1", UnitOfMeasure: "kg",
+					LocalSKU: "RICE-001", MRPPaise: &mrp, SellingPricePaise: &selling,
+					AvailableStock: "4.000", StockState: "in_stock", PrimaryImageState: "pending",
+					Status: "published", IsOrderable: false, Version: 42,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				}},
+				HasMore: false,
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogPrimaryImageRouteRecord(), "attachCatalogListingPrimaryImage"), func(context.Context, *catalogPrimaryImageInput) (*catalogPrimaryImageOutput, error) {
+		return &catalogPrimaryImageOutput{Body: CatalogPrimaryImageEnvelope{
+			Data: CatalogPrimaryImageResponse{
+				Listing: CatalogPrimaryImageListingResponse{
+					ListingID:         "33333333-3333-4333-8333-333333333333",
+					ProductID:         "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					ImageUploadID:     "44444444-4444-4444-8444-444444444444",
+					PrimaryImageRef:   "images/products/44444444-4444-4444-8444-444444444444/card.webp",
+					PrimaryImageState: "ready",
+					Status:            "published",
+					IsOrderable:       true,
+					Version:           43,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				},
+				AuditEventRef: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+}
+
+func registerV2068OrderDocumentationRoutes(app huma.API) {
+	huma.Register(app, operationWithProblem(customerCartReadRouteRecord(), "getCustomerCart"), func(context.Context, *customerCartReadInput) (*customerCartOutput, error) {
+		return &customerCartOutput{Body: sampleCustomerCartEnvelope()}, nil
+	})
+	huma.Register(app, operationWithProblem(customerCartReplaceRouteRecord(), "replaceCustomerCart"), func(context.Context, *customerCartReplaceInput) (*customerCartOutput, error) {
+		return &customerCartOutput{Body: sampleCustomerCartEnvelope()}, nil
+	})
+	checkoutPreviewOperation := operationWithProblem(customerCheckoutPreviewRouteRecord(), "previewCustomerCheckout")
+	checkoutPreviewOperation.DefaultStatus = http.StatusCreated
+	huma.Register(app, checkoutPreviewOperation, func(context.Context, *customerCheckoutPreviewInput) (*customerCheckoutPreviewOutput, error) {
+		return &customerCheckoutPreviewOutput{
+			Status: http.StatusCreated,
+			Body: CustomerCheckoutPreviewEnvelope{
+				Data: CustomerCheckoutPreviewResponse{
+					QuoteID:               "33333333-3333-4333-8333-333333333333",
+					CartID:                "55555555-5555-4555-8555-555555555555",
+					CartVersion:           4,
+					AddressID:             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					AddressVersion:        3,
+					ServiceabilityVersion: 5,
+					Window: CustomerFulfilmentWindowResponse{
+						SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+						Version:          2,
+						LocalServiceDate: "2026-08-14",
+						StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+						EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+						CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+					},
+					CommercialConfigurationVersion: 6,
+					SubtotalPaise:                  15000,
+					DeliveryFeePaise:               500,
+					TotalPaise:                     15500,
+					PaymentMethod:                  "cod",
+					ExpiresAt:                      time.Date(2026, 8, 14, 3, 40, 0, 0, time.UTC),
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
+	})
+	operation := operationWithProblem(orderAdmissionRouteRecord(), "admitCustomerOrder")
+	operation.DefaultStatus = http.StatusCreated
+	huma.Register(app, operation, func(context.Context, *customerOrderAdmissionInput) (*customerOrderAdmissionOutput, error) {
+		return &customerOrderAdmissionOutput{
+			Status: http.StatusCreated,
+			Body: CustomerOrderAdmissionEnvelope{
+				Data: CustomerOrderAdmissionResponse{
+					OrderID:          "44444444-4444-4444-8444-444444444444",
+					OrderNumber:      "ZP-444444444444",
+					Status:           "confirmed",
+					SubtotalPaise:    15000,
+					DeliveryFeePaise: 500,
+					TotalPaise:       15500,
+					CODDuePaise:      15500,
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
+	})
+	for _, surface := range []string{"customer", "operator", "picker", "rider"} {
+		record := orderListRouteRecord(surface)
+		huma.Register(
+			app,
+			operationWithProblem(record, record.OperationID),
+			func(context.Context, *orderListInput) (*orderListOutput, error) {
+				return &orderListOutput{Body: sampleOrderListEnvelope()}, nil
+			},
+		)
+	}
+	for _, surface := range []string{"picker", "rider"} {
+		record := fulfilmentActionRouteRecord(surface)
+		huma.Register(
+			app,
+			operationWithProblem(record, record.OperationID),
+			func(context.Context, *fulfilmentActionInput) (*fulfilmentActionOutput, error) {
+				return &fulfilmentActionOutput{Body: FulfilmentActionEnvelope{
+					Data: FulfilmentActionResponse{
+						OrderID:     "44444444-4444-4444-8444-444444444444",
+						OrderNumber: "ZP-444444444444", Status: "picking",
+						CODDuePaise: 15500, CODCollectedPaise: 0,
+						TaskState: "claimed", Version: 2,
+					},
+					Meta: sampleResponseMeta(),
+				}}, nil
+			},
+		)
+	}
+}
+
+func sampleOrderListEnvelope() OrderListEnvelope {
+	return OrderListEnvelope{
+		Data: []OrderProjectionResponse{{
+			OrderID:     "44444444-4444-4444-8444-444444444444",
+			OrderNumber: "ZP-444444444444", Status: "picking",
+			StoreName: "Pilot Supermarket", PaymentMethod: "cod",
+			SubtotalPaise: 15000, DisplaySubtotal: "₹150.00",
+			DeliveryFeePaise: 500, DisplayDeliveryFee: "₹5.00",
+			TotalPaise: 15500, DisplayTotal: "₹155.00",
+			CODDuePaise: 15500, DisplayCODDue: "₹155.00",
+			WindowSnapshot: map[string]any{
+				"slot_id": "66666666-6666-4666-8666-666666666666",
+				"mode":    "delivery",
+			},
+			Lines: []OrderLineProjectionResponse{{
+				OrderLineID:  "77777777-7777-4777-8777-777777777777",
+				ListingID:    "88888888-8888-4888-8888-888888888888",
+				ProductID:    "99999999-9999-4999-8999-999999999999",
+				ApprovedName: "Pilot Rice", PackSnapshot: map[string]any{
+					"pack_size": "1 kg", "unit_of_measure": "kg",
+				},
+				Quantity: 1, UnitPricePaise: 15000,
+				DisplayUnitPrice: "₹150.00", LineTotalPaise: 15000,
+				DisplayLineTotal: "₹150.00", State: "reserved",
+			}},
+			PickerTaskID:    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			PickerTaskState: "claimed", Version: 2,
+			DisplayCODCollected: "₹0.00",
+			AdmittedAt:          "2026-08-11T17:40:00Z",
+			UpdatedAt:           "2026-08-11T17:45:00Z",
+		}},
+		Meta: sampleResponseMeta(),
+	}
+}
+
+func registerV2071FulfilmentWindowDocumentationRoutes(app huma.API) {
+	huma.Register(
+		app,
+		operationWithProblem(
+			customerFulfilmentWindowsRouteRecord(),
+			"listCustomerFulfilmentWindows",
+		),
+		func(context.Context, *customerFulfilmentWindowsInput) (*customerFulfilmentWindowsOutput, error) {
+			return &customerFulfilmentWindowsOutput{Body: CustomerFulfilmentWindowsEnvelope{
+				Data: CustomerFulfilmentWindowsResponse{
+					AddressID:      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					AddressVersion: 1,
+					Windows: []CustomerFulfilmentWindowResponse{{
+						SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+						Version:          1,
+						LocalServiceDate: "2026-08-14",
+						StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+						EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+						CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+					}},
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorFulfilmentWindowTemplatesReadRouteRecord(),
+			"listOperatorFulfilmentWindowTemplates",
+		),
+		func(context.Context, *operatorFulfilmentWindowTemplateListInput) (*operatorFulfilmentWindowTemplateListOutput, error) {
+			return &operatorFulfilmentWindowTemplateListOutput{
+				Body: OperatorFulfilmentWindowTemplatePage{Items: []OperatorFulfilmentWindowTemplateResponse{}},
+			}, nil
+		},
+	)
+	operation := operationWithProblem(
+		operatorFulfilmentWindowTemplateCreateRouteRecord(),
+		"createOperatorFulfilmentWindowTemplate",
+	)
+	operation.DefaultStatus = http.StatusCreated
+	huma.Register(
+		app,
+		operation,
+		func(context.Context, *operatorFulfilmentWindowTemplateCreateInput) (*operatorFulfilmentWindowTemplateCreateOutput, error) {
+			return &operatorFulfilmentWindowTemplateCreateOutput{
+				Status: http.StatusCreated,
+				Body: OperatorFulfilmentWindowTemplateEnvelope{
+					Data: OperatorFulfilmentWindowTemplateEnvelopeData{
+						Template: OperatorFulfilmentWindowTemplateResponse{
+							TemplateID:            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+							Version:               1,
+							Mode:                  "delivery",
+							LocalStartMinute:      600,
+							DurationMinutes:       120,
+							Capacity:              10,
+							PreparationLeadMinute: 60,
+							EffectiveFrom:         time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC),
+							State:                 "enabled",
+						},
+					},
+				},
+			}, nil
+		},
+	)
+}
+
+func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorStoreSettingsReadRouteRecord(),
+			"readOperatorStoreSettings",
+		),
+		func(context.Context, *operatorStoreSettingsReadInput) (*operatorStoreSettingsOutput, error) {
+			return &operatorStoreSettingsOutput{Body: sampleOperatorStoreSettingsEnvelope()}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorStoreSettingsUpdateRouteRecord(),
+			"updateOperatorStoreSettings",
+		),
+		func(context.Context, *operatorStoreSettingsUpdateInput) (*operatorStoreSettingsOutput, error) {
+			return &operatorStoreSettingsOutput{Body: sampleOperatorStoreSettingsEnvelope()}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			customerLocationAutocompleteRouteRecord(),
+			"autocompleteCustomerLocation",
+		),
+		func(context.Context, *customerLocationAutocompleteInput) (*customerLocationAutocompleteOutput, error) {
+			return &customerLocationAutocompleteOutput{Body: CustomerLocationAutocompleteEnvelope{
+				Data: CustomerLocationAutocompleteResponse{
+					Suggestions: []CustomerLocationSuggestion{{
+						PlaceID: "ChIJKanjikuzhyPilot", PrimaryText: "Kanjikuzhy",
+						SecondaryText: "Kottayam, Kerala, India",
+						FullText:      "Kanjikuzhy, Kottayam, Kerala, India",
+					}},
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			customerLocationPlaceDetailsRouteRecord(),
+			"getCustomerLocationPlaceDetails",
+		),
+		func(context.Context, *customerLocationPlaceDetailsInput) (*customerLocationResolvedPlaceOutput, error) {
+			return &customerLocationResolvedPlaceOutput{
+				Body: sampleCustomerLocationResolvedPlaceEnvelope(),
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			customerLocationReverseGeocodeRouteRecord(),
+			"reverseGeocodeCustomerLocation",
+		),
+		func(context.Context, *customerLocationReverseGeocodeInput) (*customerLocationResolvedPlaceOutput, error) {
+			return &customerLocationResolvedPlaceOutput{
+				Body: sampleCustomerLocationResolvedPlaceEnvelope(),
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorServiceabilityPolicyReadRouteRecord(),
+			"readOutletServiceability",
+		),
+		func(context.Context, *struct{}) (*operatorServiceabilityPolicyOutput, error) {
+			return &operatorServiceabilityPolicyOutput{Body: OperatorServiceabilityPolicyEnvelope{
+				Data: OperatorServiceabilityPolicyResponse{
+					StoreID:  "20000000-0000-4000-8000-000000000003",
+					OutletID: "20000000-0000-4000-8000-000000000004",
+					Version:  1, CenterLatitudeE7: 95940000,
+					CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 5000,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorServiceabilityPolicyConfigureRouteRecord(),
+			"configureOutletServiceability",
+		),
+		func(context.Context, *operatorServiceabilityPolicyConfigureInput) (*operatorServiceabilityPolicyOutput, error) {
+			return &operatorServiceabilityPolicyOutput{Body: OperatorServiceabilityPolicyEnvelope{
+				Data: OperatorServiceabilityPolicyResponse{
+					StoreID:  "20000000-0000-4000-8000-000000000003",
+					OutletID: "20000000-0000-4000-8000-000000000004",
+					Version:  1, CenterLatitudeE7: 95940000,
+					CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 5000,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(customerSelectedAddressReadRouteRecord(), "readSelectedCustomerAddress"),
+		func(context.Context, *struct{}) (*customerSelectedAddressOutput, error) {
+			return &customerSelectedAddressOutput{Body: CustomerSelectedAddressEnvelope{
+				Data: CustomerSelectedAddressResponse{
+					AddressID: "20000000-0000-4000-8000-000000000001", AddressVersion: 1,
+					Label: "Home", AddressLine1: "12 Market Road", City: "Kottayam",
+					State: "Kerala", PostalCode: "686001",
+					LatitudeE7: 95940000, LongitudeE7: 765238000,
+					DecisionID: "20000000-0000-4000-8000-000000000002", ServiceabilityVersion: 1,
+					StoreID:     "20000000-0000-4000-8000-000000000003",
+					OutletID:    "20000000-0000-4000-8000-000000000004",
+					Serviceable: true, Reason: "within_radius", DistanceMeters: 240,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(customerAddressConfirmRouteRecord(), "confirmCustomerAddress"),
+		func(context.Context, *customerAddressConfirmInput) (*customerAddressConfirmOutput, error) {
+			return &customerAddressConfirmOutput{Body: CustomerAddressConfirmEnvelope{
+				Data: CustomerAddressConfirmResponse{
+					AddressID:             "20000000-0000-4000-8000-000000000001",
+					AddressVersion:        1,
+					DecisionID:            "20000000-0000-4000-8000-000000000002",
+					ServiceabilityVersion: 1,
+					StoreID:               "20000000-0000-4000-8000-000000000003",
+					OutletID:              "20000000-0000-4000-8000-000000000004",
+					Serviceable:           true, Reason: "within_radius", DistanceMeters: 240,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+}
+
+func sampleOperatorStoreSettingsEnvelope() OperatorStoreSettingsEnvelope {
+	return OperatorStoreSettingsEnvelope{
+		Data: OperatorStoreSettingsResponse{
+			StoreID:    "20000000-0000-4000-8000-000000000003",
+			OutletID:   "20000000-0000-4000-8000-000000000004",
+			Configured: true, Version: 1,
+			LegalName:        "Pilot Supermarket Private Limited",
+			SupportPhoneE164: "+919876543210",
+			AddressLine1:     "12 Market Road",
+			City:             "Kottayam",
+			State:            "Kerala",
+			PostalCode:       "686001",
+			TimeZone:         "Asia/Kolkata",
+			OpensAtLocal:     "08:00",
+			ClosesAtLocal:    "22:00",
+		},
+		Meta: sampleResponseMeta(),
+	}
+}
+
+func sampleCustomerLocationResolvedPlaceEnvelope() CustomerLocationResolvedPlaceEnvelope {
+	return CustomerLocationResolvedPlaceEnvelope{
+		Data: CustomerLocationResolvedPlaceResponse{
+			ProviderPlaceID:  "ChIJKanjikuzhyPilot",
+			FormattedAddress: "Kanjikuzhy, Kottayam, Kerala 686004, India",
+			AddressLine1:     "Kanjikuzhy", City: "Kottayam", State: "Kerala",
+			PostalCode: "686004", LatitudeE7: 95916000, LongitudeE7: 765222000,
+		},
+		Meta: sampleResponseMeta(),
+	}
+}
+
+func sampleCustomerCartEnvelope() CustomerCartEnvelope {
+	return CustomerCartEnvelope{
+		Data: CustomerCartResponse{
+			CartID: "55555555-5555-4555-8555-555555555555", Version: 2,
+			State: "active", SubtotalPaise: 19800, DisplaySubtotal: "₹198.00",
+			Lines: []CustomerCartLineResponse{{
+				ListingID:   "88888888-8888-4888-8888-888888888888",
+				ProductID:   "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+				DisplayName: "Basmati Rice", PackSize: "1 kg", UnitOfMeasure: "kg",
+				ImageUploadID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+				Quantity:      2, UnitPricePaise: 9900, LineTotalPaise: 19800,
+				DisplayUnitPrice: "₹99.00", DisplayLineTotal: "₹198.00",
+				AvailableToSell: 5, ListingVersion: 1, StockVersion: 1,
+			}},
+		},
+		Meta: sampleResponseMeta(),
+	}
 }
 
 func registerV2029UploadDocumentationRoutes(app huma.API) {
@@ -2587,6 +3882,96 @@ func sampleUploadMetadataOutput(kind string, state string, scanState string) *up
 	}
 }
 
+func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
+	operation := operationWithProblem(
+		ownerSignupStartRouteRecord(),
+		"startInitialOwnerSignup",
+	)
+	operation.DefaultStatus = http.StatusAccepted
+	huma.Register(
+		app,
+		operation,
+		func(context.Context, *initialOwnerSignupStartInput) (*initialOwnerSignupStartOutput, error) {
+			return &initialOwnerSignupStartOutput{
+				Status: http.StatusAccepted,
+				Body: InitialOwnerSignupStartEnvelope{
+					Data: InitialOwnerSignupStartResponse{
+						SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+						OTPChallengeID:  "opaque-proof-flow-ref",
+						DeliveryHint:    "if_allowed",
+						ExpiresIn:       300,
+						RetryAfter:      30,
+						State:           "otp_sent",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	completeOperation := operationWithProblem(
+		ownerSignupCompleteRouteRecord(),
+		"completeInitialOwnerSignup",
+	)
+	completeOperation.DefaultStatus = http.StatusCreated
+	huma.Register(
+		app,
+		completeOperation,
+		func(context.Context, *initialOwnerSignupCompleteInput) (*initialOwnerSignupCompleteOutput, error) {
+			return &initialOwnerSignupCompleteOutput{
+				Status: http.StatusCreated,
+				Body: InitialOwnerSignupCompleteEnvelope{
+					Data: InitialOwnerSignupCompleteResponse{
+						SignupAttemptID: "10000000-0000-4000-8000-000000000010",
+						OwnerActorID:    "10000000-0000-4000-8000-000000000011",
+						TenantID:        "10000000-0000-4000-8000-000000000012",
+						StoreID:         "10000000-0000-4000-8000-000000000013",
+						State:           "bootstrapped",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(ownerStoreShellReadRouteRecord(), "getInitialOwnerStoreShell"),
+		func(context.Context, *initialOwnerStoreShellInput) (*initialOwnerStoreShellOutput, error) {
+			return &initialOwnerStoreShellOutput{
+				Body: InitialOwnerStoreShellEnvelope{
+					Data: InitialOwnerStoreShellResponse{
+						OwnerActorID: "10000000-0000-4000-8000-000000000011",
+						TenantID:     "10000000-0000-4000-8000-000000000012",
+						StoreID:      "10000000-0000-4000-8000-000000000013",
+						OutletID:     "10000000-0000-4000-8000-000000000014",
+						Name:         "Pilot supermarket",
+						Status:       "setup",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(operatorWorkspaceReadRouteRecord(), "getOperatorWorkspace"),
+		func(context.Context, *operatorWorkspaceInput) (*operatorWorkspaceOutput, error) {
+			return &operatorWorkspaceOutput{
+				Body: OperatorWorkspaceEnvelope{
+					Data: OperatorWorkspaceResponse{
+						ActorID:  "10000000-0000-4000-8000-000000000011",
+						TenantID: "10000000-0000-4000-8000-000000000012",
+						StoreID:  "10000000-0000-4000-8000-000000000013",
+						OutletID: "10000000-0000-4000-8000-000000000014",
+						Name:     "Pilot supermarket",
+						Status:   "setup",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+}
+
 func registerV2026AuthDocumentationRoutes(app huma.API) {
 	huma.Register(app, operationWithProblem(authStepUpJWKSRouteRecord(), "getAuthStepUpJWKS"), func(context.Context, *struct{}) (*authJWKSOutput, error) {
 		return &authJWKSOutput{Body: StepUpJWKS{Keys: []StepUpJWK{}}}, nil
@@ -2624,6 +4009,21 @@ func registerV2026AuthDocumentationRoutes(app huma.API) {
 			ExpiresAt:       zeroServedAt(),
 		}, Meta: sampleResponseMeta()}}, nil
 	})
+	deviceBindingOp := operationWithProblem(authDeviceBindingEnrollRouteRecord(), "enrollAuthDeviceBinding")
+	deviceBindingOp.DefaultStatus = http.StatusCreated
+	huma.Register(app, deviceBindingOp, func(context.Context, *authDeviceBindingEnrollmentInput) (*authDeviceBindingEnrollmentOutput, error) {
+		return &authDeviceBindingEnrollmentOutput{
+			Status: http.StatusCreated,
+			Body: AuthDeviceBindingEnrollmentEnvelope{
+				Data: AuthDeviceBindingEnrollmentResponse{
+					DeviceBindingID: "00000000-0000-4000-8000-000000000002",
+					ClientSurface:   "operator_web",
+					CreatedAt:       zeroServedAt(),
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
+	})
 	challengeOp := operationWithProblem(authStepUpChallengeCreateRouteRecord(), "createAuthStepUpChallenge")
 	challengeOp.DefaultStatus = http.StatusCreated
 	huma.Register(app, challengeOp, func(context.Context, *authStepUpChallengeCreateInput) (*authStepUpChallengeCreateOutput, error) {
@@ -2634,6 +4034,33 @@ func registerV2026AuthDocumentationRoutes(app huma.API) {
 			ExpiresInSeconds:     180,
 			Nonce:                "AAAAAAAAAAAAAAAAAAAAAA",
 		}, Meta: sampleResponseMeta()}}, nil
+	})
+	totpEnrollmentStartOp := operationWithProblem(authTOTPEnrollmentStartRouteRecord(), "startAuthTOTPEnrollment")
+	totpEnrollmentStartOp.DefaultStatus = http.StatusCreated
+	huma.Register(app, totpEnrollmentStartOp, func(context.Context, *authTOTPEnrollmentStartInput) (*authTOTPEnrollmentStartOutput, error) {
+		return &authTOTPEnrollmentStartOutput{
+			Status: http.StatusCreated,
+			Body: AuthTOTPEnrollmentStartEnvelope{
+				Data: AuthTOTPEnrollmentStartResponse{
+					EnrollmentID:     "00000000-0000-4000-8000-000000000000",
+					ProvisioningURI:  "otpauth://totp/Zapna%20Pilot?secret=REDACTED&issuer=Zapna",
+					ExpiresInSeconds: 300,
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
+	})
+	huma.Register(app, operationWithProblem(authTOTPEnrollmentConfirmRouteRecord(), "confirmAuthTOTPEnrollment"), func(context.Context, *authTOTPEnrollmentConfirmInput) (*authTOTPEnrollmentConfirmOutput, error) {
+		return &authTOTPEnrollmentConfirmOutput{Body: AuthTOTPEnrollmentConfirmEnvelope{
+			Data: AuthTOTPEnrollmentConfirmResponse{State: "enrolled"},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(authTOTPEvidenceRouteRecord(), "createAuthTOTPEvidence"), func(context.Context, *authTOTPEvidenceInput) (*authTOTPEvidenceOutput, error) {
+		return &authTOTPEvidenceOutput{Body: AuthTOTPEvidenceEnvelope{
+			Data: AuthTOTPEvidenceResponse{ProofMethod: "totp", ProofEvidenceRef: "hmac-sha256:opaque-evidence-reference"},
+			Meta: sampleResponseMeta(),
+		}}, nil
 	})
 	huma.Register(app, operationWithProblem(authStepUpChallengeVerifyRouteRecord(), "verifyAuthStepUpChallenge"), func(context.Context, *authStepUpChallengeVerifyInput) (*authStepUpChallengeVerifyOutput, error) {
 		return &authStepUpChallengeVerifyOutput{Body: AuthStepUpChallengeVerifyEnvelope{Data: AuthStepUpChallengeVerifyResponse{
@@ -2782,6 +4209,7 @@ func registerV2050OperatorImportDocumentationRoutes(app huma.API) {
 	registerOperatorImportDocumentationRoute[applyCatalogImportInput, catalogImportApplyOutput](app, catalogImportRouteRecords()[7], "Apply catalog import run")
 	registerOperatorImportDocumentationRoute[repairCatalogImportInput, catalogImportRepairOutput](app, catalogImportRouteRecords()[8], "Repair catalog import run")
 	registerOperatorImportDocumentationRoute[getCatalogImportRowActionCoordinateInput, catalogImportRowActionCoordinateOutput](app, catalogImportRouteRecords()[9], "Get catalog import row action coordinate")
+	registerOperatorImportDocumentationRoute[recordCatalogImportReviewBatchInput, catalogImportReviewBatchOutput](app, catalogImportRouteRecords()[10], "Record an atomic catalog import review batch")
 
 	registerOperatorImportDocumentationRoute[commercialConfigurationReadInput, commercialConfigurationReadOutput](app, commercialConfigurationReadRouteRecord(), "Get current commercial configuration")
 	registerOperatorImportDocumentationRoute[activateCommercialConfigurationInput, activateCommercialConfigurationOutput](app, commercialConfigurationActivationRouteRecord(), "Activate commercial configuration")
@@ -2886,6 +4314,8 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2029UploadEnumModes(doc)
 	applyV2033ImportParserEnumModes(doc)
 	applyV2050OperatorImportEnumModes(doc)
+	applyPhase1CustomerCommerceEnumModes(doc)
+	applyAuthDeviceBindingEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/publish", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
@@ -2898,6 +4328,71 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2024CatalogFixedScaleExamples(doc)
 	doc["x-zapna-problem-contracts"] = openAPIProblemContracts()
 	return doc, nil
+}
+
+func applyPhase1CustomerCommerceEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "CustomerCartResponse", fields: []string{"state"}},
+		{schemaName: "CustomerAddressConfirmResponse", fields: []string{"reason"}},
+		{schemaName: "FulfilmentActionRequest", fields: []string{"action", "failure_reason"}},
+		{schemaName: "FulfilmentActionResponse", fields: []string{"status", "task_state"}},
+		{schemaName: "OrderLineProjectionResponse", fields: []string{"state"}},
+		{
+			schemaName: "OrderProjectionResponse",
+			fields: []string{
+				"status", "payment_method", "picker_task_state",
+				"delivery_task_state",
+			},
+		},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			if property, ok := properties[field].(map[string]any); ok {
+				property["x-zapna-enum-mode"] = "closed"
+			}
+		}
+	}
+}
+
+func applyAuthDeviceBindingEnumModes(doc map[string]any) {
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		return
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, schemaName := range []string{
+		"AuthDeviceBindingEnrollmentRequest",
+		"AuthDeviceBindingEnrollmentResponse",
+	} {
+		schema, ok := schemas[schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if clientSurface, ok := properties["client_surface"].(map[string]any); ok {
+			clientSurface["x-zapna-enum-mode"] = "closed"
+		}
+	}
 }
 
 func openAPIProblemContracts() map[string]any {
@@ -2987,6 +4482,8 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 		{schemaName: "CatalogSnapshotRequest", fields: []string{"source_authority"}},
 		{schemaName: "CatalogVisibilityRequest", fields: []string{"action", "reason_code"}},
 		{schemaName: "CatalogVisibilityListingResponse", fields: []string{"previous_status", "status"}},
+		{schemaName: "CatalogPrimaryImageListingResponse", fields: []string{"primary_image_state", "status"}},
+		{schemaName: "OperatorCatalogListing", fields: []string{"stock_state", "primary_image_state", "status"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)
 		if !ok {

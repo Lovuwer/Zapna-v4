@@ -1,0 +1,50 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.observability",
+  "path": "services/core/internal/observability",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/SRE",
+  "summary": "Structured logging, metrics, traces, and allowlist-based scrubbing of PII and unsafe operational fields.",
+  "aliases": [
+    "PII scrubber",
+    "log scrubbing",
+    "structured logging",
+    "redaction",
+    "safe telemetry"
+  ],
+  "capabilities": [
+    {
+      "id": "privacy.pii-log-scrubbing",
+      "scope": "core logs, metrics, and traces",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "domain data retention",
+    "upload content scanning"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/observability/logging.go",
+      "symbol": "ScrubLogFields"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/observability/observability_test.go",
+    "symbol": "TestLogsV2026StructuredAuthFieldsValidateEnumsAndScrubPII"
+  },
+  "authority": [
+    {
+      "path": "docs/architecture/agent-context-and-capability-reuse.md",
+      "kind": "architecture"
+    },
+    {
+      "path": "docs/plans/V2-026/V2-026-00-plan-index.md",
+      "kind": "accepted-plan"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/observability -run '^TestLogsV2026StructuredAuthFieldsValidateEnumsAndScrubPII$'"
+  ]
+}

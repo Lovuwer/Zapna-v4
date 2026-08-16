@@ -3,13 +3,25 @@ package catalogimport
 import (
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 )
 
 var ErrInvalidDomainValue = errors.New("catalog_import.invalid_domain_value")
+
+type ValidationError struct {
+	Field      string
+	ReasonCode string
+}
+
+func (err ValidationError) Error() string {
+	return "catalog_import.invalid_domain_value: field=" + err.Field + " reason=" + err.ReasonCode
+}
+
+func (ValidationError) Unwrap() error {
+	return ErrInvalidDomainValue
+}
 
 type ImportRunState string
 
@@ -210,5 +222,5 @@ func validSHA256Digest(value string) bool {
 }
 
 func invalidDomainValue(field, reason string) error {
-	return fmt.Errorf("%w: field=%s reason=%s", ErrInvalidDomainValue, field, reason)
+	return ValidationError{Field: field, ReasonCode: reason}
 }

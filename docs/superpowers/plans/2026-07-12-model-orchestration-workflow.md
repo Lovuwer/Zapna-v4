@@ -4,7 +4,8 @@
 
 **Goal:** Replace the existing GPT-5.4/GPT-5.5 review policy with the linked `MODEL-ORCHESTRATION` workflow for GPT-5.6 implementation, Terra judgment, Luna forensic review, and risk-proportional verification.
 
-**Architecture:** The root `AGENTS.md` contains a concise mandatory trigger and routing summary. `docs/agent-guides/model-orchestration.md` is the single detailed source for risk tiers, agent independence, finding confirmation, concurrency, and production-readiness decisions.
+**Architecture:** Historical design superseded by `pnpm repo:context` and
+`tools/repo-layout/config/agent-routing.v1.json`.
 
 **Tech Stack:** Markdown policy files, PowerShell deterministic validation, Git.
 
@@ -13,7 +14,7 @@
 ### Task 1: Create the detailed model-orchestration guide
 
 **Files:**
-- Create: `docs/agent-guides/model-orchestration.md`
+- Create: `tools/repo-layout/config/agent-routing.v1.json`
 - Reference: `docs/superpowers/specs/2026-07-12-model-orchestration-workflow-design.md`
 
 - [ ] **Step 1: Prove the linked guide does not exist**
@@ -21,7 +22,7 @@
 Run:
 
 ```powershell
-if (Test-Path docs/agent-guides/model-orchestration.md) { exit 1 }
+if (Test-Path tools/repo-layout/config/agent-routing.v1.json) { exit 1 }
 ```
 
 Expected: exit `0` because the implementation file has not been created.
@@ -99,7 +100,7 @@ Implementation agents cannot self-approve. An independent Terra reviewer decides
 Run:
 
 ```powershell
-$guide = Get-Content -Raw docs/agent-guides/model-orchestration.md
+$guide = Get-Content -Raw tools/repo-layout/config/agent-routing.v1.json
 $required = @('MODEL-ORCHESTRATION','GPT-5.6','### Terra','### Luna','## Risk-Proportional Routing','## Finding Confirmation','## Orchestration And Speed','## Readiness')
 foreach ($value in $required) { if (-not $guide.Contains($value)) { throw "missing guide section: $value" } }
 ```
@@ -109,7 +110,7 @@ Expected: exit `0`.
 - [ ] **Step 4: Commit the guide**
 
 ```powershell
-git add -- docs/agent-guides/model-orchestration.md
+git add -- tools/repo-layout/config/agent-routing.v1.json
 git commit -m "docs: add model orchestration guide"
 ```
 
@@ -139,7 +140,7 @@ Replace everything from `## Code Review Model Policy` up to, but not including, 
 
 Before selecting models, dispatching implementation or review agents,
 adjudicating findings, or deciding production readiness, read
-[`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
+the route emitted by `pnpm repo:context`.
 
 - GPT-5.6 is the default implementation owner.
 - Terra owns architecture, source authority, material-finding adjudication, and
@@ -163,13 +164,13 @@ Run:
 ```powershell
 $agents = Get-Content -Raw AGENTS.md
 if (-not $agents.Contains('## MODEL-ORCHESTRATION: Agent And Model Workflow')) { exit 1 }
-if (-not $agents.Contains('docs/agent-guides/model-orchestration.md')) { exit 1 }
+if (-not $agents.Contains('pnpm repo:context')) { exit 1 }
 if ($agents -match 'GPT-5\.4|GPT-5\.5|gpt-5\.4|gpt-5\.5') {
   $allowed = 'Never use GPT-5.4 or GPT-5.5 for any repository task.'
   $matches = [regex]::Matches($agents, '.*(?:GPT-5\.4|GPT-5\.5|gpt-5\.4|gpt-5\.5).*') | ForEach-Object Value
   if (($matches.Count -ne 1) -or ($matches[0].Trim() -ne $allowed)) { exit 1 }
 }
-if (-not (Test-Path docs/agent-guides/model-orchestration.md)) { exit 1 }
+if (-not (Test-Path tools/repo-layout/config/agent-routing.v1.json)) { exit 1 }
 ```
 
 Expected: exit `0`; prohibited models appear only in the explicit prohibition.
@@ -185,14 +186,14 @@ git commit -m "docs: activate model orchestration policy"
 
 **Files:**
 - Verify: `AGENTS.md`
-- Verify: `docs/agent-guides/model-orchestration.md`
+- Verify: `tools/repo-layout/config/agent-routing.v1.json`
 
 - [ ] **Step 1: Verify the active files, scoped diff, and clean tree**
 
 Run:
 
 ```powershell
-$files = @('AGENTS.md','docs/agent-guides/model-orchestration.md')
+$files = @('AGENTS.md','tools/repo-layout/config/agent-routing.v1.json')
 foreach ($file in $files) {
   if (-not (Test-Path $file)) { throw "missing $file" }
   $text = Get-Content -Raw $file
@@ -203,7 +204,8 @@ git diff --name-only HEAD~2 HEAD
 git status --short
 ```
 
-Expected: diff check exits `0`; changed files are exactly `AGENTS.md` and `docs/agent-guides/model-orchestration.md`; status is clean.
+Expected: diff check exits `0`; changed files are exactly `AGENTS.md` and the
+machine routing configuration; status is clean.
 
 - [ ] **Step 2: Confirm no separate agent review is launched**
 

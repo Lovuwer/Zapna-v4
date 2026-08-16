@@ -384,6 +384,48 @@ func TestCommercialConfigurationReadProvisioningIsOwnerOperatorOnly(t *testing.T
 	}
 }
 
+func TestFulfilmentCapabilityProvisioningMatrixIsSurfaceLeastPrivilege(t *testing.T) {
+	want := []FulfilmentCapabilityProvision{
+		{
+			Subject:      FulfilmentSubjectOwnerTenantAssignment,
+			Capabilities: []string{CapabilityOperatorOrderRead},
+		},
+		{
+			Subject:      FulfilmentSubjectOperatorTenantAssignment,
+			Capabilities: []string{CapabilityOperatorOrderRead},
+		},
+		{
+			Subject: FulfilmentSubjectPickerTenantAssignment,
+			Capabilities: []string{
+				CapabilityPickerTaskRead,
+				CapabilityPickerTaskClaim,
+				CapabilityPickerTaskUpdate,
+				CapabilityPickerTaskPack,
+			},
+		},
+		{
+			Subject: FulfilmentSubjectRiderTenantAssignment,
+			Capabilities: []string{
+				CapabilityRiderDeliveryRead,
+				CapabilityRiderDeliveryClaim,
+				CapabilityRiderDeliveryUpdate,
+				CapabilityRiderDeliveryPickup,
+				CapabilityRiderDeliveryCODCollect,
+				CapabilityRiderDeliveryDeliver,
+				CapabilityRiderDeliveryFail,
+			},
+		},
+	}
+	got := FulfilmentCapabilityProvisioningMatrix()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("FulfilmentCapabilityProvisioningMatrix() = %#v, want %#v", got, want)
+	}
+	got[2].Capabilities[0] = "tampered"
+	if second := FulfilmentCapabilityProvisioningMatrix(); second[2].Capabilities[0] != CapabilityPickerTaskRead {
+		t.Fatalf("FulfilmentCapabilityProvisioningMatrix() shared mutable state: %#v", second[2])
+	}
+}
+
 func TestCommercialConfigurationReadRejectsUntrustedAndWrongScopeClaims(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

@@ -1,8 +1,9 @@
-import { ZAPNA_STEP_UP_ACTIONS_BY_KEY } from "@zapna/api-client-ts";
-import type {
-  ImportControlRoomStepUpCoordinator,
-  ProtectedImportAction
-} from "../imports/import-control-room-controller";
+import {
+  ZAPNA_STEP_UP_ACTIONS_BY_KEY,
+  type ZapnaStepUpActionKey
+} from "@zapna/api-client-ts";
+import type { ImportControlRoomStepUpCoordinator } from "../imports/import-control-room-controller";
+import type { ServerIssuedStepUpProof } from "../imports/import-control-room-port";
 import type { OperatorSession } from "./operator-session-bootstrap";
 
 const MAX_STEP_UP_LIFETIME_SECONDS = 900;
@@ -14,7 +15,7 @@ const MAX_OPAQUE_REFERENCE_LENGTH = 1024;
  * crosses this boundary.
  */
 export type StepUpProofEvidenceSource = (input: Readonly<{
-  actionKey: ProtectedImportAction;
+  actionKey: ZapnaStepUpActionKey;
   challengeId: string;
   nonce: string;
   requiredProofMethods: readonly string[];
@@ -35,9 +36,26 @@ export function createOperatorStepUpCoordinator(
   session: OperatorSession,
   evidenceSource: StepUpProofEvidenceSource
 ): ImportControlRoomStepUpCoordinator {
-  return async (input) => {
+  return (input) => obtainOperatorStepUpProof(session, evidenceSource, input);
+}
+
+export async function obtainOperatorStepUpProof(
+  session: OperatorSession,
+  evidenceSource: StepUpProofEvidenceSource,
+  input: Readonly<{
+    actionKey: ZapnaStepUpActionKey;
+    targetType: string;
+    targetId: string;
+    expectedVersion: number;
+    signal?: AbortSignal;
+  }>
+): Promise<ServerIssuedStepUpProof | undefined> {
     if (input.signal?.aborted) throw abortError();
-    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion <= 0) return undefined;
+    if (
+      !Number.isSafeInteger(input.expectedVersion) ||
+      input.expectedVersion < 0 ||
+      (input.expectedVersion === 0 && input.actionKey !== "commercial_configuration_activate")
+    ) return undefined;
     if (input.targetType.trim() === "" || input.targetId.trim() === "") return undefined;
 
     let challenge: {
@@ -110,12 +128,11 @@ export function createOperatorStepUpCoordinator(
       challenge = undefined;
       challengeDeadline = 0;
     }
-  };
 }
 
 function isValidChallenge(
   value: unknown,
-  expectedAction: ProtectedImportAction
+  expectedAction: ZapnaStepUpActionKey
 ): value is {
   actionKey: string;
   challengeId: string;
@@ -144,7 +161,7 @@ function isValidEvidence(
 
 function isValidVerifyResponse(
   value: unknown,
-  expectedAction: ProtectedImportAction
+  expectedAction: ZapnaStepUpActionKey
 ): value is {
   action_key: string;
   expires_in_seconds: number;

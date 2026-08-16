@@ -350,9 +350,9 @@ function checkWebBaseline(path, manifest) {
 function checkMobileBaseline(path, manifest) {
   const baseline = manifest.zapna?.baseline ?? {};
   const failures = [];
-  if (baseline.expoSdk !== "56") failures.push("expoSdk:56");
-  if (baseline.react !== "19.2.0") failures.push("react:19.2.0");
-  if (baseline.reactNative !== "0.85") failures.push("reactNative:0.85");
+  if (baseline.expoSdk !== "54") failures.push("expoSdk:54");
+  if (baseline.react !== "19.1.0") failures.push("react:19.1.0");
+  if (baseline.reactNative !== "0.81") failures.push("reactNative:0.81");
   if (baseline.newArchitecture !== true) failures.push("newArchitecture:true");
 
   return {

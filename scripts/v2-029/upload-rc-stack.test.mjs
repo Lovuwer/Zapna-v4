@@ -22,7 +22,7 @@ const stripTypesLoader = `
 register(`data:text/javascript,${encodeURIComponent(stripTypesLoader)}`, import.meta.url);
 
 const { verifyComposeModel } = await import("./upload-rc-stack.ts");
-const { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } = await import("./upload-rc-contract.ts");
+const { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCKratosHealthcheck, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } = await import("./upload-rc-contract.ts");
 const { uploadRCSeaweedPatchedImage } = await import("./upload-rc-seaweed-patch.ts");
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -30,6 +30,7 @@ const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const activeComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.yaml");
 const digest = `sha256:${"a".repeat(64)}`;
 const storageIngressHealthcheck = [...uploadRCStorageIngressHealthcheck];
+const kratosHealthcheck = [...uploadRCKratosHealthcheck];
 const seaweedHealthcheck = [...uploadRCSeaweedHealthcheck];
 
 function service(image, networks) {
@@ -49,7 +50,25 @@ function productionService(image, networks) {
 
 function validComposeModel() {
   const services = {
-    postgres: { ...productionService("example/postgres", ["data", "migration-control"]), secrets: ["postgres_password", "postgres_app_password"] },
+    postgres: { ...productionService("example/postgres", ["data", "migration-control"]), secrets: ["postgres_password", "postgres_app_password", "kratos_database_password"] },
+    "kratos-migrate": {
+      ...service("example/kratos", ["data"]),
+      image: uploadRCImages.kratos,
+      entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
+      command: ["migrate"],
+      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key"],
+      restart: "no",
+      depends_on: { postgres: { condition: "service_healthy" } },
+    },
+    kratos: {
+      ...productionService("example/kratos", ["auth", "data", "egress"]),
+      image: uploadRCImages.kratos,
+      entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
+      command: ["serve"],
+      healthcheck: { test: kratosHealthcheck },
+      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
+      depends_on: { "kratos-migrate": { condition: "service_completed_successfully" } },
+    },
     openbao: {
       ...productionService("example/openbao", ["kms"]),
       mem_limit: "1G",
@@ -126,15 +145,27 @@ function validComposeModel() {
         ZAPNA_CORE_INTERNAL_LISTEN_ADDR: ":8443",
         ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: "zapna-variant-origin.internal",
         ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: "https://images.example.test",
+        ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE: "/run/secrets/core_google_maps_api_key",
+        ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE: "/run/secrets/core_catalog_read_cursor_secret",
+        ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE: "/run/secrets/core_auth_reference_hmac_secret",
+        ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE: "/run/secrets/core_step_up_jwks_public_keys",
+        ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE: "/run/secrets/core_step_up_signing_key",
+        ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE: "/run/secrets/msg91_auth_key",
+        ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE: "/run/secrets/core_kratos_admin_bearer_token",
+        ZAPNA_CORE_KRATOS_TLS_CA_FILE: "/run/secrets/internal_ca_cert",
+        ZAPNA_CORE_KRATOS_PUBLIC_URL: "https://kratos:4433",
+        ZAPNA_CORE_KRATOS_ADMIN_URL: "https://kratos:4434",
+        ZAPNA_CORE_OWNER_SIGNUP_ENABLED: "true",
       },
       expose: ["8080", "8443"],
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
-      networks: ["data", "storage-client", "variant-origin"],
-      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
+      networks: ["auth", "data", "egress", "storage-client", "variant-origin"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token", "core_google_maps_api_key", "core_catalog_read_cursor_secret", "core_auth_reference_hmac_secret", "core_step_up_jwks_public_keys", "core_step_up_signing_key", "msg91_auth_key", "core_kratos_admin_bearer_token"],
       restart: "unless-stopped",
       depends_on: {
         "database-migrate": { condition: "service_completed_successfully" },
+        kratos: { condition: "service_healthy" },
         "upload-cache-candidate": { condition: "service_completed_successfully", required: false },
       },
     },
@@ -156,7 +187,7 @@ function validComposeModel() {
       depends_on: { core: { condition: "service_healthy" } },
     },
     "variant-cache": {
-      ...productionService("example/nginx", ["edge", "variant-origin"]),
+      ...productionService("example/nginx", ["auth", "edge", "variant-origin"]),
       image: uploadRCImages.variantCache,
       user: "101:101",
       ports: ["443:8443"],
@@ -204,7 +235,7 @@ function validComposeModel() {
     services,
     secrets: Object.fromEntries(Object.keys(uploadRCDeploymentSecretEnvironment).map((name) => [name, { file: activeComposePath }])),
     volumes: {},
-    networks: { data: { internal: true }, "migration-control": { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
+    networks: { auth: { internal: true }, data: { internal: true }, egress: { internal: false }, "migration-control": { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
   };
 }
 
@@ -224,7 +255,7 @@ test("release candidate provides one isolated pinned no-cache variant origin gat
   assert.ok(gateway, "variant origin gateway service is required");
   assert.match(gateway.image, /^nginx:1\.30(?:\.0)?-alpine@sha256:[0-9a-f]{64}$/);
   const gatewayNetworks = Array.isArray(gateway.networks) ? gateway.networks : Object.keys(gateway.networks ?? {});
-  assert.deepEqual(new Set(gatewayNetworks), new Set(["edge", "variant-origin"]));
+  assert.deepEqual(new Set(gatewayNetworks), new Set(["auth", "edge", "variant-origin"]));
   assert.deepEqual(gateway.ports, ["443:8443"], "only the intended HTTPS edge is host-published");
   assert.ok(gateway.healthcheck?.test, "variant origin gateway healthcheck is required");
   assert.match(gateway.healthcheck.test.join(" "), /nginx -t -c \/run\/zapna-nginx\/nginx\.conf/);
@@ -248,11 +279,36 @@ test("release candidate provides one isolated pinned no-cache variant origin gat
   }
   assert.equal(compose.networks["variant-origin"].internal, true);
   assert.ok(Object.hasOwn(compose.networks, "edge"));
-  assert.deepEqual(new Set(compose.services.core.networks), new Set(["data", "storage-client", "variant-origin"]));
+  assert.deepEqual(new Set(compose.services.core.networks), new Set(["auth", "data", "egress", "storage-client", "variant-origin"]));
   for (const name of ["postgres", "clamd", "seaweed", "storage-ingress", "openbao"]) {
     const networks = Array.isArray(compose.services[name].networks) ? compose.services[name].networks : Object.keys(compose.services[name].networks ?? {});
     assert.ok(!networks.includes("edge") && !networks.includes("variant-origin"), `${name} is isolated from the variant origin boundary`);
   }
+});
+
+test("provider callers receive outbound-only network reachability without publishing provider ports", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  assert.equal(compose.networks.egress?.internal, false);
+  assert.deepEqual(new Set(compose.services.kratos.networks), new Set(["auth", "data", "egress"]));
+  assert.deepEqual(new Set(compose.services.core.networks), new Set(["auth", "data", "egress", "storage-client", "variant-origin"]));
+  for (const name of ["core", "kratos"]) {
+    assert.equal(compose.services[name].ports, undefined, `${name} remains private while using outbound provider APIs`);
+  }
+  for (const name of Object.keys(compose.services)) {
+    const shouldJoin = name === "core" || name === "kratos";
+    const networks = Array.isArray(compose.services[name].networks)
+      ? compose.services[name].networks
+      : Object.keys(compose.services[name].networks ?? {});
+    assert.equal(networks.includes("egress"), shouldJoin, `${name} egress membership`);
+  }
+});
+
+test("Kratos database connect authority is isolated from PUBLIC", async () => {
+  const source = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/postgres/init/01-create-test-role.sh"), "utf8");
+  assert.match(source, /REVOKE CONNECT, TEMPORARY ON DATABASE zapna_kratos FROM PUBLIC;/);
+  assert.match(source, /GRANT CONNECT, TEMPORARY ON DATABASE zapna_kratos TO zapna_kratos;/);
+  const launcher = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/kratos/run-kratos.sh"), "utf8");
+  assert.match(launcher, /cipher_secret=\$\(read_secret kratos_cipher_secret 32 32\)/);
 });
 
 test("clean RC startup migrates then seeds through a verification-only product workflow before core", async () => {
@@ -310,7 +366,7 @@ test("migration authority credentials, HBA, and dependency custody are exact", a
   for (const name of runtimeServices) {
     const secrets = compose.services[name].secrets ?? [];
     assert.ok(!secrets.includes("postgres_password") && !secrets.includes("postgres_migrator_password"), name);
-    assert.ok(!Object.keys(compose.services[name].environment ?? {}).some((key) => /ADMIN|MIGRATOR/.test(key)), name);
+    assert.ok(!Object.keys(compose.services[name].environment ?? {}).some((key) => /POSTGRES.*(?:ADMIN|MIGRATOR)|DATABASE.*(?:ADMIN|MIGRATOR)/.test(key)), name);
   }
   const hba = compose.configs.postgres_hba.content;
   assert.match(hba, /host zapna_v2029_test zapna_core_migrator 0\.0\.0\.0\/0 scram-sha-256/);
@@ -332,6 +388,10 @@ test("migration authority credentials, HBA, and dependency custody are exact", a
   assert.doesNotMatch(initSource, /postgres_migrator_password|migrator_password/);
   assert.match(initSource, /zapna_v2029_test LOGIN NOSUPERUSER[\s\S]*INHERIT NOBYPASSRLS/);
   assert.match(launcherSource, /mode=\$\{1:-migrate\}/);
+  assert.match(
+    launcherSource,
+    /ZAPNA_CORE_MIGRATIONS_DIR=\$\{ZAPNA_CORE_MIGRATIONS_DIR:-\/workspace\/services\/core\/migrations\}/,
+  );
   assert.match(launcherSource, /ZAPNA_DATABASE_ADMIN_URL/);
   assert.match(launcherSource, /ZAPNA_MIGRATOR_DATABASE_URL/);
   assert.match(dockerfile, /core-db-authority/);
@@ -425,8 +485,23 @@ function failedRuleIDs(model) {
 
 test("deployment secret environment contract stays canonical and shared", () => {
   assert.deepEqual(uploadRCStorageIngressHealthcheck, [
-    "CMD-SHELL",
-    "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz",
+    "CMD",
+    "env",
+    "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+    "wget",
+    "-q",
+    "--spider",
+    "https://storage-ingress:8333/healthz",
+  ]);
+  assert.deepEqual(uploadRCKratosHealthcheck, [
+    "CMD",
+    "env",
+    "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+    "wget",
+    "-q",
+    "-O",
+    "/dev/null",
+    "https://kratos:4433/health/ready",
   ]);
   assert.deepEqual(uploadRCDeploymentSecretEnvironment, {
     upload_s3_credentials: "ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE",
@@ -444,6 +519,7 @@ test("deployment secret environment contract stays canonical and shared", () => 
     upload_storage_ref_keyring: "ZAPNA_V2_029_UPLOAD_STORAGE_REF_KEYRING_FILE",
     postgres_password: "ZAPNA_V2_029_POSTGRES_PASSWORD_FILE",
     postgres_app_password: "ZAPNA_V2_029_POSTGRES_APP_PASSWORD_FILE",
+    kratos_database_password: "ZAPNA_V2_029_KRATOS_DATABASE_PASSWORD_FILE",
     postgres_migrator_password: "ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE",
     candidate_sha: "ZAPNA_V2_029_CANDIDATE_SHA_FILE",
     release_id: "ZAPNA_V2_029_RELEASE_ID_FILE",
@@ -453,6 +529,17 @@ test("deployment secret environment contract stays canonical and shared", () => 
     nginx_public_tls_key: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE",
     nginx_origin_client_cert: "ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE",
     nginx_origin_client_key: "ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_KEY_FILE",
+    kratos_cookie_secret: "ZAPNA_V2_029_KRATOS_COOKIE_SECRET_FILE",
+    kratos_cipher_secret: "ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE",
+    msg91_auth_key: "ZAPNA_V2_029_MSG91_AUTH_KEY_FILE",
+    kratos_tls_cert: "ZAPNA_V2_029_KRATOS_TLS_CERT_FILE",
+    kratos_tls_key: "ZAPNA_V2_029_KRATOS_TLS_KEY_FILE",
+    core_google_maps_api_key: "ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE",
+    core_catalog_read_cursor_secret: "ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE",
+    core_auth_reference_hmac_secret: "ZAPNA_V2_029_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE",
+    core_step_up_jwks_public_keys: "ZAPNA_V2_029_CORE_STEP_UP_JWKS_PUBLIC_KEYS_FILE",
+    core_step_up_signing_key: "ZAPNA_V2_029_CORE_STEP_UP_SIGNING_KEY_FILE",
+    core_kratos_admin_bearer_token: "ZAPNA_V2_029_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE",
   });
 });
 
@@ -464,7 +551,7 @@ test("active release-candidate Compose runs core with unexposed public and priva
   assert.deepEqual(core.command, []);
   assert.equal(core.ports, undefined, "core listeners must not be host-published");
   assert.deepEqual((core.expose ?? []).map(String).sort(), ["8080", "8443"]);
-  assert.deepEqual(core.networks, ["data", "storage-client", "variant-origin"]);
+  assert.deepEqual(core.networks, ["data", "storage-client", "variant-origin", "auth", "egress"]);
   assert.equal(core.environment?.ZAPNA_CORE_PUBLIC_LISTEN_ADDR, ":8080");
   assert.equal(core.environment?.ZAPNA_CORE_INTERNAL_LISTEN_ADDR, ":8443");
   assert.equal(core.environment?.ZAPNA_CORE_ENVIRONMENT, "staging");
@@ -478,6 +565,13 @@ test("active release-candidate Compose runs core with unexposed public and priva
     "upload_s3_credentials",
     "upload_storage_ref_keyring",
     "upload_variant_origin_token",
+    "core_google_maps_api_key",
+    "core_catalog_read_cursor_secret",
+    "core_auth_reference_hmac_secret",
+    "core_step_up_jwks_public_keys",
+    "core_step_up_signing_key",
+    "msg91_auth_key",
+    "core_kratos_admin_bearer_token",
   ]));
 });
 
@@ -517,6 +611,11 @@ test("OpenBao runs as the pinned image user with writable image-owned persistent
   assert.ok(openbao.volumes.includes("openbao-audit:/openbao/logs"));
   assert.deepEqual(openbao.cap_drop, ["ALL"]);
   assert.deepEqual(openbao.tmpfs, ["/tmp:size=16m,mode=1770,uid=100,gid=1000"]);
+  const openbaoHealth = openbao.healthcheck.test.join(" ");
+  assert.match(openbaoHealth, /"initialized"\[\[:space:\]\]\*:\[\[:space:\]\]\*false/);
+  assert.match(openbaoHealth, /"initialized"\[\[:space:\]\]\*:\[\[:space:\]\]\*true/);
+  assert.match(openbaoHealth, /"sealed"\[\[:space:\]\]\*:\[\[:space:\]\]\*false/);
+  assert.doesNotMatch(openbaoHealth, /\[ \$\$code -eq 2 \]\s*$/);
   assert.match(config, /file_path\s*=\s*"\/openbao\/logs\/audit\.log"/);
   assert.match(config, /path\s*=\s*"\/openbao\/file"/);
   assert.doesNotMatch(config, /\/openbao\/(?:data|audit)/);
@@ -655,11 +754,74 @@ test("valid Plan 11 topology satisfies the reusable Compose policy", () => {
   assert.deepEqual(report.failed_rule_ids, []);
 });
 
+test("production provider configuration is file-backed and same-origin", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  const report = verifyComposeModel(compose);
+  const nginx = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/nginx/nginx.conf"), "utf8");
+  const kratos = parse(await readFile(join(repoRoot, "infra/v2-029-upload-evidence/kratos/kratos.template.yaml"), "utf8"));
+  const identitySchema = JSON.parse(
+    await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/identity.schema.json"), "utf8"),
+  );
+  assert.equal(report.checks.find((check) => check.rule_id === "provider.configuration_contract")?.ok, true, JSON.stringify(report));
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_KRATOS_PUBLIC_URL, "https://kratos:4433");
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE, "/run/secrets/msg91_auth_key");
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE, "/run/secrets/core_google_maps_api_key");
+  assert.equal(
+    compose.services.core.environment.ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE,
+    "/run/secrets/core_catalog_read_cursor_secret",
+  );
+  assert.equal(
+    uploadRCDeploymentSecretEnvironment.core_catalog_read_cursor_secret,
+    "ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE",
+  );
+  assert.ok(compose.services.core.secrets.includes("core_catalog_read_cursor_secret"));
+  assert.ok(compose.secrets.core_catalog_read_cursor_secret);
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY, undefined);
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET, undefined);
+  for (const dependency of [
+    "POSTGRES",
+    "REDIS_RATE_LIMITER",
+    "MIGRATION_VERSION",
+    "AUDIT_SINK",
+    "WORKER",
+    "AUTH_OTP_PROOF_PROVIDER",
+    "AUTH_OTP_ACCOUNT_RESOLVER",
+    "AUTH_OTP_DECISION_STORE",
+    "AUTH_SESSION_SERVICE",
+    "AUTH_KRATOS_PUBLIC",
+    "AUTH_KRATOS_ADMIN",
+    "AUTH_REFERENCE_HASHER",
+    "AUTH_STEP_UP_TOKEN_ISSUER",
+    "AUTH_STEP_UP_JWKS",
+    "AUTH_STEP_UP_SIGNING_KEY",
+  ]) {
+    assert.equal(compose.services.core.environment[`ZAPNA_CORE_READINESS_${dependency}`], "ready");
+  }
+  assert.match(nginx, /location \^~ \/self-service\//);
+  assert.match(nginx, /proxy_pass https:\/\/zapna_kratos_public/);
+  assert.equal(kratos.session.whoami.required_aal, "aal1");
+  assert.equal(kratos.selfservice.methods.totp.enabled, true);
+  assert.equal(
+    identitySchema.properties.traits.properties.phone["ory.sh/kratos"].credentials.totp.account_name,
+    true,
+  );
+});
+
+test("clamd refreshes malware signatures throughout the retained stack lifetime", async () => {
+  const compose = await readFile(activeComposePath, "utf8");
+  assert.match(
+    compose,
+    /freshclam --stdout; freshclam --daemon --foreground --stdout & exec clamd --foreground/,
+  );
+});
+
 test("every service mount exactly matches its executable file-secret consumers", async () => {
   const compose = parse(await readFile(activeComposePath, "utf8"));
   const sourceRoot = join(repoRoot, "infra/v2-029-upload-evidence");
   const associatedSources = {
     postgres: ["postgres/init/01-create-test-role.sh"],
+    "kratos-migrate": ["kratos/run-kratos.sh", "kratos/kratos.template.yaml"],
+    kratos: ["kratos/run-kratos.sh", "kratos/kratos.template.yaml"],
     openbao: ["openbao/openbao.hcl", "openbao/operator-command.sh"],
     seaweed: ["seaweed/render-seaweed-config.sh"],
     "seaweed-bootstrap": [],
@@ -680,6 +842,8 @@ test("every service mount exactly matches its executable file-secret consumers",
     "database-baseline": ["postgres_app_password"],
     "database-authority": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "postgres_password", "release_id"],
     "database-migrate": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "release_id"],
+    "kratos-migrate": ["kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_tls_cert", "kratos_tls_key"],
+    kratos: ["internal_ca_cert", "kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_tls_cert", "kratos_tls_key"],
   };
   assert.deepEqual(Object.keys(uploadRCServiceSecretMounts).sort(), Object.keys(associatedSources).sort());
   for (const [serviceName, files] of Object.entries(associatedSources)) {
@@ -719,6 +883,7 @@ const mutations = [
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
   ["storage ingress healthcheck that bypasses the pinned TLS probe", "storage_ingress.healthcheck_contract", (model) => { model.services["storage-ingress"].healthcheck.test = ["CMD", "wget", "--no-check-certificate", "https://storage-ingress:8333/healthz"]; }],
+  ["Kratos healthcheck that leaks shell child PID accounting", "kratos.healthcheck_contract", (model) => { model.services.kratos.healthcheck.test = ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert wget -q -O - https://kratos:4433/health/ready >/dev/null"]; }],
   ["published core listener", "core.listener_contract", (model) => { model.services.core.ports = ["8443:8443"]; }],
   ["missing private core listener", "core.listener_contract", (model) => { model.services.core.expose = ["8080"]; }],
   ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
@@ -780,7 +945,7 @@ test("CLI renders Compose through Docker and emits a bounded JSON report", async
   });
   assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
   const report = JSON.parse(result.stdout);
-  assert.equal(report.ok, true);
+  assert.equal(report.ok, true, JSON.stringify(report));
   assert.deepEqual(report.failed_rule_ids, []);
   assert.deepEqual(new Set(report.service_names), new Set(Object.keys(validComposeModel().services)));
   assert.deepEqual(Object.keys(report).sort(), ["checks", "failed_rule_ids", "image_refs", "ok", "schema_version", "service_names"]);
@@ -867,6 +1032,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.deepEqual(compose.services.openbao.networks, ["kms"]);
   assert.deepEqual(new Set(compose.services["storage-ingress"].secrets), new Set(["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"]));
   assert.deepEqual(compose.services["storage-ingress"].healthcheck.test, storageIngressHealthcheck);
+  assert.deepEqual(compose.services.kratos.healthcheck.test, kratosHealthcheck);
   for (const name of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"]) {
     assert.equal(compose.services[name].restart, "unless-stopped", name);
   }
@@ -903,12 +1069,14 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.doesNotMatch(openbaoConfig, /disable_mlock|IPC_LOCK|tls_disable\s*=\s*true/i);
   assert.match(transitPolicy, /path "transit\/encrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
   assert.match(transitPolicy, /path "transit\/decrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
-  assert.doesNotMatch(transitPolicy, /transit\/keys|sys\/policies|auth\/token/i);
+  assert.match(transitPolicy, /path "transit\/keys\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["read"\]/);
+  assert.doesNotMatch(transitPolicy, /path "transit\/keys\/\*"|sys\/policies|auth\/token/i);
   assert.doesNotMatch(provisionPolicy, /sys\/audit|auth\/token\/create"/);
   for (const path of ["sys/mounts/transit", "transit/keys/zapna-v2-029-upload", "sys/policies/acl/zapna-v2-029-upload-runtime", "auth/token/create/zapna-v2-029-upload-runtime"]) {
     assert.match(provisionPolicy, new RegExp(path.replaceAll("/", "\\/")));
   }
   assert.match(openbaoOperator, /read_operation_id/);
+  assert.match(openbaoOperator, /bao read -format=json transit\/keys\/zapna-v2-029-upload >\/dev\/null/);
   assert.equal((openbaoOperator.match(/-metadata=zapna_operation="\$operation_id"/g) ?? []).length, 2);
   assert.doesNotMatch(openbaoOperator, /zapna_operation=.*\$\{?[A-Z_]+/);
   const openbaoSchema = JSON.parse(seaweedSchemaSource).properties.kms.properties.providers.properties.openbao;
@@ -1316,7 +1484,7 @@ async function preparedSyntheticVariantOriginStack() {
       };
     },
   });
-  assert.equal(report.ok, true);
+  assert.equal(report.ok, true, JSON.stringify(report));
   return {
     secretsRoot, artifactRoot, stackReportFile, variantOriginReportFile, testComposePath,
     instanceID: report.synthetic_instance_id,

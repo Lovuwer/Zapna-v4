@@ -1,0 +1,351 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "operator-import-publish",
+  "summary": "Proves a sanitized real workbook becomes customer-visible catalogue stock through the operator control room.",
+  "current_specs": [
+    "docs/specs/V2-024-universal-catalog-data-model.md",
+    "docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md",
+    "docs/specs/V2-029-upload-service.md",
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "docs/specs/V2-035-byo-erp-gemini-mapping-pipeline-sub-project-d.md",
+    "docs/specs/V2-069-rich-storefront-product-experience.md"
+  ],
+  "boundary_groups": [
+    "app:operator-dashboard",
+    "app:customer-app",
+    "api:contracts",
+    "api:generated-client",
+    "core:api",
+    "core:authstepup",
+    "core:catalog",
+    "core:catalogimport",
+    "core:db",
+    "core:httpserver",
+    "core:idempotency",
+    "core:importparser",
+    "core:mapping",
+    "core:uploads"
+  ],
+  "capabilities": [
+    {
+      "id": "storage.upload",
+      "module_id": "core.uploads"
+    },
+    {
+      "id": "catalog.import-workflow",
+      "module_id": "core.catalog-import"
+    },
+    {
+      "id": "catalog.import-approval",
+      "module_id": "core.catalog-import"
+    },
+    {
+      "id": "catalog.import-publish",
+      "module_id": "core.catalog-import"
+    },
+    {
+      "id": "api.route-registration",
+      "module_id": "core.api"
+    },
+    {
+      "id": "api.generated-client",
+      "module_id": "packages.api-client-ts"
+    }
+  ],
+  "entry_condition": "A reset one-outlet environment, valid operator session, and sanitized workbook fixture are bound to the candidate.",
+  "terminal_condition": "A customer catalogue read returns the same fixture product identity, integer-paise price, and available stock published by the operator flow.",
+  "terminal_identifier_fields": [
+    "product_ref",
+    "price_paise",
+    "available_stock"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "upload_id",
+      "stages": [
+        "upload",
+        "scan",
+        "parse-stage"
+      ]
+    },
+    {
+      "field": "parse_run_id",
+      "stages": [
+        "parse-stage",
+        "mapping-run"
+      ]
+    },
+    {
+      "field": "mapping_run_id",
+      "stages": [
+        "mapping-run",
+        "mapping-profile"
+      ]
+    },
+    {
+      "field": "mapping_profile_id",
+      "stages": [
+        "mapping-profile",
+        "decisions"
+      ]
+    },
+    {
+      "field": "import_run_id",
+      "stages": [
+        "validation-preview",
+        "protected-approval",
+        "atomic-apply",
+        "published-confirmation"
+      ]
+    },
+    {
+      "field": "idempotency_scope",
+      "stages": [
+        "protected-approval",
+        "atomic-apply"
+      ]
+    },
+    {
+      "field": "listing_id",
+      "stages": [
+        "atomic-apply",
+        "published-confirmation",
+        "customer-catalogue-read"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "upload",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "sanitized stock workbook bytes and declared upload kind"
+      },
+      "consumer": {
+        "module_id": "core.uploads",
+        "input": "authorized upload creation and content transfer"
+      },
+      "transport": "generated client to /v1/uploads",
+      "identifier_fields": [
+        "upload_id",
+        "state"
+      ],
+      "required_state": "operator session targets the configured outlet and upload kind is stock_sheet",
+      "auth_target_version_retry": "operator capability, outlet target, request version, and idempotency scope are explicit",
+      "success_probe": "server-issued upload_id is durably readable",
+      "stable_failure": "problem code identifies authorization, kind, size, or content rejection"
+    },
+    {
+      "id": "scan",
+      "producer": {
+        "module_id": "core.uploads",
+        "output": "durable upload object and queued safety work"
+      },
+      "consumer": {
+        "module_id": "core.uploads",
+        "input": "content validation and malware scan"
+      },
+      "transport": "upload worker state transition",
+      "identifier_fields": [
+        "upload_id",
+        "state"
+      ],
+      "required_state": "the exact upload_id is pending safety processing",
+      "auth_target_version_retry": "worker authority is internal and retries preserve the upload identity",
+      "success_probe": "ready state is read from the durable upload record",
+      "stable_failure": "unsafe or unavailable scanning produces a durable non-ready state"
+    },
+    {
+      "id": "parse-stage",
+      "producer": {
+        "module_id": "core.uploads",
+        "output": "ready private upload reference"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "safe workbook parse and immutable staged rows"
+      },
+      "transport": "parse-run start and worker handoff",
+      "identifier_fields": [
+        "upload_id",
+        "parse_run_id",
+        "state"
+      ],
+      "required_state": "upload is ready and belongs to the same tenant and outlet",
+      "auth_target_version_retry": "operator target is preserved and parse retry reuses the server-issued run",
+      "success_probe": "parse_run_id reaches staged with a bounded row count",
+      "stable_failure": "unsafe workbook structure or parsing error is durable and attributable"
+    },
+    {
+      "id": "mapping-run",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "staged headers and sample values"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "deterministic and optional advisory mapping"
+      },
+      "transport": "mapping run creation",
+      "identifier_fields": [
+        "parse_run_id",
+        "mapping_run_id",
+        "state"
+      ],
+      "required_state": "parse run is staged and mapping target fields are allowlisted",
+      "auth_target_version_retry": "mapping capability and parse-run version are explicit",
+      "success_probe": "server-issued mapping_run_id reaches reviewable state",
+      "stable_failure": "provider, structured-output, or target validation failure is stable"
+    },
+    {
+      "id": "mapping-profile",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "reviewed mapping suggestions"
+      },
+      "consumer": {
+        "module_id": "apps.operator-dashboard",
+        "input": "operator-approved reusable field mapping"
+      },
+      "transport": "mapping profile creation and read",
+      "identifier_fields": [
+        "mapping_run_id",
+        "mapping_profile_id",
+        "version"
+      ],
+      "required_state": "mapping run is reviewable and every required target has a decision",
+      "auth_target_version_retry": "step-up target and expected mapping version are explicit",
+      "success_probe": "mapping_profile_id is read independently from mapping_run_id",
+      "stable_failure": "approval-required or stale-version failure names the rejected target"
+    },
+    {
+      "id": "decisions",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "row-level operator decisions"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "validated accept, reject, or repair decisions"
+      },
+      "transport": "catalog-import row decision routes",
+      "identifier_fields": [
+        "mapping_profile_id",
+        "decision_id",
+        "version"
+      ],
+      "required_state": "mapping profile is server-issued and row version is current",
+      "auth_target_version_retry": "operator capability, step-up proof, row target, version, and idempotency are forwarded",
+      "success_probe": "decision_id is durably readable with the requested disposition",
+      "stable_failure": "invalid transition, stale version, or missing proof is stable"
+    },
+    {
+      "id": "validation-preview",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "complete staged rows and decisions"
+      },
+      "consumer": {
+        "module_id": "apps.operator-dashboard",
+        "input": "authoritative validation counters and preview"
+      },
+      "transport": "catalog-import validation and preview reads",
+      "identifier_fields": [
+        "import_run_id",
+        "version",
+        "state"
+      ],
+      "required_state": "all blocking row decisions and mapping profile references resolve",
+      "auth_target_version_retry": "read target and expected run version remain explicit",
+      "success_probe": "preview counters match the durable import run",
+      "stable_failure": "mapping, image, stock, or row validation names the blocked condition"
+    },
+    {
+      "id": "protected-approval",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "explicit protected approval action"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "fresh authorization, device proof, and expected run version"
+      },
+      "transport": "catalog-import approval route",
+      "identifier_fields": [
+        "import_run_id",
+        "version",
+        "state",
+        "idempotency_scope"
+      ],
+      "required_state": "preview is valid and approval target matches the import run",
+      "auth_target_version_retry": "fresh session, allowed step-up method, device proof, target, version, and idempotency scope are bound",
+      "success_probe": "approved state is durably readable after the protected action",
+      "stable_failure": "authentication, step-up, target, stale-version, or replay conflict is stable"
+    },
+    {
+      "id": "atomic-apply",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "approved immutable import candidate"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "atomic catalogue and stock publication transaction"
+      },
+      "transport": "catalog-import apply transaction",
+      "identifier_fields": [
+        "import_run_id",
+        "listing_id",
+        "state",
+        "idempotency_scope"
+      ],
+      "required_state": "run is approved and stock observation is current",
+      "auth_target_version_retry": "transaction capability and idempotency authority are non-forgeable and run-scoped",
+      "success_probe": "one apply ledger and resulting listing are durably committed",
+      "stable_failure": "all-or-nothing conflict or retry returns the original durable outcome"
+    },
+    {
+      "id": "published-confirmation",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "committed catalogue and stock records"
+      },
+      "consumer": {
+        "module_id": "apps.operator-dashboard",
+        "input": "published confirmation read"
+      },
+      "transport": "published confirmation route",
+      "identifier_fields": [
+        "import_run_id",
+        "listing_id",
+        "state"
+      ],
+      "required_state": "apply ledger completed for the exact import run",
+      "auth_target_version_retry": "operator read remains tenant and outlet scoped",
+      "success_probe": "dashboard confirmation is derived from committed catalogue state",
+      "stable_failure": "missing or mismatched publication is reported without guessing"
+    },
+    {
+      "id": "customer-catalogue-read",
+      "producer": {
+        "module_id": "core.catalog-import",
+        "output": "published visible listing, price, and stock"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "customer-safe catalogue projection"
+      },
+      "transport": "customer catalogue read through the generated client",
+      "identifier_fields": [
+        "product_ref",
+        "price_paise",
+        "available_stock",
+        "listing_id"
+      ],
+      "required_state": "listing is published, visible, priced in paise, and orderable with available stock",
+      "auth_target_version_retry": "customer outlet context is explicit and backend facts override caches",
+      "success_probe": "the fixture product identity, price, and stock match the operator publication",
+      "stable_failure": "not-visible, not-orderable, or stale projection is distinguishable"
+    }
+  ]
+}

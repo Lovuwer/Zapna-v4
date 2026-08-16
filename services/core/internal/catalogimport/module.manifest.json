@@ -1,0 +1,61 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.catalog-import",
+  "path": "services/core/internal/catalogimport",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Catalog",
+  "summary": "Tenant-scoped catalog import workflow for preview, validation, approval, deterministic apply, and repair.",
+  "aliases": [
+    "catalog import",
+    "stock import",
+    "approve import",
+    "publish catalog",
+    "apply approved import"
+  ],
+  "capabilities": [
+    {
+      "id": "catalog.import-workflow",
+      "scope": "staged catalog rows",
+      "ownership": "exclusive"
+    },
+    {
+      "id": "catalog.import-approval",
+      "scope": "operator-approved import decisions",
+      "ownership": "exclusive"
+    },
+    {
+      "id": "catalog.import-publish",
+      "scope": "approved catalog apply",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "file upload storage",
+    "spreadsheet parsing",
+    "canonical storefront reads"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/catalogimport/service.go",
+      "symbol": "NewService"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/catalogimport/workflow_test.go",
+    "symbol": "TestDecisionRejectCannotCarryPublishCandidate"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/catalogimport -run '^TestDecisionRejectCannotCarryPublishCandidate$'"
+  ]
+}

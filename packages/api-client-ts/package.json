@@ -6,8 +6,9 @@
   "owner": "Backend/Web/Mobile",
   "exports": {
     ".": "./src/index.ts",
-    "./auth-step-up-actions": "./src/auth-step-up-actions.js",
-    "./native-secure-auth-storage": "./src/native-secure-auth-storage.js"
+    "./auth-step-up-actions": "./src/auth-step-up-actions.ts",
+    "./native-phone-code-auth": "./src/native-phone-code-auth.ts",
+    "./native-secure-auth-storage": "./src/native-secure-auth-storage.ts"
   },
   "scripts": {
     "lint": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",

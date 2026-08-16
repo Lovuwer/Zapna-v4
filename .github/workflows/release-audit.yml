@@ -1,0 +1,43 @@
+name: manual-release-audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_legacy_journey_check:
+        description: Run the archived journey ledger check
+        type: boolean
+        required: true
+        default: false
+      spec:
+        description: Production-readiness spec
+        type: string
+        required: true
+        default: V2-029
+
+permissions:
+  contents: read
+
+jobs:
+  release-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Archived verification suites
+        run: corepack pnpm legacy:verification:test
+      - name: Archived journey ledger
+        if: inputs.run_legacy_journey_check
+        run: corepack pnpm legacy:journey:check -- --ci
+      - name: Production-readiness audit
+        run: corepack pnpm legacy:production-ready -- --spec "${{ inputs.spec }}" --report json

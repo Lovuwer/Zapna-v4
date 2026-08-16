@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/zapna/core/internal/audit"
 )
@@ -104,6 +105,8 @@ type AuthContext struct {
 	KratosSessionIDHash string             `json:"kratos_session_id_hash,omitempty"`
 	SessionID           string             `json:"session_id"`
 	DeviceBindingID     string             `json:"device_binding_id,omitempty"`
+	ClientSurface       string             `json:"-"`
+	AuthenticatedAt     time.Time          `json:"-"`
 	AssuranceLevel      AssuranceLevel     `json:"assurance_level"`
 	ProofMethods        []ProofMethod      `json:"proof_methods,omitempty"`
 	Capabilities        CapabilitySnapshot `json:"capabilities"`
@@ -139,6 +142,14 @@ func (h ReferenceHasher) KratosIdentityHash(rawIdentityID string) string {
 
 func (h ReferenceHasher) DeviceBindingSecretDigest(deviceBindingID string, secret string) ([]byte, error) {
 	return digestBytesFromReference(h.reference("device_binding_secret", strings.TrimSpace(deviceBindingID)+"\x00"+strings.TrimSpace(secret)))
+}
+
+func (h ReferenceHasher) ProofFlowRefDigest(proofFlowRef string) ([]byte, error) {
+	proofFlowRef = strings.TrimSpace(proofFlowRef)
+	if proofFlowRef == "" {
+		return nil, ErrReferenceHashKeyRequired
+	}
+	return digestBytesFromReference(h.reference("proof_flow_ref", proofFlowRef))
 }
 
 func (h ReferenceHasher) reference(kind string, value string) string {

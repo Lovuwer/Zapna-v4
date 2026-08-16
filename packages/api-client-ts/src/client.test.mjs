@@ -10,6 +10,7 @@ import {
   mobileHeadersFromMetadata,
   mobileNativeRuntimeMetadataFromExpoModules,
   protectedApiCallsAllowedByPolicy,
+  requestAbortError,
   resolveMobileAppMetadata,
   shouldFetchVersionPolicy
 } from "./client.ts";
@@ -23,6 +24,15 @@ const metadata = {
   updateChannel: "production",
   apiClientVersion: "1.0.0"
 };
+
+test("request aborts do not require the browser DOMException global", () => {
+  const error = requestAbortError();
+  assert.equal(error instanceof Error, true);
+  assert.equal(error.name, "AbortError");
+  assert.equal(error.message, "Request aborted");
+  const explicit = new Error("explicit abort");
+  assert.equal(requestAbortError(explicit), explicit);
+});
 
 test("V2-033 generated client publishes the exact closed import kind union", async () => {
   const generated = await readFile(new URL("./generated/core.ts", import.meta.url), "utf8");
@@ -256,6 +266,29 @@ test("generated client strips stale bearer state when the current session is abs
 
   await client.GET(["", "v1", "_meta", "routes"].join("/"));
   assert.equal(authorization, null);
+});
+
+test("generated client reads the device binding proof for every protected request", async () => {
+  const proofs = [];
+  let proof = "v1:device:first-secret";
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    headers: { "X-Device-Binding-Proof": "stale-proof" },
+    deviceBindingProof: async () => proof,
+    fetch: async request => {
+      proofs.push(request.headers.get("X-Device-Binding-Proof"));
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+  proof = "v1:device:rotated-secret";
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+
+  assert.deepEqual(proofs, [
+    "v1:device:first-secret",
+    "v1:device:rotated-secret"
+  ]);
 });
 
 test("generated client propagates request cancellation", async () => {

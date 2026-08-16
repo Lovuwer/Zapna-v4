@@ -35,7 +35,7 @@ the retained GCP worker caches, and the existing V2-004 evidence schemas.
 Read, in order, before any slice:
 
 1. `AGENTS.md`
-2. `docs/agent-guides/model-orchestration.md`
+2. `pnpm repo:context` and `tools/repo-layout/config/agent-routing.v1.json`
 3. `docs/agent-guides/v2-foundation-spec-usage.md`
 4. `specs/V2-004-storefront-api-base-scaffold.md`
 5. `docs/specs/V2-004-dedicated-migration-authority-amendment.md`

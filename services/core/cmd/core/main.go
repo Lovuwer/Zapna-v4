@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,12 +21,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/actorref"
@@ -38,12 +42,16 @@ import (
 	"github.com/zapna/core/internal/catalogimport"
 	"github.com/zapna/core/internal/commercialconfig"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/fulfilmentwindows"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/mapping"
+	"github.com/zapna/core/internal/orderroot"
+	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/serviceability"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/transporttls"
@@ -51,6 +59,14 @@ import (
 )
 
 type envLookup func(string) (string, bool)
+
+const (
+	operatorStepUpModeTOTP          = "totp"
+	operatorStepUpModeRecentSession = "recent_session"
+	catalogApprovalModeTwoPerson    = "two_person"
+	catalogApprovalModeOwner        = "owner"
+	pilotRecentSessionMaxAge        = 15 * time.Minute
+)
 
 type runtimeConfig struct {
 	EmitOpenAPI                            string
@@ -65,6 +81,8 @@ type runtimeConfig struct {
 	Environment                            string
 	Listener                               string
 	Readiness                              api.ReadinessChecker
+	GoogleMapsAPIKey                       string
+	GoogleMapsTimeout                      time.Duration
 	MobileKillSwitch                       mobileKillSwitchConfig
 	ReadHeaderTimeout                      time.Duration
 	ReadTimeout                            time.Duration
@@ -143,10 +161,22 @@ type runtimeConfig struct {
 	StepUpTokenIssuer                      string
 	StepUpSigningKey                       authstepup.StepUpSigningKey
 	StepUpSigningKeyConfigured             bool
+	OperatorStepUpMode                     string
+	CatalogApprovalMode                    string
 	AuthReferenceHMACSecret                string
+	OwnerSignupEnabled                     bool
+	AuthOTPDemoEnabled                     bool
+	AuthOTPDemoCode                        string
+	AuthOTPDemoPhoneE164s                  []string
+	MSG91OTPBaseURL                        string
+	MSG91OTPAuthKey                        string
+	MSG91OTPWidgetID                       string
+	OwnerSignupKratosSchemaID              string
+	OwnerSignupKratosPhoneTrait            string
 	KratosPublicURL                        string
 	KratosAdminURL                         string
 	KratosAdminBearerToken                 string
+	KratosTLSCAFile                        string
 	UploadS3Region                         string
 	UploadS3Bucket                         string
 	UploadS3KMSKeyID                       string
@@ -212,6 +242,11 @@ type configuredReadinessChecker struct {
 	lookup      envLookup
 }
 
+type runtimeDependencyReadinessChecker struct {
+	base     api.ReadinessChecker
+	failures map[string]string
+}
+
 var requiredReadinessDependencies = []readinessDependencyConfig{
 	{Name: api.DependencyPostgres, Env: "ZAPNA_CORE_READINESS_POSTGRES"},
 	{Name: api.DependencyRedis, Env: "ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER"},
@@ -273,6 +308,9 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 		return errors.New("private listener TLS configuration unavailable")
 	}
 	sessionService := newProductionSessionService(config)
+	if config.OwnerSignupEnabled && sessionService == nil {
+		return errors.New("V2-026 OTP login session runtime unavailable")
+	}
 	uploadRuntime, err := buildProductionUploadRuntime(config, sessionService)
 	if err != nil {
 		return err
@@ -284,6 +322,16 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	}
 	if operatorRuntime != nil && operatorRuntime.pool != uploadRuntime.pool {
 		uploadRuntime.operatorPool = operatorRuntime.pool
+	}
+	if config.OwnerSignupEnabled &&
+		uploadRuntime.pool == nil &&
+		(operatorRuntime == nil || operatorRuntime.pool == nil) {
+		ownerPool, poolErr := pgxpool.New(ctx, config.RegistryDatabaseURL)
+		if poolErr != nil {
+			uploadRuntime.Close()
+			return errors.New("owner signup database runtime unavailable")
+		}
+		uploadRuntime.operatorPool = ownerPool
 	}
 	if uploadRuntime.pool != nil {
 		if err := uploadRuntime.ConfigureParseRun(ctx, info.Version); err != nil {
@@ -350,6 +398,11 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
+	var err error
+	lookup, err = resolveRuntimeFileSecrets(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
 	uploadSyntheticRuntime, err := uploadSyntheticRuntimeFromEnv(lookup)
 	if err != nil {
 		return runtimeConfig{}, err
@@ -365,6 +418,8 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		InternalTLSRequiredClientSAN:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
 		Environment:                            stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
 		Listener:                               stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
+		GoogleMapsAPIKey:                       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_GOOGLE_MAPS_API_KEY", "")), // #nosec G101 -- secret value comes from runtime environment.
+		GoogleMapsTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_GOOGLE_MAPS_TIMEOUT", 5*time.Second),
 		ReadHeaderTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
 		ReadTimeout:                            durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
 		WriteTimeout:                           durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
@@ -479,10 +534,22 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogSnapshotOutletID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID", "")),
 		CompatibilityTelemetryBackend:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
 		StepUpTokenIssuer:                      stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
+		OperatorStepUpMode:                     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_STEP_UP_MODE", operatorStepUpModeTOTP))),
+		CatalogApprovalMode:                    strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_APPROVAL_MODE", catalogApprovalModeTwoPerson))),
 		AuthReferenceHMACSecret:                stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
+		OwnerSignupEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "")),
+		AuthOTPDemoEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED", "")),
+		AuthOTPDemoCode:                        stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_CODE", ""), // #nosec G101 -- secret value comes from runtime environment.
+		AuthOTPDemoPhoneE164s:                  setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S", "")),
+		MSG91OTPBaseURL:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_BASE_URL", ""),
+		MSG91OTPAuthKey:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_AUTH_KEY", ""), // #nosec G101 -- secret value comes from runtime environment.
+		MSG91OTPWidgetID:                       stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_WIDGET_ID", ""),
+		OwnerSignupKratosSchemaID:              stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID", ""),
+		OwnerSignupKratosPhoneTrait:            stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_PHONE_TRAIT", "phone"),
 		KratosPublicURL:                        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
 		KratosAdminURL:                         stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
 		KratosAdminBearerToken:                 stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+		KratosTLSCAFile:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_TLS_CA_FILE", "")),
 	}
 	config.UploadS3ProviderConfigRequested = uploadS3ProviderEnvironmentRequested(lookup)
 	if uploadS3ForbiddenEnvironmentRequested(lookup) {
@@ -514,6 +581,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if err := validateRuntimeConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
+	if err := validateRuntimeOwnerSignupConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
 	if err := validateRuntimeOperatorImportConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
@@ -529,6 +599,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	config.StepUpSigningKey = stepUpSigningKey
 	config.StepUpSigningKeyConfigured = signingKeyConfigured
 	if err := validateRuntimeStepUpTokenConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeOTPLoginConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeCatalogReadConfig(config); err != nil {
@@ -678,10 +751,15 @@ func productionHTTPOptionsWithRuntime(
 	operatorRuntime *operatorImportRuntime,
 	operatorRuntimeErr error,
 ) httpserver.Options {
+	var deviceBindingEnrollmentService authstepup.DeviceBindingEnrollmentAPI
+	if candidate, ok := sessionService.(authstepup.DeviceBindingEnrollmentAPI); ok {
+		deviceBindingEnrollmentService = candidate
+	}
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
+	catalogPrimaryImageDataSource := newProductionCatalogPrimaryImageDataSource(config)
 	var operatorImportScopeReader commercialconfig.CurrentSnapshotReader
 	if operatorRuntime != nil {
 		operatorImportScopeReader = operatorRuntime.commercialSnapshot
@@ -701,64 +779,536 @@ func productionHTTPOptionsWithRuntime(
 		commercialConfigurationHandlers = operatorRuntime.commercialConfigurationHandlers()
 		publishedConfirmationHandler = operatorRuntime.publishedConfirmationHandler()
 	}
+	ownerPool := uploadRuntime.pool
+	if ownerPool == nil && operatorRuntime != nil {
+		ownerPool = operatorRuntime.pool
+	}
+	if ownerPool == nil {
+		ownerPool = uploadRuntime.operatorPool
+	}
+	otpService := newProductionOTPService(
+		config,
+		ownerPool,
+		deviceBindingEnrollmentService,
+	)
+	readiness := config.Readiness
+	if otpService == nil {
+		readiness = runtimeDependencyReadinessChecker{
+			base: readiness,
+			failures: map[string]string{
+				api.DependencyAuthOTPProofProvider:   "runtime service unavailable",
+				api.DependencyAuthOTPAccountResolver: "runtime service unavailable",
+				api.DependencyAuthOTPDecisionStore:   "runtime service unavailable",
+			},
+		}
+	}
+	stepUpChallengeService := newProductionStepUpChallengeService(config)
+	totpService := newProductionTOTPService(config, stepUpChallengeService)
+	stepUpRouteSecurityResolver := productionStepUpRouteSecurityResolver(sessionService, stepUpChallengeService)
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
-		Readiness:                  config.Readiness,
+		Readiness:                  readiness,
 		MobileKillSwitch:           mobileKillSwitchEvaluator(config.MobileKillSwitch),
 		CompatibilityStateResolver: newProductionCompatibilityStateResolver(config),
 		CompatibilityTelemetry:     config.CompatibilityTelemetry,
 		AdminService:               newProductionAdminService(config),
 		AdminContextResolver:       productionAdminContextResolver(config),
-		SourceTruthGuardrailRouteSecurityResolver:    productionSourceTruthGuardrailRouteSecurityResolver(config),
-		SourceTruthDiagnosticsRouteSecurityResolver:  productionSourceTruthDiagnosticsRouteSecurityResolver(config),
-		SourceTruthGuardrailEventStore:               sourceTruthGuardrailEventStore,
-		SourceTruthFlags:                             sourceTruthFlagsFromConfig(config),
-		CatalogReadDataSource:                        newProductionCatalogReadDataSource(config),
-		CatalogReadRouteSecurityResolver:             productionCatalogReadRouteSecurityResolver(config, sessionService),
-		CatalogPublishDataSource:                     catalogPublishDataSource,
-		CatalogPublishRouteSecurityResolver:          productionCatalogPublishRouteSecurityResolver(config),
-		CatalogPublishApprovalVerifier:               productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
-		CatalogSnapshotDataSource:                    catalogSnapshotDataSource,
-		CatalogSnapshotRouteSecurityResolver:         productionCatalogSnapshotRouteSecurityResolver(config),
-		CatalogVisibilityDataSource:                  catalogVisibilityDataSource,
-		CatalogVisibilityRouteSecurityResolver:       productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
-		CatalogGuardSnapshot:                         catalogGuardSnapshotFromConfig(config),
-		UploadCreator:                                uploadRuntime.creator,
-		UploadFinalizer:                              uploadRuntime.finalizer,
-		UploadAccess:                                 uploadRuntime.access,
-		UploadObservability:                          uploadRuntime.observability,
-		UploadRouteSecurityResolver:                  uploadRuntime.securityResolver,
-		UploadReadiness:                              uploadRuntime.readiness,
-		UploadReadyForParseRouteSecurityResolver:     uploadRuntime.readyForParseSecurityResolver,
-		UploadReadyImageRouteSecurityResolver:        uploadRuntime.readyImageSecurityResolver,
-		UploadVariantOrigin:                          uploadRuntime.variantOrigin,
-		UploadVariantOriginRouteSecurityResolver:     uploadRuntime.variantOriginSecurityResolver,
-		ParseRunRouteSecurityResolver:                productionParseRunRouteSecurityResolver(sessionService),
-		ParseRunSampleRouteSecurityResolver:          productionParseRunSampleRouteSecurityResolver(config),
-		ParseRunHandoffRouteSecurityResolver:         productionParseRunHandoffRouteSecurityResolver(config),
-		MappingHandlers:                              mappingHandlers,
-		MappingRouteSecurityResolver:                 operatorImportRouteResolver,
-		MappingInternalRouteSecurityResolver:         productionOperatorImportMappingInternalRouteSecurityResolver(config),
-		CatalogImportHandlers:                        catalogImportHandlers,
-		CatalogImportRouteSecurityResolver:           operatorImportRouteResolver,
-		CommercialConfigurationHandlers:              commercialConfigurationHandlers,
-		CommercialConfigurationRouteSecurityResolver: operatorImportRouteResolver,
-		PublishedConfirmationHandler:                 publishedConfirmationHandler,
-		PublishedConfirmationRouteSecurityResolver:   operatorImportRouteResolver,
-		OperatorImportRuntimeEnabled:                 config.OperatorImportRuntimeEnabled,
-		OperatorImportRuntimeDependencyError:         operatorDependencyError,
-		ParseRunStarter:                              uploadRuntime.parseRunStarter,
-		ParseRunReader:                               uploadRuntime.parseRunReader,
-		InternalContractBearerTokenSHA256:            config.AdminBearerTokenSHA256,
-		PaginationCursorSecret:                       config.AdminContextHMACSecret,
-		CatalogReadPaginationCursorSecret:            config.CatalogReadCursorSecret,
-		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
-		SessionService:                               sessionService,
-		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
-		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
-		IdempotencyStore:                             newProductionIdempotencyStore(config),
-		IdempotencyAuditWriter:                       newProductionAuditWriter(config),
+		SourceTruthGuardrailRouteSecurityResolver:     productionSourceTruthGuardrailRouteSecurityResolver(config),
+		SourceTruthDiagnosticsRouteSecurityResolver:   productionSourceTruthDiagnosticsRouteSecurityResolver(config),
+		SourceTruthGuardrailEventStore:                sourceTruthGuardrailEventStore,
+		SourceTruthFlags:                              sourceTruthFlagsFromConfig(config),
+		CatalogReadDataSource:                         newProductionCatalogReadDataSource(config),
+		CatalogReadRouteSecurityResolver:              productionCatalogReadRouteSecurityResolver(config, sessionService),
+		CatalogPublishDataSource:                      catalogPublishDataSource,
+		CatalogPublishRouteSecurityResolver:           productionCatalogPublishRouteSecurityResolver(config),
+		CatalogPublishApprovalVerifier:                productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
+		CatalogSnapshotDataSource:                     catalogSnapshotDataSource,
+		CatalogSnapshotRouteSecurityResolver:          productionCatalogSnapshotRouteSecurityResolver(config),
+		CatalogVisibilityDataSource:                   catalogVisibilityDataSource,
+		CatalogPrimaryImageDataSource:                 catalogPrimaryImageDataSource,
+		CatalogVisibilityRouteSecurityResolver:        productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
+		CatalogGuardSnapshot:                          catalogGuardSnapshotFromConfig(config),
+		OrderAdmissionService:                         newProductionOrderAdmissionService(ownerPool),
+		OrderAdmissionRouteSecurityResolver:           productionCustomerOrderRouteSecurityResolver(sessionService),
+		CustomerCartService:                           newProductionCustomerCartService(ownerPool),
+		CustomerCartRouteSecurityResolver:             productionCustomerCartRouteSecurityResolver(sessionService),
+		CustomerCheckoutService:                       newProductionCustomerCheckoutService(ownerPool),
+		CustomerCheckoutRouteSecurityResolver:         productionCustomerCheckoutRouteSecurityResolver(sessionService),
+		FulfilmentWindowService:                       newProductionFulfilmentWindowService(ownerPool),
+		OperatorFulfilmentWindowRouteSecurityResolver: operatorImportRouteResolver,
+		FulfilmentService:                             newProductionFulfilmentService(ownerPool),
+		FulfilmentRouteSecurityResolver:               productionFulfilmentRouteSecurityResolver(sessionService),
+		OrderReadService:                              newProductionOrderReadService(ownerPool),
+		OrderReadRouteSecurityResolver:                productionFulfilmentRouteSecurityResolver(sessionService),
+		CustomerAddressService:                        newProductionCustomerAddressService(ownerPool),
+		CustomerAddressRouteSecurityResolver:          productionCustomerAddressRouteSecurityResolver(sessionService),
+		CustomerLocationProvider:                      newProductionGoogleLocationProvider(config),
+		OperatorStoreSettingsService:                  newProductionStoreSettingsService(ownerPool),
+		OperatorStoreSettingsSecurityResolver:         productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		OperatorServiceabilityPolicyService:           newProductionCustomerAddressService(ownerPool),
+		OperatorServiceabilityPolicySecurityResolver:  productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		UploadCreator:                                 uploadRuntime.creator,
+		UploadFinalizer:                               uploadRuntime.finalizer,
+		UploadAccess:                                  uploadRuntime.access,
+		UploadObservability:                           uploadRuntime.observability,
+		UploadRouteSecurityResolver:                   uploadRuntime.securityResolver,
+		UploadReadiness:                               uploadRuntime.readiness,
+		UploadReadyForParseRouteSecurityResolver:      uploadRuntime.readyForParseSecurityResolver,
+		UploadReadyImageRouteSecurityResolver:         uploadRuntime.readyImageSecurityResolver,
+		UploadVariantOrigin:                           uploadRuntime.variantOrigin,
+		UploadVariantOriginRouteSecurityResolver:      uploadRuntime.variantOriginSecurityResolver,
+		ParseRunRouteSecurityResolver:                 productionParseRunRouteSecurityResolver(sessionService),
+		ParseRunSampleRouteSecurityResolver:           productionParseRunSampleRouteSecurityResolver(config),
+		ParseRunHandoffRouteSecurityResolver:          productionParseRunHandoffRouteSecurityResolver(config),
+		MappingHandlers:                               mappingHandlers,
+		MappingRouteSecurityResolver:                  operatorImportRouteResolver,
+		MappingInternalRouteSecurityResolver:          productionOperatorImportMappingInternalRouteSecurityResolver(config),
+		CatalogImportHandlers:                         catalogImportHandlers,
+		CatalogImportRouteSecurityResolver:            operatorImportRouteResolver,
+		CommercialConfigurationHandlers:               commercialConfigurationHandlers,
+		CommercialConfigurationRouteSecurityResolver:  operatorImportRouteResolver,
+		PublishedConfirmationHandler:                  publishedConfirmationHandler,
+		PublishedConfirmationRouteSecurityResolver:    operatorImportRouteResolver,
+		OperatorImportRuntimeEnabled:                  config.OperatorImportRuntimeEnabled,
+		OperatorImportRuntimeDependencyError:          operatorDependencyError,
+		ParseRunStarter:                               uploadRuntime.parseRunStarter,
+		ParseRunReader:                                uploadRuntime.parseRunReader,
+		InternalContractBearerTokenSHA256:             config.AdminBearerTokenSHA256,
+		PaginationCursorSecret:                        config.AdminContextHMACSecret,
+		CatalogReadPaginationCursorSecret:             config.CatalogReadCursorSecret,
+		StepUpJWKSProvider:                            config.StepUpJWKSProvider,
+		OwnerSignupService:                            newProductionOwnerSignupService(config, ownerPool),
+		OwnerStoreShellReader:                         owneronboarding.NewPostgresStore(ownerPool),
+		OwnerStoreShellRouteSecurityResolver:          productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		OTPService:                                    otpService,
+		SessionService:                                sessionService,
+		DeviceBindingEnrollmentService:                deviceBindingEnrollmentService,
+		StepUpChallengeService:                        stepUpChallengeService,
+		TOTPService:                                   totpService,
+		StepUpRouteSecurityResolver:                   stepUpRouteSecurityResolver,
+		SupportRecoveryService:                        newProductionSupportRecoveryService(config),
+		IdempotencyStore:                              newProductionIdempotencyStore(config),
+		IdempotencyAuditWriter:                        newProductionAuditWriter(config),
+	}
+}
+
+func newProductionOrderAdmissionService(pool *pgxpool.Pool) orderroot.AdmissionAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewAdmissionService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresAdmissionRepository(),
+	)
+}
+
+func productionCustomerOrderRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_order_admission")
+}
+
+func newProductionCustomerCartService(pool *pgxpool.Pool) orderroot.CartAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewCartService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresCartRepository(),
+	)
+}
+
+func productionCustomerCartRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_cart")
+}
+
+func newProductionCustomerCheckoutService(pool *pgxpool.Pool) orderroot.CheckoutAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewCheckoutService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresCheckoutRepository(),
+	)
+}
+
+func productionCustomerCheckoutRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_checkout")
+}
+
+func newProductionFulfilmentWindowService(pool *pgxpool.Pool) *fulfilmentwindows.Service {
+	if pool == nil {
+		return nil
+	}
+	return fulfilmentwindows.NewService(
+		nil,
+		pool,
+		nil,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		nil,
+	)
+}
+
+func newProductionFulfilmentService(pool *pgxpool.Pool) orderroot.FulfilmentAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewFulfilmentService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresFulfilmentRepository(),
+	)
+}
+
+func newProductionOrderReadService(pool *pgxpool.Pool) orderroot.OrderReadAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewOrderReadService(
+		pool,
+		orderroot.NewPostgresOrderReadRepository(),
+	)
+}
+
+func productionFulfilmentRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		surface := ""
+		clientSurface := ""
+		switch {
+		case strings.HasPrefix(record.Path, "/v1/customer/"):
+			return productionCustomerCommerceRouteSecurityResolver(
+				sessionService, "customer_order_read",
+			)(r, record)
+		case strings.HasPrefix(record.Path, "/v1/operator/"):
+			surface, clientSurface = "operator", authstepup.OperatorWebClientSurface
+		case strings.HasPrefix(record.Path, "/v1/picker/"):
+			surface, clientSurface = "picker", "picker_app"
+		case strings.HasPrefix(record.Path, "/v1/rider/"):
+			surface, clientSurface = "rider", "rider_app"
+		default:
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		response, err := authenticator.RouteAuthContext(
+			r.Context(),
+			authstepup.RouteAuthContextRequest{
+				Method: r.Method, Path: record.Path, RawQuery: r.URL.RawQuery,
+				RequestID:          catalogReadRequestID(r),
+				CorrelationID:      r.Header.Get("X-Correlation-ID"),
+				ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+				RawSessionEvidence: catalogReadSessionEvidence(r),
+				DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+				ClientSurface:      clientSurface,
+				Operation:          "order_fulfilment_" + surface,
+			},
+		)
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(
+				authstepup.SessionProblemFromError(err).Code,
+			)
+		}
+		authContext := response.Context
+		tenantID := strings.TrimSpace(authContext.TenantID)
+		actorID := strings.TrimSpace(authContext.ActorID)
+		if authContext.ActorType != authstepup.ActorTypeTenantMember ||
+			tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID: actorID, Type: surface, TenantID: tenantID,
+			Capabilities:        append([]string(nil), authContext.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID,
+			},
+			Object: authz.Object{
+				ID: "pilot-order-fulfilment", Type: "commerce_order",
+				TenantID: tenantID, Exists: true,
+			},
+			AuthContext: authContext,
+		}, nil
+	}
+}
+
+func newProductionCustomerAddressService(pool *pgxpool.Pool) *serviceability.Service {
+	if pool == nil {
+		return nil
+	}
+	return serviceability.NewService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		serviceability.NewPostgresRepository(),
+	)
+}
+
+func newProductionStoreSettingsService(pool *pgxpool.Pool) *serviceability.StoreSettingsService {
+	if pool == nil {
+		return nil
+	}
+	return serviceability.NewStoreSettingsService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		serviceability.NewPostgresStoreSettingsRepository(),
+	)
+}
+
+func newProductionGoogleLocationProvider(config runtimeConfig) serviceability.LocationProvider {
+	if strings.TrimSpace(config.GoogleMapsAPIKey) == "" {
+		return nil
+	}
+	provider, err := serviceability.NewGoogleLocationProvider(
+		serviceability.GoogleLocationProviderConfig{
+			APIKey: config.GoogleMapsAPIKey, Timeout: config.GoogleMapsTimeout,
+		},
+	)
+	if err != nil {
+		return nil
+	}
+	return provider
+}
+
+func productionCustomerAddressRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_address")
+}
+
+func productionCustomerCommerceRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+	operation string,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          catalogReadRequestID(r),
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      authstepup.CustomerAppClientSurface,
+			Operation:          operation,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		authContext := response.Context
+		tenantID := strings.TrimSpace(authContext.TenantID)
+		actorID := strings.TrimSpace(authContext.ActorID)
+		if authContext.ActorType != authstepup.ActorTypeCustomer || tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                string(authContext.ActorType),
+			TenantID:            tenantID,
+			Capabilities:        append([]string(nil), authContext.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: authz.Object{
+				ID:       "customer-order-admission",
+				Type:     "commerce_order",
+				TenantID: tenantID,
+				Exists:   true,
+			},
+			AuthContext: authContext,
+		}, nil
+	}
+}
+
+func newProductionOwnerSignupService(
+	config runtimeConfig,
+	pool *pgxpool.Pool,
+) owneronboarding.SignupAPI {
+	if !config.OwnerSignupEnabled || pool == nil {
+		return nil
+	}
+	provider, err := newRuntimeOTPTransport(config)
+	if err != nil {
+		log.Printf("V2-013 owner signup OTP provider unavailable")
+		return nil
+	}
+	decisionStore := authstepup.NewPostgresOTPDecisionStore(
+		pool,
+		audit.NewPostgresWriter(pool),
+	)
+	otp, err := owneronboarding.NewInitialOwnerOTP(
+		decisionStore,
+		provider,
+		[]byte(config.AuthReferenceHMACSecret),
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup OTP service unavailable")
+		return nil
+	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-013 owner signup identity provider unavailable")
+		return nil
+	}
+	identityProvisioner, err := owneronboarding.NewKratosIdentityProvisioner(
+		owneronboarding.KratosIdentityConfig{
+			AdminURL:   config.KratosAdminURL,
+			AdminToken: config.KratosAdminBearerToken,
+			SchemaID:   config.OwnerSignupKratosSchemaID,
+			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+			Client:     kratosHTTPClient,
+		},
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup identity provider unavailable")
+		return nil
+	}
+	service, err := owneronboarding.NewSignupCompletionService(
+		owneronboarding.NewPostgresStore(pool),
+		[]byte(config.AuthReferenceHMACSecret),
+		otp,
+		otp,
+		identityProvisioner,
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup service unavailable")
+		return nil
+	}
+	return service
+}
+
+func newProductionOTPService(
+	config runtimeConfig,
+	pool *pgxpool.Pool,
+	deviceEnrollment authstepup.DeviceBindingEnrollmentAPI,
+) authstepup.OTPAPI {
+	if pool == nil || deviceEnrollment == nil ||
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" {
+		return nil
+	}
+	otpTransport, err := newRuntimeOTPTransport(config)
+	if err != nil {
+		log.Printf("V2-026 OTP provider unavailable")
+		return nil
+	}
+	_, demoDailyProfile := otpTransport.(*authstepup.DemoOTPTransport)
+	if demoDailyProfile {
+		log.Printf("V2-026 OTP demo daily rate-limit profile enabled")
+	}
+	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
+	if err != nil {
+		log.Printf("V2-026 OTP reference authority unavailable")
+		return nil
+	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 OTP identity provider unavailable")
+		return nil
+	}
+	sessionIssuer, err := authstepup.NewKratosWidgetSessionIssuer(authstepup.KratosWidgetSessionConfig{
+		PublicURL:  config.KratosPublicURL,
+		AdminURL:   config.KratosAdminURL,
+		AdminToken: config.KratosAdminBearerToken,
+		SchemaID:   config.OwnerSignupKratosSchemaID,
+		PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+		HTTPClient: kratosHTTPClient,
+	})
+	if err != nil {
+		log.Printf("V2-026 OTP session issuer unavailable")
+		return nil
+	}
+	postgresAudit := audit.NewPostgresWriter(pool)
+	runtimeStore := authstepup.PostgresOTPLoginRuntimeStore{
+		DB:               pool,
+		CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+	}
+	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
+	phoneHasher := authstepup.NewPhoneHasher([]byte(config.AuthReferenceHMACSecret))
+	provider := &authstepup.MSG91WidgetLoginProvider{
+		MSG91:            otpTransport,
+		PhoneHasher:      phoneHasher,
+		ReferenceHasher:  hasher,
+		AccountResolver:  runtimeStore,
+		SessionIssuer:    sessionIssuer,
+		DeviceEnrollment: deviceEnrollment,
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
+		CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+	}
+	return &authstepup.OTPService{
+		PhoneNormalizer: authstepup.NewIndiaPhoneNormalizer(),
+		PhoneHasher:     phoneHasher,
+		ReferenceHasher: hasher,
+		RateLimiter: authstepup.OTPRateLimitEvaluator{
+			Evaluator: authstepup.RateLimitEvaluator{
+				Redis:             rateStore,
+				Fallback:          rateStore,
+				PrimaryIsFallback: true,
+				Peppers:           newProductionAuthPepperProvider(config.AuthReferenceHMACSecret),
+			},
+			DemoDailyProfile: demoDailyProfile,
+		},
+		RiskStore:           runtimeStore,
+		AccountResolver:     runtimeStore,
+		ProofProvider:       provider,
+		DecisionStore:       authstepup.NewPostgresOTPDecisionStore(pool, postgresAudit),
+		SecurityEventWriter: postgresAudit,
+		SMSDispatchGate:     runtimeOTPDispatchGate(config),
+	}
+}
+
+func newRuntimeOTPTransport(config runtimeConfig) (authstepup.WidgetOTPTransport, error) {
+	if config.AuthOTPDemoEnabled {
+		if strings.EqualFold(strings.TrimSpace(config.Environment), "production") {
+			return nil, errors.New("development-only OTP transport is forbidden in production")
+		}
+		return authstepup.NewDemoOTPTransport(authstepup.DemoOTPConfig{
+			Code:          strings.TrimSpace(config.AuthOTPDemoCode),
+			AllowedPhones: config.AuthOTPDemoPhoneE164s,
+		})
+	}
+	return authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
+		BaseURL:  config.MSG91OTPBaseURL,
+		AuthKey:  config.MSG91OTPAuthKey,
+		WidgetID: config.MSG91OTPWidgetID,
+	})
+}
+
+func runtimeOTPDispatchGate(config runtimeConfig) authstepup.IndiaSMSDispatchGate {
+	widgetID := strings.TrimSpace(config.MSG91OTPWidgetID)
+	if config.AuthOTPDemoEnabled {
+		widgetID = "development-fixed-code"
+	}
+	return authstepup.IndiaSMSDispatchGate{
+		Allowed:  true,
+		WidgetID: widgetID,
 	}
 }
 
@@ -795,7 +1345,7 @@ func newProductionCatalogReadDataSource(config runtimeConfig) catalog.PublishedR
 		log.Printf("V2-024 catalog read data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewPublishedReadPostgresDataSource(pool)
+	return catalog.NewPublishedReadPostgresDataSource(pool, productionCatalogPublishedReadRuntime())
 }
 
 func newProductionCatalogPublishDataSource(config runtimeConfig) catalog.PublishApplyDataSource {
@@ -819,7 +1369,7 @@ func newProductionCatalogSnapshotDataSource(config runtimeConfig) catalog.Snapsh
 		log.Printf("V2-024 catalog snapshot data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewSnapshotPostgresDataSource(pool)
+	return catalog.NewSnapshotPostgresDataSource(pool, productionCatalogSnapshotRuntime())
 }
 
 func newProductionCatalogVisibilityDataSource(config runtimeConfig) catalog.VisibilityDataSource {
@@ -831,7 +1381,43 @@ func newProductionCatalogVisibilityDataSource(config runtimeConfig) catalog.Visi
 		log.Printf("V2-024 catalog visibility data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewVisibilityPostgresDataSource(pool)
+	return catalog.NewVisibilityPostgresDataSource(pool, productionCatalogVisibilityRuntime())
+}
+
+func newProductionCatalogPrimaryImageDataSource(config runtimeConfig) catalog.PrimaryImageDataSource {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-066 catalog primary image data source unavailable: %v", err)
+		return nil
+	}
+	return catalog.NewPrimaryImagePostgresDataSource(pool, catalog.PrimaryImagePostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	})
+}
+
+func productionCatalogImageReadinessResolver() catalog.TransactionalImageReadinessResolver {
+	return catalog.V2029TransactionalImageReadinessResolver{}
+}
+
+func productionCatalogPublishedReadRuntime() catalog.PublishedReadPostgresRuntime {
+	return catalog.PublishedReadPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
+}
+
+func productionCatalogSnapshotRuntime() catalog.SnapshotPostgresRuntime {
+	return catalog.SnapshotPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
+}
+
+func productionCatalogVisibilityRuntime() catalog.VisibilityPostgresRuntime {
+	return catalog.VisibilityPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
 }
 
 func productionCatalogPublishApprovalVerifier(store catalog.PublishApplyDataSource) catalog.PublishApprovalVerifier {
@@ -873,7 +1459,7 @@ func productionOperatorImportRouteSecurityResolver(
 			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
 			RawSessionEvidence: catalogReadSessionEvidence(r),
 			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
-			ClientSurface:      catalogReadClientSurface(r),
+			ClientSurface:      authstepup.OperatorWebClientSurface,
 			Operation:          record.OperationID,
 		})
 		if err != nil {
@@ -920,6 +1506,65 @@ func productionOperatorImportRouteSecurityResolver(
 			Actor:       actor,
 			TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
 			Object:      object, AuthContext: context, ActorTenantIDs: []string{tenantID},
+		}, nil
+	}
+}
+
+func productionOwnerStoreShellRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          requestID,
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      authstepup.OperatorWebClientSurface,
+			Operation:          record.OperationID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actorID := strings.TrimSpace(context.ActorID)
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                string(context.ActorType),
+			TenantID:            tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		if context.ActorType != authstepup.ActorTypeTenantMember ||
+			tenantID == "" ||
+			actorID == "" ||
+			authz.RequireCapability(actor, record.Capability) != nil {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: authz.Object{
+				ID:           tenantID,
+				Type:         record.ObjectPredicate,
+				TenantID:     tenantID,
+				OwnerActorID: actorID,
+				Exists:       true,
+			},
+			AuthContext:    context,
+			ActorTenantIDs: []string{tenantID},
 		}, nil
 	}
 }
@@ -1084,8 +1729,10 @@ func catalogReadSessionEvidence(r *http.Request) string {
 	if value := strings.TrimSpace(r.Header.Get("Authorization")); value != "" {
 		return value
 	}
-	if value := strings.TrimSpace(r.Header.Get("Cookie")); value != "" {
-		return value
+	if cookie, err := r.Cookie("zapna_kratos_session"); err == nil {
+		if value := strings.TrimSpace(cookie.Value); value != "" {
+			return "Bearer " + value
+		}
 	}
 	if value := strings.TrimSpace(r.Header.Get("X-Kratos-Session")); value != "" {
 		return value
@@ -1147,8 +1794,8 @@ func productionCatalogVisibilityRouteSecurityResolver(config runtimeConfig, sess
 			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
 			RawSessionEvidence: catalogReadSessionEvidence(r),
 			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
-			ClientSurface:      catalogReadClientSurface(r),
-			Operation:          "catalog_operator_visibility",
+			ClientSurface:      authstepup.OperatorWebClientSurface,
+			Operation:          record.OperationID,
 		})
 		if err != nil {
 			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
@@ -1428,6 +2075,12 @@ func newProductionSupportRecoveryService(config runtimeConfig) authstepup.Suppor
 		log.Printf("V2-026 support recovery proof verifier unavailable: %v", err)
 		return nil
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 support recovery HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
 	proofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
 	proofVerifier.ReferenceHasher = hasher
 	twoPerson := authstepup.NewPostgresTwoPersonApprovalStore(pool, postgresAudit)
@@ -1439,7 +2092,11 @@ func newProductionSupportRecoveryService(config runtimeConfig) authstepup.Suppor
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore: idempotencyStore,
 		Authorizer:       productionStepUpCapabilitySource{DB: pool},
 		RateLimiter: authstepup.RateLimitSupportRecoveryEvaluator{Evaluator: authstepup.RateLimitEvaluator{
@@ -1483,6 +2140,12 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		log.Printf("V2-026 auth session proof verifier unavailable: %v", err)
 		return nil
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 auth session HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
 	store := authstepup.NewPostgresAdapterContextStore(pool)
 	localSessions := authstepup.NewPostgresLocalSessionStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
@@ -1494,11 +2157,18 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		pool.Close()
 		return nil
 	}
-	resourceTargets, err := authstepup.NewResourceTargetSourceMux(productionTargets, map[string]authstepup.ResourceTargetSource{
-		authstepup.CommercialConfigurationTargetType: commercialResource,
-	})
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	catalogImportResource := productionCatalogImportResourceTargetSource{DB: pool}
+	resourceTargets, err := newProductionResourceTargetSourceMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+		catalogImportResource,
+	)
 	if err != nil {
-		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
 		pool.Close()
 		return nil
 	}
@@ -1511,7 +2181,6 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 	})
 	postgresAudit := audit.NewPostgresWriter(pool)
 	idempotencyStore := idempotency.NewPostgresStore(pool)
-	kratosHTTPClient := &http.Client{Timeout: 5 * time.Second}
 	stepUpProofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
 	stepUpProofVerifier.ReferenceHasher = hasher
 	protectedRouteGuard := &authstepup.ProtectedRouteGuard{
@@ -1523,15 +2192,35 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		Metrics:             productionStepUpTokenConsumeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
-	return &authstepup.SessionService{
-		AdapterContext: &authstepup.AdapterContextService{
-			Store:               store,
-			IdempotencyStore:    idempotencyStore,
-			SecurityEventWriter: postgresAudit,
-			ReferenceHasher:     hasher,
-			Now:                 func() time.Time { return time.Now().UTC() },
+	protectedRouteGuard.PilotPolicy = productionProtectedRoutePilotPolicy(config)
+	adapterContext := &authstepup.AdapterContextService{
+		Store:               store,
+		IdempotencyStore:    idempotencyStore,
+		SecurityEventWriter: postgresAudit,
+		ReferenceHasher:     hasher,
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+	deviceEnrollment := &authstepup.DeviceBindingEnrollmentService{
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
 		},
-		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		Store:               store,
+		ReferenceHasher:     hasher,
+		SecurityEventWriter: postgresAudit,
+		IdempotencyStore:    idempotencyStore,
+		CustomerTenantID:    strings.TrimSpace(config.CatalogReadTenantID),
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+	return &authstepup.SessionService{
+		AdapterContext:   adapterContext,
+		DeviceEnrollment: deviceEnrollment,
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore:    idempotencyStore,
 		AuditWriter:         postgresAudit,
 		ProtectedRouteGuard: protectedRouteGuard,
@@ -1546,6 +2235,30 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		TargetLoader:      &targetLoader,
 		Now:               func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func productionProtectedRoutePilotPolicy(config runtimeConfig) *authstepup.ProtectedRoutePilotPolicy {
+	var policy *authstepup.ProtectedRoutePilotPolicy
+	if config.OperatorStepUpMode == operatorStepUpModeRecentSession {
+		policy = &authstepup.ProtectedRoutePilotPolicy{
+			RecentSessionMaxAge: pilotRecentSessionMaxAge,
+			RecentSessionActions: map[string]struct{}{
+				authstepup.StepUpActionCatalogImportApply:              {},
+				authstepup.StepUpActionCatalogImportApprove:            {},
+				authstepup.StepUpActionCommercialConfigurationActivate: {},
+				authstepup.StepUpActionMappingProfileActivate:          {},
+			},
+		}
+	}
+	if config.CatalogApprovalMode == catalogApprovalModeOwner {
+		if policy == nil {
+			policy = &authstepup.ProtectedRoutePilotPolicy{}
+		}
+		policy.OwnerApprovalActions = map[string]struct{}{
+			authstepup.StepUpActionCatalogImportApprove: {},
+		}
+	}
+	return policy
 }
 
 func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUpChallengeAPI {
@@ -1567,10 +2280,33 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 	store := authstepup.NewPostgresAdapterContextStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
 	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	commercialResource, err := authstepup.NewCommercialConfigurationResourceTargetSource(
+		commercialconfig.NewPostgresStepUpTargetFactsSource(pool),
+	)
+	if err != nil {
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	catalogImportResource := productionCatalogImportResourceTargetSource{DB: pool}
+	resourceTargets, err := newProductionResourceTargetSourceMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+		catalogImportResource,
+	)
+	if err != nil {
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
 	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
 		Actors:       productionTargets,
 		Tenants:      productionTargets,
-		Resources:    productionTargets,
+		Resources:    resourceTargets,
 		Cases:        productionTargets,
 		Capabilities: productionCapabilities,
 	})
@@ -1592,6 +2328,16 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		}
 	}
 	challengeStore := authstepup.NewPostgresStepUpChallengeStore(pool, postgresAudit)
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 auth step-up HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
+	var phoneRiskSource productionStepUpPhoneRiskSource = productionStepUpPhoneRiskStore{DB: pool}
+	if config.AuthOTPDemoEnabled {
+		phoneRiskSource = developmentDemoStepUpPhoneRiskSource{Base: phoneRiskSource}
+	}
 	return &authstepup.StepUpChallengeService{
 		AdapterContext: &authstepup.AdapterContextService{
 			Store:               store,
@@ -1600,7 +2346,11 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore: idempotencyStore,
 		Registry:         store.Store,
 		TargetLoader:     &targetLoader,
@@ -1611,7 +2361,7 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 			Peppers:  peppers,
 			Now:      func() time.Time { return time.Now().UTC() },
 		}},
-		RiskChecker: productionStepUpChallengeRiskChecker{PhoneRiskSource: productionStepUpPhoneRiskStore{DB: pool}, Readiness: config.Readiness},
+		RiskChecker: productionStepUpChallengeRiskChecker{PhoneRiskSource: phoneRiskSource, Readiness: config.Readiness},
 		ProofGate:   productionStepUpChallengeProofGate{Readiness: config.Readiness},
 		ProofEvidenceVerifier: authstepup.CompositeStepUpProofEvidenceVerifier{Verifiers: []authstepup.StepUpProofEvidenceVerifier{
 			authstepup.OTPVerifiedHandoffProofEvidenceVerifier{
@@ -1628,6 +2378,164 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		Metrics:             productionStepUpChallengeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func newProductionTOTPService(
+	config runtimeConfig,
+	challengeAPI authstepup.StepUpChallengeAPI,
+) authstepup.TOTPAPI {
+	challenges, ok := challengeAPI.(*authstepup.StepUpChallengeService)
+	if !ok || challenges == nil || strings.TrimSpace(config.KratosPublicURL) == "" {
+		return nil
+	}
+	client, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 TOTP HTTPS client unavailable")
+		return nil
+	}
+	return &authstepup.TOTPService{
+		Challenges: challenges,
+		Provider: authstepup.KratosTOTPProvider{
+			PublicURL: config.KratosPublicURL,
+			Client:    client,
+			Now:       func() time.Time { return time.Now().UTC() },
+		},
+	}
+}
+
+func productionStepUpRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+	challengeAPI authstepup.StepUpChallengeAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	challenges, challengeOK := challengeAPI.(*authstepup.StepUpChallengeService)
+	if !ok || authenticator == nil || !challengeOK || challenges == nil || challenges.Registry == nil {
+		return nil
+	}
+	store := challenges.TokenStore
+	if store == nil {
+		store, _ = challenges.Store.(authstepup.StepUpTokenIssueStore)
+	}
+	if store == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		switch record.OperationID {
+		case "createAuthStepUpChallenge",
+			"startAuthTOTPEnrollment",
+			"confirmAuthTOTPEnrollment",
+			"createAuthTOTPEvidence",
+			"verifyAuthStepUpChallenge":
+		default:
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          requestID,
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r),
+			Operation:          record.OperationID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actorID := strings.TrimSpace(context.ActorID)
+		actor := authz.Actor{
+			ID: actorID, Type: string(context.ActorType), TenantID: tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		if tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		switch record.OperationID {
+		case "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
+			if context.ActorType != authstepup.ActorTypeCustomer &&
+				context.ActorType != authstepup.ActorTypeTenantMember {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		default:
+			if context.ActorType != authstepup.ActorTypeTenantMember {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		}
+		object := authz.Object{
+			ID: record.OperationID, Type: record.ObjectPredicate, TenantID: tenantID,
+			OwnerActorID: actorID, Exists: true,
+		}
+		switch record.OperationID {
+		case "startAuthTOTPEnrollment", "confirmAuthTOTPEnrollment":
+			if authz.RequireCapability(actor, record.Capability) != nil {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		case "createAuthStepUpChallenge":
+			actionKey := requestJSONFields(r, "action_key")["action_key"]
+			action, decision, err := challenges.Registry.LookupStepUpAction(r.Context(), actionKey)
+			if err != nil ||
+				!decision.Allowed ||
+				action.ActionKey != actionKey ||
+				!actor.HasCapability(action.Capability) {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+			actor.Capabilities = append(actor.Capabilities, record.Capability)
+		case "createAuthTOTPEvidence", "verifyAuthStepUpChallenge":
+			challengeID := strings.TrimSpace(chi.URLParam(r, "challenge_id"))
+			challenge, err := store.LoadStepUpChallengeForVerify(r.Context(), authstepup.StepUpChallengeVerifyLookup{
+				TenantID: tenantID, ChallengeID: challengeID, RequestID: requestID, ActorID: actorID,
+			})
+			if err != nil ||
+				challenge.ID != challengeID ||
+				challenge.TenantID != tenantID ||
+				challenge.ActorID != actorID {
+				return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
+			}
+			action, decision, err := challenges.Registry.LookupStepUpAction(r.Context(), challenge.ActionKey)
+			if err != nil ||
+				!decision.Allowed ||
+				action.ActionKey != challenge.ActionKey ||
+				action.Capability != challenge.Capability ||
+				!actor.HasCapability(action.Capability) {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+			object.ID = challenge.ID
+			object.OwnerActorID = challenge.ActorID
+			actor.Capabilities = append(actor.Capabilities, record.Capability)
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object:         object,
+			AuthContext:    context,
+			ActorTenantIDs: []string{tenantID},
+		}, nil
+	}
+}
+
+func newProductionResourceTargetSourceMux(
+	fallback authstepup.ResourceTargetSource,
+	commercial authstepup.ResourceTargetSource,
+	mappingProfiles authstepup.ResourceTargetSource,
+	catalogImports authstepup.ResourceTargetSource,
+) (authstepup.ResourceTargetSource, error) {
+	return authstepup.NewResourceTargetSourceMux(
+		fallback,
+		map[string]authstepup.ResourceTargetSource{
+			authstepup.CommercialConfigurationTargetType: commercial,
+			mapping.MappingProfileTargetType:             mappingProfiles,
+			"catalog_import_run":                         catalogImports,
+		},
+	)
 }
 
 func newProductionIdempotencyStore(config runtimeConfig) idempotency.Store {
@@ -1670,6 +2578,33 @@ type productionStepUpChallengeRiskChecker struct {
 
 type productionStepUpPhoneRiskSource interface {
 	LookupActorPhoneRisk(context.Context, authstepup.StepUpChallengeRiskInput) (authstepup.PhoneRisk, bool, error)
+}
+
+type developmentDemoStepUpPhoneRiskSource struct {
+	Base productionStepUpPhoneRiskSource
+}
+
+func (s developmentDemoStepUpPhoneRiskSource) LookupActorPhoneRisk(
+	ctx context.Context,
+	input authstepup.StepUpChallengeRiskInput,
+) (authstepup.PhoneRisk, bool, error) {
+	if s.Base == nil {
+		return authstepup.PhoneRisk{}, false, errors.New("demo step-up phone risk source unavailable")
+	}
+	risk, found, err := s.Base.LookupActorPhoneRisk(ctx, input)
+	if err != nil || !found {
+		return risk, found, err
+	}
+	if len(risk.PhoneHMAC) == sha256.Size &&
+		risk.State == authstepup.PhoneRiskStateProviderUnknown &&
+		risk.Source == "" &&
+		len(risk.Reasons) == 0 &&
+		risk.EffectiveUntil.IsZero() {
+		risk.State = authstepup.PhoneRiskStateClear
+		risk.Reasons = []string{"none"}
+		risk.Source = authstepup.PhoneRiskSourceManual
+	}
+	return risk, true, nil
 }
 
 type productionStepUpPhoneRiskStore struct {
@@ -1950,6 +2885,69 @@ type productionStepUpTargetDB interface {
 
 type productionStepUpTargetSource struct {
 	DB productionStepUpTargetDB
+}
+
+type productionCatalogImportResourceTargetSource struct {
+	DB productionStepUpTargetDB
+}
+
+func (s productionCatalogImportResourceTargetSource) LoadStepUpResourceTarget(
+	ctx context.Context,
+	targetType string,
+	targetID string,
+) (authstepup.ResourceTarget, error) {
+	targetType = strings.TrimSpace(targetType)
+	targetID = strings.TrimSpace(targetID)
+	if targetType != "catalog_import_run" {
+		return authstepup.ResourceTarget{}, nil
+	}
+	if s.DB == nil {
+		return authstepup.ResourceTarget{}, errors.New("catalog import target source unavailable")
+	}
+	parsedID, err := uuid.Parse(targetID)
+	if err != nil || parsedID == uuid.Nil || parsedID.String() != targetID {
+		return authstepup.ResourceTarget{}, nil
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	for _, tenantID := range resourceAuthorityTenantCandidates(lookup) {
+		var storeID, outletID, state string
+		var version int64
+		err := coredb.WithTenant(ctx, s.DB, coredb.TenantContext{
+			TenantID:           tenantID,
+			CandidateTenantIDs: []string{tenantID},
+			RequestID:          firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+			ActorID:            firstNonEmpty(lookup.ActorID, "service:auth-step-up-target-source"),
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT store_id::text, outlet_id::text, state, version
+				FROM catalog_import_run
+				WHERE tenant_id = $1::uuid
+				  AND import_run_id = $2::uuid
+			`, tenantID, targetID).Scan(&storeID, &outletID, &state, &version)
+		})
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return authstepup.ResourceTarget{}, err
+		}
+		if version <= 0 || !api.IsUUID(storeID) || !api.IsUUID(outletID) {
+			return authstepup.ResourceTarget{}, errors.New("catalog import target facts invalid")
+		}
+		authoritativeVersion := uint64(version)
+		softDeleted := state == string(catalogimport.ImportRunCancelled) ||
+			state == string(catalogimport.ImportRunSuperseded)
+		return authstepup.ResourceTarget{
+			TargetType:           targetType,
+			TargetID:             targetID,
+			TenantID:             tenantID,
+			Scope:                tenantscope.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID},
+			AuthoritativeVersion: &authoritativeVersion,
+			Exists:               !softDeleted,
+			SoftDeleted:          softDeleted,
+		}, nil
+	}
+	return authstepup.ResourceTarget{TargetType: targetType, TargetID: targetID, Exists: false}, nil
 }
 
 func (s productionStepUpTargetSource) LoadStepUpActorTarget(ctx context.Context, actorID string) (authstepup.ActorTarget, error) {
@@ -3336,6 +4334,22 @@ func (c configuredReadinessChecker) Check(context.Context) []api.DependencyStatu
 	return statuses
 }
 
+func (c runtimeDependencyReadinessChecker) Check(ctx context.Context) []api.DependencyStatus {
+	if c.base == nil {
+		return nil
+	}
+	statuses := c.base.Check(ctx)
+	for index := range statuses {
+		detail, failed := c.failures[statuses[index].Name]
+		if !failed {
+			continue
+		}
+		statuses[index].Ready = false
+		statuses[index].Detail = detail
+	}
+	return statuses
+}
+
 const (
 	stepUpJWKSPublicKeysEnv = "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"
 	stepUpSigningKeyEnv     = "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"
@@ -3716,6 +4730,16 @@ func validateRuntimeConfig(config runtimeConfig) error {
 	default:
 		return fmt.Errorf("invalid compatibility telemetry backend %q", config.CompatibilityTelemetryBackend)
 	}
+	switch config.OperatorStepUpMode {
+	case "", operatorStepUpModeTOTP, operatorStepUpModeRecentSession:
+	default:
+		return errors.New("ZAPNA_CORE_OPERATOR_STEP_UP_MODE must be totp or recent_session")
+	}
+	switch config.CatalogApprovalMode {
+	case "", catalogApprovalModeTwoPerson, catalogApprovalModeOwner:
+	default:
+		return errors.New("ZAPNA_CORE_CATALOG_APPROVAL_MODE must be two_person or owner")
+	}
 	if (config.Environment == api.EnvironmentStaging || config.Environment == api.EnvironmentProduction) &&
 		!compatibilityTelemetryBackendProductionSafe(config.CompatibilityTelemetryBackend) {
 		return errors.New("persistent compatibility telemetry backend is required for staging and production")
@@ -3736,6 +4760,111 @@ func validateRuntimeConfig(config runtimeConfig) error {
 		}
 	}
 	return nil
+}
+
+func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
+	if !config.OwnerSignupEnabled {
+		if strings.TrimSpace(config.MSG91OTPAuthKey) != "" ||
+			strings.TrimSpace(config.MSG91OTPWidgetID) != "" ||
+			strings.TrimSpace(config.MSG91OTPBaseURL) != "" ||
+			config.AuthOTPDemoEnabled ||
+			strings.TrimSpace(config.AuthOTPDemoCode) != "" ||
+			len(config.AuthOTPDemoPhoneE164s) != 0 ||
+			strings.TrimSpace(config.OwnerSignupKratosSchemaID) != "" {
+			return errors.New("MSG91 owner-signup configuration requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
+		}
+		return nil
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return errors.New("ZAPNA_DATABASE_URL is required when owner signup is enabled")
+	}
+	if _, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret)); err != nil {
+		return errors.New("ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET must contain at least 32 bytes when owner signup is enabled")
+	}
+	if !config.AuthOTPDemoEnabled &&
+		(strings.TrimSpace(config.AuthOTPDemoCode) != "" || len(config.AuthOTPDemoPhoneE164s) != 0) {
+		return errors.New("demo OTP configuration requires ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED")
+	}
+	if _, err := newRuntimeOTPTransport(config); err != nil {
+		if config.AuthOTPDemoEnabled {
+			return errors.New("development-only demo OTP configuration is invalid")
+		}
+		return errors.New("MSG91 owner-signup OTP configuration is invalid")
+	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		return errors.New("Kratos owner-signup HTTPS configuration is invalid")
+	}
+	if _, err := owneronboarding.NewKratosIdentityProvisioner(
+		owneronboarding.KratosIdentityConfig{
+			AdminURL:   config.KratosAdminURL,
+			AdminToken: config.KratosAdminBearerToken,
+			SchemaID:   config.OwnerSignupKratosSchemaID,
+			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+			Client:     kratosHTTPClient,
+		},
+	); err != nil {
+		return errors.New("Kratos owner-signup identity configuration is invalid")
+	}
+	return nil
+}
+
+func validateRuntimeOTPLoginConfig(config runtimeConfig) error {
+	if !config.OwnerSignupEnabled {
+		return nil
+	}
+	tenantID := strings.TrimSpace(config.CatalogReadTenantID)
+	if tenantID != "" && (!api.IsUUID(tenantID) || tenantID == coredb.PlatformTenantID) {
+		return errors.New("ZAPNA_CORE_CATALOG_READ_TENANT_ID must identify the pilot tenant when OTP login is enabled")
+	}
+	if !catalogReadSessionAuthConfigured(config) {
+		return errors.New("V2-026 session authority configuration is required when OTP login is enabled")
+	}
+	client, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		return errors.New("Kratos OTP login HTTPS configuration is invalid")
+	}
+	if _, err := authstepup.NewKratosWidgetSessionIssuer(authstepup.KratosWidgetSessionConfig{
+		PublicURL:  config.KratosPublicURL,
+		AdminURL:   config.KratosAdminURL,
+		AdminToken: config.KratosAdminBearerToken,
+		SchemaID:   config.OwnerSignupKratosSchemaID,
+		PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+		HTTPClient: client,
+	}); err != nil {
+		return errors.New("Kratos OTP login session configuration is invalid")
+	}
+	return nil
+}
+
+func newKratosRuntimeHTTPClient(config runtimeConfig) (*http.Client, error) {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("default HTTP transport unavailable")
+	}
+	cloned := transport.Clone()
+	cloned.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile := strings.TrimSpace(config.KratosTLSCAFile); caFile != "" {
+		certificate, err := readBoundedRegularFile(caFile, 1024*1024)
+		if err != nil {
+			return nil, errors.New("Kratos TLS CA file unavailable")
+		}
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil {
+			roots = x509.NewCertPool()
+		}
+		if !roots.AppendCertsFromPEM(certificate) {
+			return nil, errors.New("Kratos TLS CA file invalid")
+		}
+		cloned.TLSClientConfig.RootCAs = roots
+	}
+	return &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: cloned,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
 }
 
 func validateRuntimeOperatorImportConfig(config runtimeConfig) error {
@@ -3956,6 +5085,81 @@ func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {
 func sha256Hex(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+const maximumRuntimeFileSecretBytes = 64 * 1024
+
+var runtimeFileSecretKeys = map[string]struct{}{
+	"ZAPNA_CORE_GOOGLE_MAPS_API_KEY":                   {},
+	"ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET":             {},
+	"ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET":            {},
+	"ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET": {},
+	"ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_API_KEY":       {},
+	"ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON":         {},
+	"ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON":              {},
+	"ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET":            {},
+	"ZAPNA_CORE_MSG91_OTP_AUTH_KEY":                    {},
+	"ZAPNA_CORE_AUTH_OTP_DEMO_CODE":                    {},
+	"ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S":             {},
+	"ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN":             {},
+}
+
+func resolveRuntimeFileSecrets(lookup envLookup) (envLookup, error) {
+	resolved := make(map[string]string, len(runtimeFileSecretKeys))
+	for key := range runtimeFileSecretKeys {
+		direct, directConfigured := lookup(key)
+		filePath, fileConfigured := lookup(key + "_FILE")
+		directConfigured = directConfigured && strings.TrimSpace(direct) != ""
+		filePath = strings.TrimSpace(filePath)
+		fileConfigured = fileConfigured && filePath != ""
+		if directConfigured && fileConfigured {
+			return nil, fmt.Errorf("%s and %s_FILE are mutually exclusive", key, key)
+		}
+		if !fileConfigured {
+			continue
+		}
+		value, err := readBoundedRegularFile(filePath, maximumRuntimeFileSecretBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s_FILE is unavailable or invalid", key)
+		}
+		value = bytes.TrimSuffix(value, []byte("\n"))
+		value = bytes.TrimSuffix(value, []byte("\r"))
+		if len(bytes.TrimSpace(value)) == 0 || bytes.IndexByte(value, 0) >= 0 {
+			return nil, fmt.Errorf("%s_FILE is empty or invalid", key)
+		}
+		resolved[key] = string(value)
+	}
+	return func(key string) (string, bool) {
+		if value, ok := resolved[key]; ok {
+			return value, true
+		}
+		return lookup(key)
+	}, nil
+}
+
+func readBoundedRegularFile(path string, maximumBytes int64) ([]byte, error) {
+	if !filepath.IsAbs(path) || maximumBytes <= 0 {
+		return nil, errors.New("absolute bounded file path required")
+	}
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 ||
+		before.Size() < 1 || before.Size() > maximumBytes {
+		return nil, errors.New("regular bounded file required")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	value, err := io.ReadAll(io.LimitReader(file, maximumBytes+1))
+	if err != nil || int64(len(value)) > maximumBytes {
+		return nil, errors.New("bounded file read failed")
+	}
+	after, err := file.Stat()
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		return nil, errors.New("file identity changed")
+	}
+	return value, nil
 }
 
 func stringFromEnv(lookup envLookup, key string, fallback string) string {

@@ -50,6 +50,11 @@
 - [ ] Independently review the exact V2-024 Plan 12 Task 1 foundation commit
   before any V2-024 OpenAPI, generated-client, package, or runtime integration
   consumes it.
+- [ ] Execute
+  `V2-050-13-catalog-route-registry-connection.md` as the bounded follow-up to
+  register the four already-implemented V2-024 catalog route records that
+  fail-closed startup reconciliation found missing. This is a registry
+  projection only and does not enable the deferred V2-024 public cutover.
 
 ## Parallel Agent Split
 
@@ -132,6 +137,7 @@
 | Named non-emergency classification exception for the atomic V2-033 `import_kind` required-response addition, synthetic pre-change authority, and executable old-client parsing proof | `V2-050-09-v2-033-required-response-exception.md` |
 | Independent forensic and source-authority review of the V2-033 required-response exception before V2-033 Plan 28 | `V2-050-10-v2-033-required-response-exception-review.md` |
 | Literal V2-024 13-record catalog response exception and two-member controlled internal publish request migration foundation | `../V2-024/V2-024-12-catalog-kind-primary-image-v2-050-integration.md` Task 1 |
+| Four-row registry projection for already-implemented V2-024 catalog HTTP records, without public cutover enablement | `V2-050-13-catalog-route-registry-connection.md` |
 
 ## Final Verification For V2-050 Plan Set
 

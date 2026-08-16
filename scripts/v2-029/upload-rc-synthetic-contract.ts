@@ -19,6 +19,7 @@ export const uploadRCSyntheticSecretFiles = {
   upload_storage_ref_keyring: "upload_storage_ref_keyring.json",
   postgres_password: "postgres_password",
   postgres_app_password: "postgres_app_password",
+  kratos_database_password: "kratos_database_password",
   postgres_migrator_password: "postgres_migrator_password",
   candidate_sha: "candidate_sha",
   release_id: "release_id",
@@ -28,6 +29,17 @@ export const uploadRCSyntheticSecretFiles = {
   nginx_public_tls_key: "nginx_public_tls_key.pem",
   nginx_origin_client_cert: "nginx_origin_client_tls_cert.pem",
   nginx_origin_client_key: "nginx_origin_client_tls_key.pem",
+  kratos_cookie_secret: "kratos_cookie_secret",
+  kratos_cipher_secret: "kratos_cipher_secret",
+  msg91_auth_key: "msg91_auth_key",
+  kratos_tls_cert: "kratos_tls_cert.pem",
+  kratos_tls_key: "kratos_tls_key.pem",
+  core_google_maps_api_key: "core_google_maps_api_key",
+  core_catalog_read_cursor_secret: "core_catalog_read_cursor_secret",
+  core_auth_reference_hmac_secret: "core_auth_reference_hmac_secret",
+  core_step_up_jwks_public_keys: "core_step_up_jwks_public_keys.json",
+  core_step_up_signing_key: "core_step_up_signing_key.json",
+  core_kratos_admin_bearer_token: "core_kratos_admin_bearer_token",
 } as const;
 
 export const uploadRCSyntheticGeneratedFiles = [
@@ -41,6 +53,34 @@ export const uploadRCSyntheticAuthorityFiles = {
   merged: "synthetic-compose-merged.snapshot.json",
   manifest: "synthetic-compose-authority.json",
 } as const;
+
+export const uploadRCSyntheticNetworkNames = [
+  "data",
+  "migration-control",
+  "storage-client",
+  "storage-origin",
+  "kms",
+  "storage-bootstrap",
+  "signature-update",
+  "edge",
+  "variant-origin",
+  "auth",
+  "egress",
+] as const;
+
+export function syntheticNetworkSubnetEnvironment(root: string): Record<string, string> {
+  const digest = createHash("sha256").update(resolve(root)).digest();
+  const secondOctet = 192 + (digest[0] % 64);
+  const thirdOctet = digest[1];
+  return Object.fromEntries(uploadRCSyntheticNetworkNames.map((name, index) => [
+    syntheticNetworkSubnetVariable(name),
+    `10.${secondOctet}.${thirdOctet}.${index * 16}/28`,
+  ]));
+}
+
+export function syntheticNetworkSubnetVariable(name: typeof uploadRCSyntheticNetworkNames[number]): string {
+  return `ZAPNA_V2_029_SYNTHETIC_${name.replaceAll("-", "_").toUpperCase()}_SUBNET`;
+}
 
 export function generateSyntheticInstanceID(): string {
   return `syn-${randomBytes(16).toString("hex")}`;

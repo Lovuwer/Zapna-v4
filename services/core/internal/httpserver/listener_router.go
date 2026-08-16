@@ -30,6 +30,10 @@ func (r *listenerRouter) Post(pattern string, handler http.HandlerFunc) {
 	r.register(http.MethodPost, pattern, handler)
 }
 
+func (r *listenerRouter) Put(pattern string, handler http.HandlerFunc) {
+	r.register(http.MethodPut, pattern, handler)
+}
+
 func (r *listenerRouter) Patch(pattern string, handler http.HandlerFunc) {
 	r.register(http.MethodPatch, pattern, handler)
 }

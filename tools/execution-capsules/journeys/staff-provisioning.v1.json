@@ -1,0 +1,148 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "staff-provisioning",
+  "summary": "Proves a private audited pilot command can provision real picker and rider identities that authenticate, enroll their own devices, and receive exact tenant-scoped fulfilment capabilities without manual database mutation.",
+  "current_specs": [
+    "docs/specs/V2-013-operator-dashboard-base.md",
+    "docs/specs/V2-015-rider-expo-app-location-assignment-otp-and-battery-safe-delivery.md",
+    "docs/specs/V2-016-picker-expo-app-device-pairing-picking-substitution-and-handoff.md",
+    "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+    "docs/specs/V2-028-express-delivery-and-scheduled-delivery.md"
+  ],
+  "boundary_groups": [
+    "app:picker-app",
+    "app:rider-app",
+    "core:authstepup",
+    "core:db",
+    "core:httpserver",
+    "core:staffprovisioning",
+    "deployment:pilot-staff-command",
+    "runtime:kratos",
+    "runtime:msg91"
+  ],
+  "capabilities": [
+    {
+      "id": "staff.phase1-provisioning",
+      "module_id": "core.staff-provisioning"
+    },
+    {
+      "id": "auth.identity-session",
+      "module_id": "core.auth-step-up"
+    },
+    {
+      "id": "auth.capability-context",
+      "module_id": "core.auth-step-up"
+    }
+  ],
+  "entry_condition": "One authenticated initial owner, tenant, store, and sole outlet are bound to the candidate; sanitized picker and rider phone references are not yet provisioned.",
+  "terminal_condition": "The owner-created picker and rider each complete real OTP authentication and device enrollment, and their session contexts return the same tenant with only the exact surface capability sets.",
+  "terminal_identifier_fields": [
+    "tenant_id",
+    "outlet_id",
+    "picker_actor_id",
+    "rider_actor_id"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "tenant_id",
+      "stages": [
+        "staff-provisioned",
+        "picker-session",
+        "rider-session"
+      ]
+    },
+    {
+      "field": "outlet_id",
+      "stages": [
+        "staff-provisioned",
+        "picker-session",
+        "rider-session"
+      ]
+    },
+    {
+      "field": "picker_actor_id",
+      "stages": [
+        "staff-provisioned",
+        "picker-session"
+      ]
+    },
+    {
+      "field": "rider_actor_id",
+      "stages": [
+        "staff-provisioned",
+        "rider-session"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "staff-provisioned",
+      "producer": {
+        "module_id": "deployment.pilot-staff-command",
+        "output": "deployment-supplied picker and rider names, normalized phones, and fixed Phase 1 roles"
+      },
+      "consumer": {
+        "module_id": "core.staff-provisioning",
+        "input": "owner-authorized idempotent identity and exact capability creation"
+      },
+      "transport": "private audited pilot provisioning command and Kratos admin identity adapter",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "rider_actor_id",
+        "state"
+      ],
+      "required_state": "deployment authority targets the existing sole pilot outlet and each normalized phone is unassigned or an exact replay",
+      "auth_target_version_retry": "deployment service authority, tenant/outlet scope, stable idempotency key, and role are explicit",
+      "success_probe": "server-issued actor identifiers and inactive-to-active Kratos identities are durably bound to one outlet with exact role capability sets",
+      "stable_failure": "phone conflict, role rejection, cross-tenant scope, identity-provider failure, or database rollback is safe and attributable"
+    },
+    {
+      "id": "picker-session",
+      "producer": {
+        "module_id": "apps.picker-app",
+        "output": "real picker MSG91 OTP session and picker_app device proof"
+      },
+      "consumer": {
+        "module_id": "core.auth-step-up",
+        "input": "Kratos picker identity resolved to the provisioned actor, tenant, and exact picker capabilities"
+      },
+      "transport": "native Kratos code login, device-bind, and session-context generated clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "device_binding_id",
+        "state"
+      ],
+      "required_state": "picker identity and assignment are active for the same tenant and outlet",
+      "auth_target_version_retry": "OTP purpose, picker_app surface, device secret, and session evidence are bound; no owner/operator capability is inferred",
+      "success_probe": "session context returns the server-issued picker actor and exact picker read/claim/update/pack leaves",
+      "stable_failure": "wrong phone, inactive assignment, wrong surface, missing capability, or proof mismatch fails closed"
+    },
+    {
+      "id": "rider-session",
+      "producer": {
+        "module_id": "apps.rider-app",
+        "output": "real rider MSG91 OTP session and rider_app device proof"
+      },
+      "consumer": {
+        "module_id": "core.auth-step-up",
+        "input": "Kratos rider identity resolved to the provisioned actor, tenant, and exact rider capabilities"
+      },
+      "transport": "native Kratos code login, device-bind, and session-context generated clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "rider_actor_id",
+        "device_binding_id",
+        "state"
+      ],
+      "required_state": "rider identity and assignment are active for the same tenant and outlet",
+      "auth_target_version_retry": "OTP purpose, rider_app surface, device secret, and session evidence are bound; no owner/operator capability is inferred",
+      "success_probe": "session context returns the server-issued rider actor and exact rider read/claim/pickup/COD/deliver/fail leaves",
+      "stable_failure": "wrong phone, inactive assignment, wrong surface, missing capability, or proof mismatch fails closed"
+    }
+  ]
+}

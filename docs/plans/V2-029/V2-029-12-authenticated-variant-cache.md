@@ -92,9 +92,9 @@ response headers. It does not own shared caching for the current candidate.
 - [x] Use `using-git-worktrees`, `test-driven-development`,
   `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`,
   `verification-before-completion`, and `requesting-code-review`.
-- [x] Apply `docs/agent-guides/model-orchestration.md` and
-  `zapna-slice-review-verdict`; Luna reviews storage/RLS/TLS/failure behavior and
-  Terra adjudicates module/interface/source authority.
+- [x] Run `pnpm repo:context` and apply its emitted high-risk review route plus
+  `zapna-slice-review-verdict` for storage, RLS, TLS, failure behavior, and
+  source authority.
 
 ## Tasks
 

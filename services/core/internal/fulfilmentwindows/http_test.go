@@ -465,6 +465,19 @@ func TestHTTPHandlersUseOnlyAuthorizerDerivedScopeActorAndReadGuards(t *testing.
 			invoke:   func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) { h.ListCustomerFulfilmentWindows(w, r) },
 			wantCode: "fulfilment_window.pickup_disabled",
 		},
+		{
+			name: "pickup configuration disabled",
+			request: httptest.NewRequest(
+				http.MethodPost,
+				"/v1/operator/fulfilment-window-templates",
+				strings.NewReader(strings.Replace(validTemplateJSON(), `"delivery"`, `"pickup"`, 1)),
+			),
+			mutate: func(f *AuthorizedRequest) { f.Guards.PickupEnabled = false },
+			invoke: func(h HTTPHandlers, w http.ResponseWriter, r *http.Request) {
+				h.CreateOperatorFulfilmentWindowTemplate(w, r)
+			},
+			wantCode: "fulfilment_window.pickup_disabled",
+		},
 	}
 
 	for _, tt := range tests {

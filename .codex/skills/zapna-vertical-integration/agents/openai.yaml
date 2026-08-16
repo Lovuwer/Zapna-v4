@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zapna Vertical Integration"
+  short_description: "Prove cross-spec Zapna journeys end to end"
+  default_prompt: "Use $zapna-vertical-integration to prove this multi-module Zapna workflow as one candidate-bound vertical slice."

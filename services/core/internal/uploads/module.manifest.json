@@ -1,0 +1,51 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.uploads",
+  "path": "services/core/internal/uploads",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Storage",
+  "summary": "Upload lifecycle, content validation, malware scanning, storage references, readiness, and safe recovery.",
+  "aliases": [
+    "upload service",
+    "file storage",
+    "S3 upload",
+    "stock sheet upload",
+    "content detection"
+  ],
+  "capabilities": [
+    {
+      "id": "storage.upload",
+      "scope": "Zapna private uploads",
+      "ownership": "exclusive"
+    },
+    {
+      "id": "storage.upload-safety",
+      "scope": "validation, scanning, and safe references",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "catalog import approval",
+    "public image delivery"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/uploads/store.go",
+      "symbol": "NewUploadService"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/uploads/content_detection_test.go",
+    "symbol": "TestUploadContentDetectionAcceptsExactSupportedContainers"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-029-upload-service.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/uploads -run '^TestUploadContentDetectionAcceptsExactSupportedContainers$'"
+  ]
+}

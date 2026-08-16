@@ -100,6 +100,25 @@ func TestProofSendDecisionRequiresRateLimitAndApprovedSMSDispatchGate(t *testing
 	}
 }
 
+func TestProofSendDecisionAcceptsConfiguredMSG91WidgetWithoutDLTTemplate(t *testing.T) {
+	decision := EvaluateProofSendPolicy(ProofSendRequest{
+		Purpose:   ProofPurposeLogin,
+		RiskState: PhoneRiskStateClear,
+		Now:       time.Date(2026, 8, 13, 1, 0, 0, 0, time.UTC),
+		RateLimit: allowedProofSendGate(),
+		SMSDispatch: IndiaSMSDispatchGate{
+			Allowed:  true,
+			WidgetID: "36686c6c4459313537383035",
+		},
+	}, ProviderHealth{Available: true})
+
+	if !decision.ProviderDispatchAllowed ||
+		decision.Status != ProofSendStatusQueued ||
+		decision.Channel != ProofChannelSMS {
+		t.Fatalf("widget dispatch decision = %#v, want queued SMS", decision)
+	}
+}
+
 func TestProofSendDecisionDoesNotStoreRawProviderPayload(t *testing.T) {
 	digest := bytes.Repeat([]byte{0x42}, sha256.Size)
 	decision, err := NewProofSendDecisionRecord(ProofSendDecisionInput{

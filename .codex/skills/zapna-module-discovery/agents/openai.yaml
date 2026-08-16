@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zapna Module Discovery"
+  short_description: "Find existing Zapna capability owners first"
+  default_prompt: "Use $zapna-module-discovery to identify existing module owners and prepare a reuse decision for this task."

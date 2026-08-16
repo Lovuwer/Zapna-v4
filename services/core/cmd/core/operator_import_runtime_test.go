@@ -133,6 +133,9 @@ func TestOperatorImportPublicResolverChecksCapabilityBeforeAuthoritativeOutlet(t
 	if reader.calls != 1 || security.Object.StoreID != storeID || security.Object.OutletID != outletID {
 		t.Fatalf("security = %#v, authority calls = %d", security, reader.calls)
 	}
+	if session.request.ClientSurface != authstepup.OperatorWebClientSurface {
+		t.Fatalf("route auth client surface = %q, want %q", session.request.ClientSurface, authstepup.OperatorWebClientSurface)
+	}
 	reader.snapshot = commercialconfig.CurrentSnapshot{}
 	if _, err := resolver(request, record); err == nil || err.Error() != "object.not_found" {
 		t.Fatalf("missing outlet error = %v, want concealed not found", err)
@@ -219,5 +222,20 @@ func TestOperatorImportRuntimeEnableDoesNotEnableCatalogMutationGuards(t *testin
 		if decision.Allowed || decision.Reason != catalogimport.GuardReasonDisabled {
 			t.Fatalf("%s guard decision = %#v, want explicit default-off denial", action, decision)
 		}
+	}
+}
+
+func TestOperatorImportCatalogApprovalPolicyIsExplicit(t *testing.T) {
+	strict := operatorImportCatalogApprovalPolicy(runtimeConfig{
+		CatalogApprovalMode: catalogApprovalModeTwoPerson,
+	})
+	if strict.AllowCreatorApproval {
+		t.Fatal("two-person catalog approval allowed the import creator")
+	}
+	owner := operatorImportCatalogApprovalPolicy(runtimeConfig{
+		CatalogApprovalMode: catalogApprovalModeOwner,
+	})
+	if !owner.AllowCreatorApproval {
+		t.Fatal("owner catalog approval did not allow the import creator")
 	}
 }

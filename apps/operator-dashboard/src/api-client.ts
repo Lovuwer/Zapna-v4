@@ -20,13 +20,29 @@ export type OperatorApiResult<T> =
   | Readonly<{ ok: true; data: T; status: number }>
   | Readonly<{ ok: false; error: OperatorApiError; status?: number }>;
 
+export type OperatorFulfilmentWindowTemplate =
+  components["schemas"]["OperatorFulfilmentWindowTemplateResponse"];
+
+export type OperatorFulfilmentWindowTemplateCreateRequest =
+  components["schemas"]["OperatorFulfilmentWindowTemplateCreateRequest"];
+
 export type OperatorDashboardApiClient = Readonly<{
   generated: ZapnaApiClient;
+  enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
-  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
-  finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
-  readUploadMetadata(input: { uploadId: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
-  cancelUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
+  readOperatorStoreSettings(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
+  updateOperatorStoreSettings(input: { body: components["schemas"]["OperatorStoreSettingsUpdateRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
+  readOutletServiceability(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorServiceabilityPolicyResponse"]>>;
+  listOperatorFulfilmentWindowTemplates(input: { scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<Readonly<{ items: OperatorFulfilmentWindowTemplate[]; next_cursor?: string }>>>;
+  createOperatorFulfilmentWindowTemplate(input: { scope: OperatorScope; body: OperatorFulfilmentWindowTemplateCreateRequest; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<OperatorFulfilmentWindowTemplate>>;
+  listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
+  listOperatorCatalog(input: { pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorCatalogResponse"]>>;
+  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet" | "product_image"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
+  finalizeUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  readUploadMetadata(input: { uploadId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  cancelUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  attachCatalogPrimaryImage(input: { listingId: string; imageUploadId: string; expectedListingVersion: number; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogPrimaryImageResponse"]>>;
   createParseRun(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
   readParseRun(input: { parseRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunSummary"]>>;
   listParseRows(input: { parseRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunRowsData"]>>;
@@ -50,6 +66,7 @@ export type OperatorDashboardApiClient = Readonly<{
   readPublishedImportConfirmation(input: { importRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogPublishedImportConfirmationResponse"]>>;
   readCurrentCommercialConfiguration(input: { scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CommercialConfigurationCurrentResponse"]>>;
   activateCommercialConfiguration(input: { body: components["schemas"]["ActivateCommercialConfigurationRequest"]; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CommercialConfigurationActivationResponse"]>>;
+  configureOutletServiceability(input: { body: components["schemas"]["OperatorServiceabilityPolicyConfigureRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorServiceabilityPolicyResponse"]>>;
   createAuthStepUpChallenge(input: { actionKey: string; targetType: string; targetId: string; caseId: string | null; expectedVersion?: number; deviceBindingProof: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthStepUpChallengeCreateResponse"]>>;
   verifyAuthStepUpChallenge(input: { challengeId: string; nonce: string; proofMethod: string; proofEvidenceRef: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthStepUpChallengeVerifyResponse"]>>;
 }>;
@@ -73,19 +90,18 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     authToken: input.authMode === "bearer" ? input.authToken : undefined,
     fetch: async (request) => {
       if (new URL(request.url).origin !== approvedOrigin) throw new Error("unapproved_api_origin");
-      let securedRequest = request;
+      const headers = new Headers(request.headers);
+      headers.set("X-Zapna-Client-Surface", "operator_web");
       if (requiresDeviceBindingHeader(request)) {
         if (!input.deviceBindingProof) throw new Error("device_binding_proof_source_missing");
         const proof = await input.deviceBindingProof(request.signal);
         if (typeof proof !== "string" || proof.trim() === "") throw new Error("device_binding_proof_unavailable");
-        const headers = new Headers(request.headers);
         headers.set("X-Device-Binding-Proof", proof.trim());
-        securedRequest = new Request(request, { headers });
       }
       const credentials = input.authMode === "cookie"
         ? (new URL(request.url).origin === approvedOrigin ? "include" : "omit")
         : "omit";
-      return fetchImpl(new Request(securedRequest, { credentials }));
+      return fetchImpl(new Request(request, { credentials, headers }));
     }
   };
   const generated = createZapnaApiClient(configured);
@@ -125,30 +141,128 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     body: { client_surface: "operator_web", device_binding_proof: input.deviceBindingProof },
     signal: input.signal
   }));
+  client.enrollAuthDeviceBinding = (input) => read(generated.POST("/v1/auth/session/device-bind", {
+    params: { header: idempotencyHeaders(input.idempotencyKey) },
+    body: {
+      client_surface: "operator_web",
+      device_binding_id: input.deviceBindingId,
+      device_binding_secret: input.deviceBindingSecret,
+      app_version: "operator-dashboard-0.0.0",
+      runtime_version: "browser"
+    },
+    signal: input.signal
+  }));
+  client.readOperatorWorkspace = (input) => read(generated.GET("/v1/operator/workspace", {
+    // The generated signature models the required wire header. The guarded
+    // fetch boundary above replaces this sentinel with a fresh transient proof.
+    params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
+    signal: input.signal
+  }));
+  client.readOperatorStoreSettings = (input) => read(generated.GET("/v1/operator/store-settings", {
+    params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
+    signal: input.signal
+  }));
+  client.updateOperatorStoreSettings = (input) => read(generated.PUT("/v1/operator/store-settings", {
+    params: {
+      header: {
+        "X-Device-Binding-Proof": "transport-managed",
+        ...idempotencyHeaders(input.idempotencyKey)
+      }
+    },
+    body: input.body,
+    signal: input.signal
+  }));
+  client.listOperatorFulfilmentWindowTemplates = (input) => read(
+    generated.GET("/v1/operator/fulfilment-window-templates", {
+      params: {
+        header: scopeHeaders(input.scope),
+        query: {
+          limit: input.pageSize,
+          ...(input.cursor ? { cursor: input.cursor } : {})
+        }
+      },
+      signal: input.signal
+    })
+  );
+  client.createOperatorFulfilmentWindowTemplate = async (input) => {
+    const result = await read<{ template: OperatorFulfilmentWindowTemplate }>(
+      generated.POST("/v1/operator/fulfilment-window-templates", {
+        params: {
+          header: {
+            ...scopeHeaders(input.scope),
+            ...idempotencyHeaders(input.idempotencyKey)
+          }
+        },
+        body: input.body,
+        signal: input.signal
+      })
+    );
+    return result.ok
+      ? { ok: true, data: result.data.template, status: result.status }
+      : result;
+  };
+  client.listOperatorOrders = (input) => read(generated.GET("/v1/operator/orders", {
+    signal: input.signal
+  }));
+  client.listOperatorCatalog = (input) => read(generated.GET("/v1/operator/catalog/listings", {
+    params: { query: { limit: input.pageSize, ...(input.cursor ? { after_listing_id: input.cursor } : {}) } },
+    signal: input.signal
+  }));
   client.createUpload = (input) => {
+    const sha256 = uploadRequestSha256(input.sha256);
+    if (!sha256) {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: "request.validation_failed",
+          title: "The upload checksum is invalid.",
+          retryable: false
+        }
+      });
+    }
     if (input.kind === "fresh_produce_sheet") {
-      if (!input.scope) return Promise.resolve({ ok: false, error: { code: "scope_required", title: "A store and outlet scope is required.", retryable: false } });
       return read(generated.POST("/v1/uploads/fresh-produce-sheets", {
         params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
-        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
+        signal: input.signal
+      }));
+    }
+    if (input.kind === "product_image") {
+      return read(generated.POST("/v1/uploads/product-images", {
+        params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
+        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
         signal: input.signal
       }));
     }
     return read(generated.POST("/v1/uploads/stock-sheets", {
-      params: { header: idempotencyHeaders(input.idempotencyKey) },
-      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+      params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
+      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
       signal: input.signal
     }));
   };
   client.finalizeUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/finalize", {
-    params: { path: { upload_id: input.uploadId }, header: idempotencyHeaders(input.idempotencyKey) },
+    params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
     body: {}, signal: input.signal
   }));
   client.readUploadMetadata = (input) => read(generated.GET("/v1/uploads/{upload_id}", {
-    params: { path: { upload_id: input.uploadId }, ...(input.scope ? { header: scopeHeaders(input.scope) } : {}) }, signal: input.signal
+    params: { path: { upload_id: input.uploadId }, header: scopeHeaders(input.scope) }, signal: input.signal
   }));
   client.cancelUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/cancel", {
-    params: { path: { upload_id: input.uploadId }, header: idempotencyHeaders(input.idempotencyKey) }, body: {}, signal: input.signal
+    params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: {}, signal: input.signal
+  }));
+  client.attachCatalogPrimaryImage = (input) => read(generated.POST("/v1/operator/catalog/listings/{listing_id}/primary-image", {
+    params: {
+      path: { listing_id: input.listingId },
+      header: idempotencyHeaders(input.idempotencyKey)
+    },
+    body: {
+      store_id: input.scope.storeId,
+      outlet_id: input.scope.outletId,
+      listing_id: input.listingId,
+      image_upload_id: input.imageUploadId,
+      expected_listing_version: input.expectedListingVersion
+    },
+    signal: input.signal
   }));
   client.createParseRun = (input) => read(generated.POST("/v1/imports/parse-runs", {
     params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
@@ -193,8 +307,23 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readPublishedImportConfirmation = (input) => read(generated.GET("/v1/operator/imports/{import_run_id}/published-confirmation", { params: { path: { import_run_id: input.importRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.readCurrentCommercialConfiguration = (input) => read(generated.GET("/v1/operator/commercial-configuration", { params: { header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.activateCommercialConfiguration = (input) => read(generated.POST("/v1/operator/commercial-configuration/activations", { params: { header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));
+  client.readOutletServiceability = (input) => read(generated.GET("/v1/operator/serviceability/policy", {
+    signal: input.signal
+  }));
+  client.configureOutletServiceability = (input) => read(generated.PUT("/v1/operator/serviceability/policy", {
+    params: { header: idempotencyHeaders(input.idempotencyKey) },
+    body: input.body,
+    signal: input.signal
+  }));
   client.createAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges", { params: { header: idempotencyHeaders(input.idempotencyKey) }, body: { action_key: input.actionKey, target_type: input.targetType, target_id: input.targetId, case_id: input.caseId, ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }), device_binding_proof: input.deviceBindingProof }, signal: input.signal }));
-  client.verifyAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges/{challenge_id}/verify", { params: { path: { challenge_id: input.challengeId }, header: idempotencyHeaders(input.idempotencyKey) }, body: { challenge_nonce: input.nonce, proof_method: input.proofMethod, proof_evidence_ref: input.proofEvidenceRef }, signal: input.signal }));
+  client.verifyAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges/{challenge_id}/verify", {
+    params: {
+      path: { challenge_id: input.challengeId },
+      header: idempotencyHeaders(input.idempotencyKey)
+    },
+    body: { challenge_nonce: input.nonce, proof_method: input.proofMethod, proof_evidence_ref: input.proofEvidenceRef },
+    signal: input.signal
+  }));
   return client as unknown as OperatorDashboardApiClient;
 }
 
@@ -220,5 +349,11 @@ function isAbortError(error: unknown): boolean {
 
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
-  return !path.startsWith("/v1/auth/");
+  return !path.startsWith("/v1/auth/") ||
+    (path.startsWith("/v1/auth/step-up/challenges/") && path.endsWith("/verify"));
+}
+
+function uploadRequestSha256(value: string): string | null {
+  const match = /^sha256:([0-9a-f]{64})$/.exec(value);
+  return match?.[1] ?? (/^[0-9a-f]{64}$/.test(value) ? value : null);
 }

@@ -99,6 +99,7 @@ case "$action" in
   verify-runtime)
     runtime_token=$(read_secret)
     export BAO_TOKEN=$runtime_token
+    bao read -format=json transit/keys/zapna-v2-029-upload >/dev/null
     exec bao write -format=json transit/encrypt/zapna-v2-029-upload plaintext=Y2FwYWJpbGl0eS1wcm9iZQ==
     ;;
   revoke-accessor)

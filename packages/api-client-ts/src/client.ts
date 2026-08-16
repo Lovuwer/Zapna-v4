@@ -142,6 +142,7 @@ export interface ZapnaApiClientOptions {
   fetch?: (input: Request) => Promise<Response>;
   headers?: HeadersInit;
   authToken?: () => Promise<string | null>;
+  deviceBindingProof?: () => Promise<string | null>;
   mobileHeaders?: ZapnaMobileHeaders | (() => ZapnaMobileHeaders | undefined);
   versionPolicyState?: () => ZapnaMobileVersionPolicyState | null | undefined;
   onMetadata?: (metadata: ZapnaApiResponseMetadata) => void;
@@ -151,14 +152,20 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
   const options = typeof baseUrlOrOptions === "string" ? { baseUrl: baseUrlOrOptions } : baseUrlOrOptions;
   const fetchImpl = options.fetch ?? ((request: Request) => globalThis.fetch(request));
   const metadataFetch = async (request: Request): Promise<Response> => {
-    const authToken = options.authToken
-      ? await settleWithAbort(options.authToken(), request.signal)
-      : undefined;
+    const [authToken, deviceBindingProof] = await Promise.all([
+      options.authToken
+        ? settleWithAbort(options.authToken(), request.signal)
+        : Promise.resolve(undefined),
+      options.deviceBindingProof
+        ? settleWithAbort(options.deviceBindingProof(), request.signal)
+        : Promise.resolve(undefined)
+    ]);
     const outbound = withDefaultHeaders(
       request,
       options.headers,
       resolveMobileHeaders(options.mobileHeaders),
-      authToken
+      authToken,
+      deviceBindingProof
     );
     const policyState = options.versionPolicyState?.() ?? null;
     if (policyState && isProtectedStorefrontRequest(outbound) && !policyState.protectedCallsAllowed) {
@@ -175,11 +182,11 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
 
 function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+    return Promise.reject(requestAbortError(signal.reason));
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () =>
-      reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+      reject(requestAbortError(signal.reason));
     signal.addEventListener("abort", onAbort, { once: true });
     pending.then(
       (value) => {
@@ -192,6 +199,13 @@ function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T
       }
     );
   });
+}
+
+export function requestAbortError(reason?: unknown): unknown {
+  if (reason !== undefined) return reason;
+  const error = new Error("Request aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export async function logoutZapnaSession(
@@ -490,8 +504,14 @@ function resolveMobileHeaders(mobileHeaders?: ZapnaMobileHeaders | (() => ZapnaM
   return mobileHeaders;
 }
 
-function withDefaultHeaders(request: Request, headers?: HeadersInit, mobileHeaders?: ZapnaMobileHeaders, authToken?: string | null): Request {
-  if (!headers && !mobileHeaders && authToken === undefined) return request;
+function withDefaultHeaders(
+  request: Request,
+  headers?: HeadersInit,
+  mobileHeaders?: ZapnaMobileHeaders,
+  authToken?: string | null,
+  deviceBindingProof?: string | null
+): Request {
+  if (!headers && !mobileHeaders && authToken === undefined && deviceBindingProof === undefined) return request;
   const merged = new Headers(headers);
   if (mobileHeaders) {
     copyMobileHeaders(merged, mobileHeaders);
@@ -501,6 +521,11 @@ function withDefaultHeaders(request: Request, headers?: HeadersInit, mobileHeade
     merged.set("Authorization", `Bearer ${authToken.trim()}`);
   } else if (authToken === null) {
     merged.delete("Authorization");
+  }
+  if (deviceBindingProof?.trim()) {
+    merged.set("X-Device-Binding-Proof", deviceBindingProof.trim());
+  } else if (deviceBindingProof === null) {
+    merged.delete("X-Device-Binding-Proof");
   }
   return new Request(request, { headers: merged });
 }

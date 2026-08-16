@@ -276,7 +276,9 @@ separate from Task 2's production attended workflow:
 ## Mandatory Worker Skills
 
 - [x] Use `using-git-worktrees`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [x] Read and apply `docs/agent-guides/model-orchestration.md` and `zapna-slice-review-verdict`; use Luna xhigh for secrets/TLS/KMS/failure-path review and Terra for architecture/source-authority review before marking this plan complete.
+- [x] Run `pnpm repo:context` and apply its emitted high-risk independent
+  review route plus `zapna-slice-review-verdict` before marking this plan
+  complete.
 
 ## Owned Files And Directories
 

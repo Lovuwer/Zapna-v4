@@ -1,68 +1,55 @@
 spec_id: V2-070
 title: Phase 1 Customer Google Location Selection
-status: Phase 1 reset contract
-production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+status: Active bounded-pilot contract
+production_readiness: Not self-approved; requires customer journey evidence
+updated_for: single-supermarket delivery pilot
+updated_at: 2026-08-10
 
 # V2-070: Phase 1 Customer Google Location Selection
 
 ## Purpose
 
-Define the customer-app flow for Google place search, draggable map pin,
-reverse-geocoded suggestion, structured address correction, confirmation, and
-Zapna serviceability result.
+Wire the existing donor-designed location, search, map-pin, and address-detail
+screens to real Google and Zapna contracts. Fixture places, fake geocoding, and
+synthetic coordinates are not allowed in the pilot journey.
 
 ## Flow
 
 ```text
-search place
--> inspect suggested pin/address
--> move pin or edit address
--> confirm
--> save V2-067 address
--> request V2-014 serviceability decision
+search Google place
+→ inspect result on map
+→ move or correct pin
+→ reverse-geocode suggestion
+→ edit structured address fields
+→ explicitly confirm
+→ save versioned V2-067 address
+→ resolve V2-014 serviceability
+→ select for cart
 ```
 
-- Google output is a suggestion only.
-- Customer confirmation is required before persistence.
-- Delivery checkout uses the saved address/pin version and current Zapna
-  decision.
-- Pickup checkout skips address/serviceability but retains authenticated
-  customer context.
+The customer may also start from current-device location after platform
+permission, but the actual device fix must be used and the pin must still be
+confirmed. Permission denial has a manual search path.
 
-## UI Contract
+## Rules
 
-- Android/English only.
-- Search, current-map region, pin adjustment, structured address fields,
-  loading, empty, provider-error, serviceable, and unserviceable states.
-- No route/ETA, polygon, live rider, or client-computed serviceability UI.
-- Network failure cannot save/confirm offline.
+- Generated clients mediate provider-facing server routes and Zapna writes.
+- Google suggestions are never persisted as confirmed addresses until the user
+  confirms the pin and structured fields.
+- The server, not map bounds or client distance, decides serviceability.
+- A provider or network failure is explicit and retryable; no fake success.
+- Address text, coordinates, provider identifiers, and search input are PII.
+- Delivery is the only Phase 1 fulfilment mode; pickup bypass is deferred.
 
-## Privacy
+## Deferred
 
-No raw query, coordinate, address, place detail, or map screenshot is logged or
-sent to analytics. Only the confirmed address/pin enters V2-067 retention and
-account-deletion policy.
+Offline maps, saved-map tiles, route ETA, live rider location, multiple-store
+choice, automatic pin acceptance, pickup location selection, and background
+location are deferred.
 
-## Verification Evidence Required
+## Acceptance
 
-- Search/session/detail/reverse-geocode adapter tests.
-- Pin/address correction and explicit confirmation tests.
-- Serviceable/unserviceable/override-version UX tests.
-- Pickup bypass and online-only tests.
-- Accessibility and PII-log-scrub tests.
-
-## Definition Of Done
-
-- Customer can confirm an accurate Google-assisted address.
-- V2-014, not Google or the app, returns order eligibility.
-- No OSRM, ETA, polygon, live map, or offline location mutation is introduced.
-
-## Foundation Usage Evidence
-
-- Owning product/spec slice: V2-070 customer location UI.
-- Uses V2-014 provider/serviceability and V2-067 confirmed address authority.
-- Forbidden/deferred: OSRM, route/ETA, live tracking, offline writes,
-  multi-outlet, and V2-048.
-- New foundation introduced: No.
+Agent Device drives the donor-derived Android screens through search, pin move,
+address correction, save, in-radius success, and out-of-radius failure. The
+accepted address identifier/version must then appear unchanged in the admitted
+order and rider task evidence.

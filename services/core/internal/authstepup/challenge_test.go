@@ -807,7 +807,7 @@ func (f *fakeChallengeStore) LoadStepUpChallengeForVerify(_ context.Context, loo
 	return StepUpChallengeRecord{}, ErrStepUpChallengeNotFound
 }
 
-func (f *fakeChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
+func (f *fakeChallengeStore) RecordStepUpTokenIssue(_ context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent) error {
 	if f.err != nil {
 		return f.err
 	}
@@ -826,12 +826,6 @@ func (f *fakeChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue S
 	}
 	f.tokenIssues = append(f.tokenIssues, issue)
 	f.events = append(f.events, event)
-	f.completions = append(f.completions, completion)
-	if f.idempotency != nil {
-		if err := f.idempotency.Complete(ctx, completion.TenantID, completion.Scope, completion.Key, completion.Status, completion.Body); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

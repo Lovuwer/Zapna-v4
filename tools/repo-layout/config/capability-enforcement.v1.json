@@ -1,0 +1,27 @@
+{
+  "schema_version": "capability-enforcement.v1",
+  "default_mode": "advisory",
+  "capabilities": {
+    "api.contract-source": "advisory",
+    "api.generated-client": "advisory",
+    "api.route-registration": "advisory",
+    "catalog.import-approval": "advisory",
+    "catalog.import-publish": "advisory",
+    "catalog.import-workflow": "advisory",
+    "data.rls-context": "advisory",
+    "data.tenant-transaction": "advisory",
+    "notification.transactional-otp": "advisory",
+    "payment.razorpay": "advisory",
+    "privacy.pii-log-scrubbing": "advisory",
+    "request.idempotency": "advisory",
+    "storage.upload": "advisory",
+    "storage.upload-safety": "advisory"
+  },
+  "promotion_requirements": {
+    "minimum_advisory_capsules": 25,
+    "known_owner_top3_rate": 0.95,
+    "maximum_false_positive_rate": 0.05,
+    "require_static_detector_fixture": true,
+    "require_zero_material_false_blocks": true
+  }
+}

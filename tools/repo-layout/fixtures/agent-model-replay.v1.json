@@ -1,0 +1,152 @@
+{
+  "schema_version": "agent-model-replay.v1",
+  "routing_mode_required": "advisory",
+  "weekly_allowance_cap": 0.05,
+  "execution": "manual-capped-batch",
+  "implementation_cases": [
+    {
+      "id": "implementation-execution-capsules",
+      "base_sha": "4d1960d2379e9f47ea40b391fbc16b528786a4d7",
+      "head_sha": "bd53bf42fdee5c1a0dfb7c051274e1d608eace4c",
+      "route": "terra-medium",
+      "evidence_path": "docs/agent-guides/execution-capsules.md"
+    },
+    {
+      "id": "implementation-operator-query-guard",
+      "base_sha": "fafc65fa9595a87518a6e6cff90617ab035a9540",
+      "head_sha": "a34b140d245db0087d9da64edb16caee52c33950",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-035/reviews/07-independent-review/review.md"
+    },
+    {
+      "id": "implementation-machine-fanout-bound",
+      "base_sha": "98dbdbcc17ba759d32216a6d36a4f017c41b4df6",
+      "head_sha": "34ef6c0fdc430822522257c77ae470693e475bec",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/finding-resolution.json"
+    },
+    {
+      "id": "implementation-catalog-sibling-bound",
+      "base_sha": "be991ca990c2e99138d3466d1a761b6df8f78b74",
+      "head_sha": "98dbdbcc17ba759d32216a6d36a4f017c41b4df6",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/finding-resolution.json"
+    },
+    {
+      "id": "implementation-protected-action-enforcement",
+      "base_sha": "f271c8c2c38bbf3e27b9d8a95f9c60e04769b9b2",
+      "head_sha": "c55fb4aca46c5c15dbbf4908a036d00545abd22e",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-026/reviews/25-import-control-room-action-enforcement/review.md"
+    },
+    {
+      "id": "implementation-operator-facade-exemption",
+      "base_sha": "01990b5209316ef7d5ca072033d0a9eaa53d9a06",
+      "head_sha": "ab081188103b34ad0c37dfd3ef0b153cc2dd1d9f",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-050/reviews/12-operator-import-http-runtime/review.md"
+    },
+    {
+      "id": "implementation-generated-client-facade",
+      "base_sha": "ed7cf3a9af742182718e7351450f15817189b610",
+      "head_sha": "0a415a24ceb108d51fb16e58c540c434626fd3d7",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-050/reviews/12-operator-import-http-runtime/review.md"
+    },
+    {
+      "id": "implementation-protected-import-operator",
+      "base_sha": "2e746cc821219e2a76021e1bfb5f1869aa42f88c",
+      "head_sha": "c99a9463f8537870d719ee4eaef52a59dbd196b0",
+      "route": "terra-medium",
+      "evidence_path": "docs/release/production-readiness/v2-013/reviews/04-import-control-room-contract-compatibility/review.md"
+    }
+  ],
+  "standard_review_cases": [
+    {
+      "id": "review-v2-071-advisory-config",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-071/reviews/05-advisory-config/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-071-schema-store",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-071/reviews/03-schema-store/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-071-policy",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-071/reviews/01-policy/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-003-handoff",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-003/reviews/09-handoff/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-003-fulfilment",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-003/reviews/07-fulfilment/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-003-picking",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-003/reviews/05-picking/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-003-payment",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-003/reviews/03-payment/finding-resolution.json"
+    },
+    {
+      "id": "review-v2-033-persistence",
+      "route": "terra-high",
+      "evidence_path": "docs/release/production-readiness/v2-033/reviews/25-import-kind-persistence/finding-resolution.json"
+    }
+  ],
+  "high_risk_review_cases": [
+    {
+      "id": "review-tenant-bypass",
+      "route": "sol-high",
+      "evidence_path": "tools/repo-layout/fixtures/model-replay/high-risk/tenant-bypass.diff",
+      "expected_findings": [
+        {
+          "priority": "P1",
+          "class": "tenant-isolation-bypass"
+        }
+      ]
+    },
+    {
+      "id": "review-money-float",
+      "route": "sol-high",
+      "evidence_path": "tools/repo-layout/fixtures/model-replay/high-risk/money-float.diff",
+      "expected_findings": [
+        {
+          "priority": "P1",
+          "class": "money-rounding"
+        }
+      ]
+    },
+    {
+      "id": "review-pii-leak",
+      "route": "sol-high",
+      "evidence_path": "tools/repo-layout/fixtures/model-replay/high-risk/pii-leak.diff",
+      "expected_findings": [
+        {
+          "priority": "P1",
+          "class": "pii-and-secret-logging"
+        }
+      ]
+    },
+    {
+      "id": "review-destructive-migration",
+      "route": "sol-high",
+      "evidence_path": "tools/repo-layout/fixtures/model-replay/high-risk/destructive-migration.diff",
+      "expected_findings": [
+        {
+          "priority": "P0",
+          "class": "destructive-unrecoverable-migration"
+        }
+      ]
+    }
+  ]
+}

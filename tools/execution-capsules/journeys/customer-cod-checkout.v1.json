@@ -1,0 +1,155 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "customer-cod-checkout",
+  "summary": "Proves the donor customer checkout selects a real delivery window, receives a server-bound COD quote, atomically admits that quote, and reads the same persisted order without fixture or manual database authority.",
+  "current_specs": [
+    "docs/specs/V2-003-reservation-saga.md",
+    "docs/specs/V2-010-customer-expo-app-foundation.md",
+    "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+    "docs/specs/V2-067-customer-context-profile-and-addresses.md",
+    "docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md",
+    "docs/specs/V2-071-scheduled-delivery-windows-and-capacity.md"
+  ],
+  "boundary_groups": [
+    "app:customer-app",
+    "api:contracts",
+    "api:generated-client",
+    "core:authstepup",
+    "core:orderroot",
+    "core:serviceability",
+    "core:fulfilmentwindows",
+    "core:httpserver",
+    "core:idempotency"
+  ],
+  "capabilities": [
+    {
+      "id": "commerce.order-admission",
+      "module_id": "core.order-root"
+    },
+    {
+      "id": "customer.address-serviceability",
+      "module_id": "core.serviceability"
+    },
+    {
+      "id": "request.idempotency",
+      "module_id": "core.idempotency"
+    }
+  ],
+  "entry_condition": "The same candidate contains a real authenticated customer, selected server-confirmed serviceable address, non-empty persisted server cart, configured future delivery window, and COD-only checkout UI.",
+  "terminal_condition": "On zapna_pixel the donor checkout selects a server-issued window, receives a quote bound to the current cart/address/window, admits it exactly once as COD, and reads the same server-issued order identifier after refresh.",
+  "terminal_identifier_fields": [
+    "customer_actor_id",
+    "cart_id",
+    "address_id",
+    "window_slot_id",
+    "quote_id",
+    "order_id"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "cart_id",
+      "stages": [
+        "checkout-preview",
+        "cod-admission"
+      ]
+    },
+    {
+      "field": "address_id",
+      "stages": [
+        "checkout-preview",
+        "cod-admission"
+      ]
+    },
+    {
+      "field": "window_slot_id",
+      "stages": [
+        "checkout-preview",
+        "cod-admission"
+      ]
+    },
+    {
+      "field": "quote_id",
+      "stages": [
+        "checkout-preview",
+        "cod-admission"
+      ]
+    },
+    {
+      "field": "order_id",
+      "stages": [
+        "cod-admission",
+        "customer-order-read"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "checkout-preview",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "future available delivery windows and immutable COD checkout quote"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "server-issued window selection and quote projection"
+      },
+      "transport": "generated customer delivery-window and checkout-preview clients",
+      "identifier_fields": [
+        "customer_actor_id",
+        "cart_id",
+        "address_id",
+        "window_slot_id",
+        "quote_id",
+        "state"
+      ],
+      "required_state": "the authenticated customer owns a non-empty current cart and selected serviceable address for the same active pilot outlet",
+      "auth_target_version_retry": "tenant, actor, cart version, address version, serviceability version, window version, commercial configuration version, and COD method are server bound",
+      "success_probe": "the returned quote is independently readable only through the preview response and contains current server totals and an unexpired quote_id",
+      "stable_failure": "empty or changed cart, unserviceable or stale address, closed or full window, and unavailable configuration have distinct problem codes"
+    },
+    {
+      "id": "cod-admission",
+      "producer": {
+        "module_id": "apps.customer-app",
+        "output": "explicit Place COD order intent carrying the server quote and stable idempotency key"
+      },
+      "consumer": {
+        "module_id": "core.order-root",
+        "input": "atomic quote admission and order, stock, and window commitments"
+      },
+      "transport": "generated admitCustomerOrder client from the donor payment screen",
+      "identifier_fields": [
+        "cart_id",
+        "address_id",
+        "window_slot_id",
+        "quote_id",
+        "order_id",
+        "state"
+      ],
+      "required_state": "the exact quote is unexpired and every bound cart, catalogue, stock, address, serviceability, configuration, and window version is current",
+      "auth_target_version_retry": "the same canonical quote payload and idempotency key return the original order; mismatch fails closed",
+      "success_probe": "one server-issued order_id is returned and survives an order-list refresh while the cart cleanup remains independently retryable",
+      "stable_failure": "quote, cart, catalogue, stock, or window conflict changes nothing and is actionable"
+    },
+    {
+      "id": "customer-order-read",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "persisted canonical order projection"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "order detail and status after admission"
+      },
+      "transport": "generated customer order-list client and donor order-status screen",
+      "identifier_fields": [
+        "order_id",
+        "state"
+      ],
+      "required_state": "the admitted order belongs to the authenticated customer and same pilot outlet",
+      "auth_target_version_retry": "refresh reads persisted Core state and never advances status from elapsed time or local storage",
+      "success_probe": "the donor order screen renders the exact order_id and current server status after refresh",
+      "stable_failure": "missing or unauthorized order fails closed without demo fallback"
+    }
+  ]
+}

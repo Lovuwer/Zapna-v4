@@ -33,8 +33,8 @@ func TestOpenAPIV2050OperatorImportRoutesPublishExactOperations(t *testing.T) {
 		{"get", "/v1/catalog-import/runs/{import_run_id}/preview", "getCatalogImportPreview", "CatalogImportPreviewEnvelope", "200", false, false, false},
 		{"post", "/v1/catalog-import/rows/{decision_id}", "recordCatalogImportDecision", "CatalogImportDecisionEnvelope", "200", true, false, false},
 		{"post", "/v1/catalog-import/rows/{decision_id}/identity-binding", "bindCatalogImportRowIdentity", "CatalogIdentityBindingEnvelope", "200", true, false, false},
-		{"post", "/v1/catalog-import/runs/{import_run_id}/approve", "approveCatalogImportRun", "CatalogImportApprovalEnvelope", "200", true, true, false},
-		{"post", "/v1/catalog-import/runs/{import_run_id}/apply", "applyCatalogImportRun", "CatalogImportApplyEnvelope", "200", true, true, false},
+		{"post", "/v1/catalog-import/runs/{import_run_id}/approve", "approveCatalogImportRun", "CatalogImportApprovalEnvelope", "200", true, false, false},
+		{"post", "/v1/catalog-import/runs/{import_run_id}/apply", "applyCatalogImportRun", "CatalogImportApplyEnvelope", "200", true, false, false},
 		{"post", "/v1/catalog-import/runs/{import_run_id}/repair", "repairCatalogImportRun", "CatalogImportRepairEnvelope", "200", true, true, false},
 		{"get", "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate", "getCatalogImportRowActionCoordinate", "CatalogImportRowActionCoordinateEnvelope", "200", false, false, false},
 		{"get", "/v1/operator/commercial-configuration", "getCurrentCommercialConfiguration", "CommercialConfigurationCurrentEnvelope", "200", false, false, false},
@@ -67,6 +67,10 @@ func TestOpenAPIV2050OperatorImportRoutesPublishExactOperations(t *testing.T) {
 			}
 			if tc.protected && !openAPIOperationHasRequiredHeader(operation, "X-Step-Up-Token") {
 				t.Fatalf("protected mutation missing required X-Step-Up-Token: %#v", operation["parameters"])
+			}
+			if (tc.operationID == "approveCatalogImportRun" || tc.operationID == "applyCatalogImportRun") &&
+				openAPIOperationHasRequiredHeader(operation, "X-Step-Up-Token") {
+				t.Fatalf("pilot recent-session route must not reject a missing step-up header before runtime policy: %#v", operation["parameters"])
 			}
 			responses := operation["responses"].(map[string]any)
 			responseValue, ok := responses[tc.status]

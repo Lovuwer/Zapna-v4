@@ -25,6 +25,8 @@
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
           { "context": "repo-layout" },
+          { "context": "repo-catalog-validate" },
+          { "context": "repo-context-eval" },
           { "context": "repo-format" },
           { "context": "repo-lint" },
           { "context": "repo-typecheck" },

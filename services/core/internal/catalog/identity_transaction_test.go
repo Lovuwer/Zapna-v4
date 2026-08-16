@@ -436,6 +436,54 @@ func TestCatalogIdentityPriorProofAllowsExactOwnerReplayWithoutAllocation(t *tes
 	}
 }
 
+func TestCatalogIdentityPriorProofAllowsMixedRestoredAndNewRows(t *testing.T) {
+	allocated := []string{
+		"99999999-9999-4999-8999-999999999999",
+		"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		"cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		"dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+		"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+		"ffffffff-ffff-4fff-8fff-ffffffffffff",
+	}
+	index := 0
+	tx := newCatalogIdentityTransaction(
+		&identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet},
+		identityScope(),
+		func() (string, error) {
+			value := allocated[index]
+			index++
+			return value, nil
+		},
+	)
+	createRow := func(bindingRowID string) CatalogRowIdentityRequest {
+		return CatalogRowIdentityRequest{
+			BindingRowID: bindingRowID,
+			Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		}
+	}
+	first := createRow("11111111-1111-4111-8111-111111111111")
+	second := createRow("22222222-2222-4222-8222-222222222222")
+	const restoredCategoryID = "88888888-8888-4888-8888-888888888888"
+	proof, err := tx.SealLockedAllocations([]LockedAllocationFact{{
+		BindingID: first.BindingRowID, BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 2,
+		EntityKind: CatalogEntityCategory, EntityID: restoredCategoryID,
+	}})
+	if err != nil {
+		t.Fatalf("seal mixed prior proof = %v", err)
+	}
+	resolutions, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{first, second}, proof)
+	if err != nil {
+		t.Fatalf("resolve mixed prior proof = %v", err)
+	}
+	if len(resolutions) != 2 || resolutions[0].CategoryID != restoredCategoryID || index != 7 {
+		t.Fatalf("mixed prior resolutions=%#v allocations=%d", resolutions, index)
+	}
+}
+
 func TestCatalogIdentityExistingPreserveFreezesNames(t *testing.T) {
 	fake := identityExistingStore()
 	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)

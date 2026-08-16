@@ -1,0 +1,130 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "picker-mobile-fulfilment",
+  "summary": "Proves the canonical Android picker application launches, establishes a real picker session, and drives the server-owned picking task through claim, line outcomes, and packing without fixture or local-state authority.",
+  "current_specs": [
+    "docs/specs/V2-003-reservation-saga.md",
+    "docs/specs/V2-016-picker-expo-app-device-pairing-picking-substitution-and-handoff.md",
+    "docs/specs/V2-026-identity-session-and-capability-foundation.md"
+  ],
+  "boundary_groups": [
+    "app:picker-app",
+    "core:authstepup",
+    "core:httpserver",
+    "core:orderroot",
+    "runtime:kratos",
+    "runtime:msg91"
+  ],
+  "capabilities": [
+    {
+      "id": "auth.identity-session",
+      "module_id": "core.auth-step-up"
+    },
+    {
+      "id": "auth.capability-context",
+      "module_id": "core.auth-step-up"
+    },
+    {
+      "id": "fulfilment.picking",
+      "module_id": "core.order-root"
+    }
+  ],
+  "entry_condition": "The candidate contains the canonical picker application and generated clients; a sanitized active picker identity and an admitted order may be supplied only by preceding pilot journey stages.",
+  "terminal_condition": "On zapna_pixel the picker authenticates, obtains an exact picker context, reads the real server-issued order task, claims it, records every line as picked or unavailable, and packs it; the backend returns the same identifiers and state.",
+  "terminal_identifier_fields": [
+    "tenant_id",
+    "outlet_id",
+    "picker_actor_id",
+    "order_id"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "tenant_id",
+      "stages": [
+        "picker-session",
+        "picker-fulfilment"
+      ]
+    },
+    {
+      "field": "outlet_id",
+      "stages": [
+        "picker-session",
+        "picker-fulfilment"
+      ]
+    },
+    {
+      "field": "picker_actor_id",
+      "stages": [
+        "picker-session",
+        "picker-fulfilment"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "picker-app-launch",
+      "producer": {
+        "module_id": "apps.picker-app",
+        "output": "installed Android application with visible login or authenticated task state"
+      },
+      "consumer": {
+        "module_id": "runtime.agent-device",
+        "input": "launchable Zapna Picker package on zapna_pixel"
+      },
+      "transport": "Expo Android application bundle and native route root",
+      "identifier_fields": [
+        "state"
+      ],
+      "required_state": "the app root renders a real recoverable state and never a null, fixture-only, or fake-success screen",
+      "auth_target_version_retry": "candidate build identity and API base URL are visible and retryable without changing product state",
+      "success_probe": "Agent Device launches the candidate on zapna_pixel and observes the login or authenticated task screen",
+      "stable_failure": "build, launch, runtime bootstrap, or render failure is attributable without touching backend state"
+    },
+    {
+      "id": "picker-session",
+      "producer": {
+        "module_id": "apps.picker-app",
+        "output": "real picker MSG91 OTP session and picker_app device proof"
+      },
+      "consumer": {
+        "module_id": "core.auth-step-up",
+        "input": "Kratos identity mapped to the exact active picker actor and capability snapshot"
+      },
+      "transport": "generated OTP, device-bind, and session-context clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "device_binding_id",
+        "state"
+      ],
+      "required_state": "the picker identity is active for the same pilot tenant and outlet",
+      "auth_target_version_retry": "phone, OTP purpose, native session, surface, device proof, and session context remain server bound",
+      "success_probe": "the app renders the authenticated picker identity and exact task capability state",
+      "stable_failure": "invalid OTP, inactive assignment, wrong surface, missing leaf capability, or proof mismatch fails closed"
+    },
+    {
+      "id": "picker-fulfilment",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "server-issued admitted order and picker task projection"
+      },
+      "consumer": {
+        "module_id": "apps.picker-app",
+        "input": "task read plus claim, picked or unavailable line actions, and pack action"
+      },
+      "transport": "generated picker task and action clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "order_id",
+        "state"
+      ],
+      "required_state": "one admitted COD order belongs to the same outlet and is available for self-claim",
+      "auth_target_version_retry": "every mutation carries the current device proof, stable idempotency key, expected version, and server order identifier",
+      "success_probe": "the same task advances through claimed and packed with every line terminal and persists after refresh",
+      "stable_failure": "wrong actor, outlet, version, duplicate key mismatch, invalid transition, or incomplete lines fails closed"
+    }
+  ]
+}

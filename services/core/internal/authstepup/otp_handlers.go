@@ -2,6 +2,7 @@ package authstepup
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -29,6 +30,7 @@ const (
 	DefaultOTPRetryAfterSeconds      = 30
 	DefaultOTPSendTimingFloor        = 25 * time.Millisecond
 	DefaultOTPSendTimingJitter       = 15 * time.Millisecond
+	NativeSessionHeader              = "X-Zapna-Native-Session"
 )
 
 type OTPAPI interface {
@@ -63,12 +65,29 @@ type OTPProofProvider interface {
 	VerifyOTPFlow(context.Context, OTPProviderVerifyRequest) (OTPProviderVerifyResult, error)
 }
 
+type OTPProofRefreshProvider interface {
+	RefreshVerifiedOTPFlow(context.Context, OTPProviderRefreshRequest) (OTPProviderVerifyResult, error)
+}
+
 type OTPDecisionStore interface {
 	LookupOTPSendDecision(context.Context, []byte) (ProofSendDecisionRecord, error)
 	RecordOTPSendDecision(context.Context, ProofSendDecisionRecord, audit.SecurityEvent) error
 	RecordOTPSendProviderAccepted(context.Context, []byte, []byte, time.Time, audit.SecurityEvent) error
 	RecordOTPSendProviderUnavailable(context.Context, []byte, audit.SecurityEvent) error
 	RecordOTPVerifiedHandoff(context.Context, OTPVerifiedHandoff, audit.SecurityEvent) error
+}
+
+type OTPVerifiedHandoffStore interface {
+	LookupOTPVerifiedHandoff(context.Context, []byte) (OTPVerifiedHandoffRecord, error)
+}
+
+type OTPWidgetDispatchStore interface {
+	ClaimOTPSendWidgetDispatch(context.Context, []byte, []byte, time.Time, audit.SecurityEvent) (bool, error)
+	RecordOTPSendWidgetProviderAccepted(context.Context, []byte, []byte, string, []byte, time.Time, audit.SecurityEvent) error
+}
+
+type OTPActorBindingStore interface {
+	BindOTPSendDecisionActor(context.Context, []byte, string, ActorType, string, audit.SecurityEvent) error
 }
 
 type OTPMetrics interface {
@@ -120,8 +139,12 @@ type OTPSendResponse struct {
 
 type OTPVerifyRequest struct {
 	ProofFlowRef           string `json:"proof_flow_ref"`
+	PhoneE164              string `json:"phone_e164"`
 	OTPCode                string `json:"otp_code"`
 	DeviceBindingProof     string `json:"device_binding_proof"`
+	ClientSurface          string `json:"client_surface"`
+	AppVersion             string `json:"app_version"`
+	RuntimeVersion         string `json:"runtime_version"`
 	RequestID              string `json:"-"`
 	RemoteAddr             string `json:"-"`
 	UserAgent              string `json:"-"`
@@ -131,6 +154,7 @@ type OTPVerifyRequest struct {
 
 type OTPVerifyResponse struct {
 	IdentityContext OTPIdentityContext `json:"identity_context"`
+	SessionToken    string             `json:"-"`
 	TenantID        string             `json:"-"`
 }
 
@@ -218,6 +242,7 @@ type OTPProviderSendResult struct {
 	ProofFlowRef           string
 	ExpiresInSeconds       int
 	RetryAfterSeconds      int
+	ProviderMessageRef     string
 	ProviderMessageRefHash []byte
 }
 
@@ -229,6 +254,21 @@ type OTPProviderVerifyRequest struct {
 	CurrentSessionEvidence string
 	RequestID              string
 	IdempotencyKeyHash     string
+	SendDecision           ProofSendDecisionRecord
+	ClientSurface          string
+	AppVersion             string
+	RuntimeVersion         string
+}
+
+type OTPProviderRefreshRequest struct {
+	PhoneE164          string
+	DeviceBindingProof string
+	RequestID          string
+	SendDecision       ProofSendDecisionRecord
+	Handoff            OTPVerifiedHandoffRecord
+	ClientSurface      string
+	AppVersion         string
+	RuntimeVersion     string
 }
 
 type OTPVerifyStatus string
@@ -249,21 +289,38 @@ type OTPProviderVerifyResult struct {
 	ProofFlowTTL    time.Duration
 	SessionID       string
 	DeviceBindingID string
+	SessionToken    string
+	TenantID        string
 	IdentityContext OTPIdentityContext
 }
 
 type OTPVerifiedHandoff struct {
-	ProofFlowRefHash []byte
-	TenantID         string
-	Purpose          ProofPurpose
-	ActorID          string
-	ActorType        ActorType
-	SessionID        string
-	DeviceBindingID  string
-	AssuranceLevel   AssuranceLevel
-	RiskLevel        string
-	VerifiedAt       time.Time
-	ExpiresAt        time.Time
+	ProofFlowRefHash   []byte
+	TenantID           string
+	Purpose            ProofPurpose
+	ActorID            string
+	ActorType          ActorType
+	SessionID          string
+	DeviceBindingID    string
+	AssuranceLevel     AssuranceLevel
+	RiskLevel          string
+	IdempotencyKeyHash string
+	VerifiedAt         time.Time
+	ExpiresAt          time.Time
+}
+
+type OTPVerifiedHandoffRecord struct {
+	TenantID           string
+	Purpose            ProofPurpose
+	ActorID            string
+	ActorType          ActorType
+	SessionID          string
+	DeviceBindingID    string
+	AssuranceLevel     AssuranceLevel
+	RiskLevel          string
+	IdempotencyKeyHash string
+	VerifiedAt         time.Time
+	ExpiresAt          time.Time
 }
 
 type OTPProblem struct {
@@ -436,7 +493,7 @@ func (s *OTPService) SendOTP(ctx context.Context, request OTPSendRequest) (resul
 		SMSDispatch: s.SMSDispatchGate,
 	}, health)
 
-	dispatchAllowed := policy.ProviderDispatchAllowed && account.Known
+	dispatchAllowed := policy.ProviderDispatchAllowed && (account.Known || request.RegisterIfMissing)
 	if !account.Known && !request.RegisterIfMissing {
 		dispatchAllowed = false
 		policy.Status = ProofSendStatusSuppressed
@@ -474,6 +531,8 @@ func (s *OTPService) SendOTP(ctx context.Context, request OTPSendRequest) (resul
 		Purpose:           request.Purpose,
 		Channel:           policy.Channel,
 		Status:            policy.Status,
+		ClientSurface:     request.ClientSurface,
+		RegisterIfMissing: request.RegisterIfMissing,
 		RiskDecisionID:    s.newDecisionID(),
 		CreatedAt:         now,
 		ExpiresAt:         now.Add(time.Duration(result.ExpiresInSeconds) * time.Second),
@@ -494,13 +553,42 @@ func (s *OTPService) SendOTP(ctx context.Context, request OTPSendRequest) (resul
 		return OTPSendResponse{}, otpProblem("auth.device_risk_locked", 0, errors.New("OTP phone risk denied"))
 	}
 
-	var providerResult OTPProviderSendResult
+	var (
+		providerResult    OTPProviderSendResult
+		dispatchClaimHash []byte
+		widgetStore       OTPWidgetDispatchStore
+	)
 	if dispatchAllowed {
 		if s.ProofProvider == nil {
 			if storeErr := s.recordOTPSendProviderUnavailable(ctx, request, account, flowHash, phoneHMAC, ipHash, "provider_unknown", now); storeErr != nil {
 				return OTPSendResponse{}, storeErr
 			}
 			return OTPSendResponse{}, otpProblem("auth.provider_unavailable_fail_closed", 0, errors.New("OTP provider unavailable"))
+		}
+		if candidate, ok := s.DecisionStore.(OTPWidgetDispatchStore); ok {
+			widgetStore = candidate
+			dispatchClaimHash, err = decodeHMACReference(s.ReferenceHasher.reference(
+				"otp_dispatch_claim",
+				result.ProofFlowRef+"\x00"+s.newDecisionID(),
+			))
+			if err != nil {
+				return OTPSendResponse{}, otpProblem("auth.provider_unavailable_fail_closed", 0, err)
+			}
+			claimEvent := event
+			claimEvent.EventID = s.newEventID()
+			claimed, claimErr := widgetStore.ClaimOTPSendWidgetDispatch(
+				ctx,
+				flowHash,
+				dispatchClaimHash,
+				now,
+				claimEvent,
+			)
+			if claimErr != nil || !claimed {
+				if claimErr == nil {
+					claimErr = errors.New("OTP provider dispatch already claimed")
+				}
+				return OTPSendResponse{}, otpProblem("auth.provider_unavailable_fail_closed", 0, claimErr)
+			}
 		}
 		providerStarted := time.Now()
 		providerResult, err = s.ProofProvider.StartOTPFlow(ctx, OTPProviderSendRequest{
@@ -546,7 +634,26 @@ func (s *OTPService) SendOTP(ctx context.Context, request OTPSendRequest) (resul
 		if eventErr != nil {
 			return OTPSendResponse{}, eventErr
 		}
-		if err := s.DecisionStore.RecordOTPSendProviderAccepted(ctx, flowHash, providerResult.ProviderMessageRefHash, now.Add(time.Duration(result.ExpiresInSeconds)*time.Second), acceptedEvent); err != nil {
+		if widgetStore != nil {
+			err = widgetStore.RecordOTPSendWidgetProviderAccepted(
+				ctx,
+				flowHash,
+				dispatchClaimHash,
+				providerResult.ProviderMessageRef,
+				providerResult.ProviderMessageRefHash,
+				now.Add(time.Duration(result.ExpiresInSeconds)*time.Second),
+				acceptedEvent,
+			)
+		} else {
+			err = s.DecisionStore.RecordOTPSendProviderAccepted(
+				ctx,
+				flowHash,
+				providerResult.ProviderMessageRefHash,
+				now.Add(time.Duration(result.ExpiresInSeconds)*time.Second),
+				acceptedEvent,
+			)
+		}
+		if err != nil {
 			if problem := OTPProblemFromError(err); problem.Code != "" && problem.Code != "system.internal" {
 				return OTPSendResponse{}, err
 			}
@@ -623,6 +730,11 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 	if strings.TrimSpace(request.OTPCode) == "" || strings.TrimSpace(request.DeviceBindingProof) == "" {
 		return OTPVerifyResponse{}, otpProblem("auth.otp_invalid", 0, errors.New("OTP proof request is incomplete"))
 	}
+	if !validOTPClientSurface(request.ClientSurface) ||
+		!safeEnrollmentVersion(request.AppVersion) ||
+		!safeEnrollmentVersion(request.RuntimeVersion) {
+		return OTPVerifyResponse{}, otpProblem("auth.unsupported_client_version", 0, errors.New("OTP verify client context is invalid"))
+	}
 	if s.DecisionStore == nil {
 		return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, errors.New("OTP handoff store unavailable"))
 	}
@@ -631,7 +743,8 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 		return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, lookupErr)
 	}
 	verifyPurpose = firstNonEmpty(string(sendDecision.Purpose), "unknown")
-	if !sendDecision.ExpiresAt.IsZero() && !s.now().Before(sendDecision.ExpiresAt) {
+	completedRefresh := sendDecision.Status == ProofSendStatusFlowCompleted
+	if !completedRefresh && !sendDecision.ExpiresAt.IsZero() && !s.now().Before(sendDecision.ExpiresAt) {
 		if auditErr := s.emitOTPVerifyEvent(ctx, EventAuthOTPFailed, request, flowHash, OTPProviderVerifyResult{Purpose: sendDecision.Purpose}, "failed", "otp_expired"); auditErr != nil {
 			return OTPVerifyResponse{}, auditErr
 		}
@@ -644,17 +757,23 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 		}
 		return OTPVerifyResponse{}, otpProblem(problemCodeForNonVerifiableSendDecision(sendDecision.Status), 0, errors.New("OTP proof flow is not verifiable"))
 	}
-	rateDecision, rateErr := s.evaluateVerifyRateLimit(ctx, request, sendDecision, flowHash)
-	if rateErr != nil {
-		recordAuthRateLimitDeniedBuckets(rateDecision.ExceededBuckets, rateDecision.FailClosedBuckets, sendDecision.Purpose, rateDecision.ReasonCode, "otp_verify")
-		return OTPVerifyResponse{}, otpProblem(firstNonEmpty(rateDecision.Code, "auth.otp_max_attempts"), rateDecision.RetryAfterSeconds, rateErr)
+	if strings.TrimSpace(sendDecision.ClientSurface) == "" ||
+		sendDecision.ClientSurface != strings.TrimSpace(request.ClientSurface) {
+		return OTPVerifyResponse{}, otpProblem("auth.otp_invalid", 0, errors.New("OTP proof client surface mismatch"))
 	}
-	if !rateDecision.Allowed {
-		recordAuthRateLimitDeniedBuckets(rateDecision.ExceededBuckets, rateDecision.FailClosedBuckets, sendDecision.Purpose, firstNonEmpty(rateDecision.ReasonCode, "otp_max_attempts"), "otp_verify")
-		if auditErr := s.emitOTPVerifyEvent(ctx, EventAuthOTPFailed, request, flowHash, OTPProviderVerifyResult{Purpose: sendDecision.Purpose}, "failed", firstNonEmpty(rateDecision.ReasonCode, "otp_max_attempts")); auditErr != nil {
-			return OTPVerifyResponse{}, auditErr
+	if !completedRefresh {
+		rateDecision, rateErr := s.evaluateVerifyRateLimit(ctx, request, sendDecision, flowHash)
+		if rateErr != nil {
+			recordAuthRateLimitDeniedBuckets(rateDecision.ExceededBuckets, rateDecision.FailClosedBuckets, sendDecision.Purpose, rateDecision.ReasonCode, "otp_verify")
+			return OTPVerifyResponse{}, otpProblem(firstNonEmpty(rateDecision.Code, "auth.otp_max_attempts"), rateDecision.RetryAfterSeconds, rateErr)
 		}
-		return OTPVerifyResponse{}, otpProblem(firstNonEmpty(rateDecision.Code, "auth.otp_max_attempts"), rateDecision.RetryAfterSeconds, errors.New("OTP verify rate limited"))
+		if !rateDecision.Allowed {
+			recordAuthRateLimitDeniedBuckets(rateDecision.ExceededBuckets, rateDecision.FailClosedBuckets, sendDecision.Purpose, firstNonEmpty(rateDecision.ReasonCode, "otp_max_attempts"), "otp_verify")
+			if auditErr := s.emitOTPVerifyEvent(ctx, EventAuthOTPFailed, request, flowHash, OTPProviderVerifyResult{Purpose: sendDecision.Purpose}, "failed", firstNonEmpty(rateDecision.ReasonCode, "otp_max_attempts")); auditErr != nil {
+				return OTPVerifyResponse{}, auditErr
+			}
+			return OTPVerifyResponse{}, otpProblem(firstNonEmpty(rateDecision.Code, "auth.otp_max_attempts"), rateDecision.RetryAfterSeconds, errors.New("OTP verify rate limited"))
+		}
 	}
 	if otpPurposeRequiresCurrentSession(sendDecision.Purpose) && strings.TrimSpace(request.CurrentSessionEvidence) == "" {
 		if auditErr := s.emitOTPVerifyEvent(ctx, EventAuthOTPFailed, request, flowHash, OTPProviderVerifyResult{Purpose: sendDecision.Purpose}, "failed", "session_missing"); auditErr != nil {
@@ -664,15 +783,51 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 	}
 
 	providerStarted := time.Now()
-	providerResult, providerErr := s.ProofProvider.VerifyOTPFlow(ctx, OTPProviderVerifyRequest{
-		ProofFlowRef:           request.ProofFlowRef,
-		OTPCode:                request.OTPCode,
-		DeviceBindingProof:     request.DeviceBindingProof,
-		ProofFlowRefHash:       flowHash,
-		CurrentSessionEvidence: request.CurrentSessionEvidence,
-		RequestID:              request.RequestID,
-		IdempotencyKeyHash:     safeIdempotencyKeyHash(request.IdempotencyKey),
-	})
+	var providerResult OTPProviderVerifyResult
+	var providerErr error
+	if completedRefresh {
+		handoffStore, storeOK := s.DecisionStore.(OTPVerifiedHandoffStore)
+		refreshProvider, providerOK := s.ProofProvider.(OTPProofRefreshProvider)
+		if !storeOK || !providerOK {
+			return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, errors.New("OTP refresh authority unavailable"))
+		}
+		handoff, handoffErr := handoffStore.LookupOTPVerifiedHandoff(ctx, flowHash)
+		idempotencyHash := safeIdempotencyKeyHash(request.IdempotencyKey)
+		proof, proofErr := ParseDeviceBindingProof(request.DeviceBindingProof)
+		if handoffErr != nil ||
+			idempotencyHash == "" ||
+			!hmac.Equal([]byte(idempotencyHash), []byte(handoff.IdempotencyKeyHash)) ||
+			proofErr != nil ||
+			proof.DeviceBindingID != handoff.DeviceBindingID ||
+			handoff.ExpiresAt.IsZero() ||
+			!s.now().Before(handoff.ExpiresAt) {
+			return OTPVerifyResponse{}, otpProblem("auth.otp_invalid", 0, errors.New("OTP refresh binding mismatch"))
+		}
+		providerResult, providerErr = refreshProvider.RefreshVerifiedOTPFlow(ctx, OTPProviderRefreshRequest{
+			PhoneE164:          request.PhoneE164,
+			DeviceBindingProof: request.DeviceBindingProof,
+			RequestID:          request.RequestID,
+			SendDecision:       sendDecision,
+			Handoff:            handoff,
+			ClientSurface:      request.ClientSurface,
+			AppVersion:         request.AppVersion,
+			RuntimeVersion:     request.RuntimeVersion,
+		})
+	} else {
+		providerResult, providerErr = s.ProofProvider.VerifyOTPFlow(ctx, OTPProviderVerifyRequest{
+			ProofFlowRef:           request.ProofFlowRef,
+			OTPCode:                request.OTPCode,
+			DeviceBindingProof:     request.DeviceBindingProof,
+			ProofFlowRefHash:       flowHash,
+			CurrentSessionEvidence: request.CurrentSessionEvidence,
+			RequestID:              request.RequestID,
+			IdempotencyKeyHash:     safeIdempotencyKeyHash(request.IdempotencyKey),
+			SendDecision:           sendDecision,
+			ClientSurface:          request.ClientSurface,
+			AppVersion:             request.AppVersion,
+			RuntimeVersion:         request.RuntimeVersion,
+		})
+	}
 	providerLatencySeconds = time.Since(providerStarted).Seconds()
 	if providerErr != nil {
 		return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, providerErr)
@@ -704,18 +859,39 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 	if eventErr != nil {
 		return OTPVerifyResponse{}, eventErr
 	}
+	if sendDecision.ActorID == "" {
+		binder, ok := s.DecisionStore.(OTPActorBindingStore)
+		if !ok {
+			return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, errors.New("OTP actor binding store unavailable"))
+		}
+		bindEvent := event
+		bindEvent.EventID = s.newEventID()
+		if err := binder.BindOTPSendDecisionActor(
+			ctx,
+			flowHash,
+			providerResult.IdentityContext.ActorID,
+			providerResult.IdentityContext.ActorType,
+			providerResult.TenantID,
+			bindEvent,
+		); err != nil {
+			return OTPVerifyResponse{}, otpProblem("auth.identity_adapter_unavailable", 0, err)
+		}
+		sendDecision.ActorID = providerResult.IdentityContext.ActorID
+		sendDecision.TenantID = providerResult.TenantID
+	}
 	handoff := OTPVerifiedHandoff{
-		ProofFlowRefHash: flowHash,
-		TenantID:         sendDecision.TenantID,
-		Purpose:          providerResult.Purpose,
-		ActorID:          providerResult.IdentityContext.ActorID,
-		ActorType:        providerResult.IdentityContext.ActorType,
-		SessionID:        providerResult.SessionID,
-		DeviceBindingID:  providerResult.DeviceBindingID,
-		AssuranceLevel:   providerResult.IdentityContext.AssuranceLevel,
-		RiskLevel:        providerResult.IdentityContext.RiskLevel,
-		VerifiedAt:       s.now(),
-		ExpiresAt:        providerResult.IdentityContext.ExpiresAt,
+		ProofFlowRefHash:   flowHash,
+		TenantID:           sendDecision.TenantID,
+		Purpose:            providerResult.Purpose,
+		ActorID:            providerResult.IdentityContext.ActorID,
+		ActorType:          providerResult.IdentityContext.ActorType,
+		SessionID:          providerResult.SessionID,
+		DeviceBindingID:    providerResult.DeviceBindingID,
+		AssuranceLevel:     providerResult.IdentityContext.AssuranceLevel,
+		RiskLevel:          providerResult.IdentityContext.RiskLevel,
+		IdempotencyKeyHash: safeIdempotencyKeyHash(request.IdempotencyKey),
+		VerifiedAt:         s.now(),
+		ExpiresAt:          providerResult.IdentityContext.ExpiresAt,
 	}
 	if err := s.DecisionStore.RecordOTPVerifiedHandoff(ctx, handoff, event); err != nil {
 		if problem := OTPProblemFromError(err); problem.Code != "" && problem.Code != "system.internal" {
@@ -726,6 +902,7 @@ func (s *OTPService) VerifyOTP(ctx context.Context, request OTPVerifyRequest) (r
 	verifyAssurance = firstNonEmpty(string(providerResult.IdentityContext.AssuranceLevel), "unknown")
 	return OTPVerifyResponse{
 		IdentityContext: providerResult.IdentityContext,
+		SessionToken:    providerResult.SessionToken,
 		TenantID:        sendDecision.TenantID,
 	}, nil
 }
@@ -888,17 +1065,10 @@ func (s *OTPService) newOTPVerifyEvent(name SecurityEventName, request OTPVerify
 }
 
 func (s *OTPService) proofFlowRefDigest(ref string) ([]byte, error) {
-	if strings.TrimSpace(ref) == "" {
-		return nil, errors.New("proof flow ref is required")
-	}
-	hash := ""
-	if s != nil && s.ReferenceHasher.Available() {
-		hash = s.ReferenceHasher.reference("proof_flow_ref", ref)
-	}
-	if hash == "" {
+	if s == nil {
 		return nil, errors.New("reference hasher unavailable")
 	}
-	return decodeHMACReference(hash)
+	return s.ReferenceHasher.ProofFlowRefDigest(ref)
 }
 
 func decodeHMACReference(value string) ([]byte, error) {
@@ -1007,7 +1177,7 @@ func safeOTPReasonCode(reason string) string {
 
 func validOTPClientSurface(surface string) bool {
 	switch strings.TrimSpace(surface) {
-	case "customer_app", "customer_web", "picker_app", "rider_app", "owner_portal", "operator_dashboard", "admin_dashboard":
+	case "customer_app", "customer_web", "picker_app", "rider_app", "owner_portal", "operator_web", "operator_dashboard", "admin_dashboard":
 		return true
 	default:
 		return false
@@ -1024,7 +1194,7 @@ func otpPurposeRequiresCurrentSession(purpose ProofPurpose) bool {
 }
 
 func otpSendDecisionVerifiable(status ProofSendStatus) bool {
-	return status == ProofSendStatusSent
+	return status == ProofSendStatusSent || status == ProofSendStatusFlowCompleted
 }
 
 func reasonForNonVerifiableSendDecision(status ProofSendStatus) string {
@@ -1061,6 +1231,9 @@ func validateVerifiedOTPProviderResult(result OTPProviderVerifyResult) error {
 	}
 	if strings.TrimSpace(result.DeviceBindingID) == "" {
 		return errors.New("OTP provider returned missing device binding reference")
+	}
+	if result.Purpose == ProofPurposeLogin && !safeKratosWidgetToken(result.SessionToken) {
+		return errors.New("OTP provider returned missing session credential")
 	}
 	if strings.TrimSpace(result.IdentityContext.ActorID) == "" ||
 		strings.TrimSpace(string(result.IdentityContext.ActorType)) == "" ||
@@ -1246,12 +1419,14 @@ func randomUUID() string {
 }
 
 type OTPHTTPHandler struct {
-	Service OTPAPI
-	Now     func() time.Time
+	Service                      OTPAPI
+	Now                          func() time.Time
+	AllowInsecureLoopbackCookies bool
 }
 
-func NewOTPHTTPHandler(service OTPAPI, now func() time.Time) OTPHTTPHandler {
-	return OTPHTTPHandler{Service: service, Now: now}
+func NewOTPHTTPHandler(service OTPAPI, now func() time.Time, allowInsecureLoopbackCookies ...bool) OTPHTTPHandler {
+	allow := len(allowInsecureLoopbackCookies) == 1 && allowInsecureLoopbackCookies[0]
+	return OTPHTTPHandler{Service: service, Now: now, AllowInsecureLoopbackCookies: allow}
 }
 
 func (h OTPHTTPHandler) Send(w http.ResponseWriter, r *http.Request) {
@@ -1322,7 +1497,34 @@ func (h OTPHTTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		ActorID:   result.IdentityContext.ActorID,
 		ActorType: string(result.IdentityContext.ActorType),
 	})
+	w.Header().Set("Cache-Control", "no-store")
+	if request.ClientSurface == OperatorWebClientSurface {
+		expiresAt := result.IdentityContext.ExpiresAt.UTC()
+		http.SetCookie(w, &http.Cookie{
+			Name:     "zapna_kratos_session",
+			Value:    result.SessionToken,
+			Path:     "/",
+			Expires:  expiresAt,
+			MaxAge:   max(1, int(time.Until(expiresAt).Seconds())),
+			HttpOnly: true,
+			Secure:   !h.AllowInsecureLoopbackCookies || !loopbackRequestHost(r.Host),
+			SameSite: http.SameSiteLaxMode,
+		})
+		result.SessionToken = ""
+	} else {
+		w.Header().Set(NativeSessionHeader, result.SessionToken)
+		result.SessionToken = ""
+	}
 	writeOTPJSON(w, http.StatusOK, result, request.RequestID)
+}
+
+func loopbackRequestHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	host = strings.Trim(host, "[]")
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
 func writeOTPJSON(w http.ResponseWriter, status int, body any, requestID string) {
@@ -1357,6 +1559,9 @@ func writeOTPProblem(w http.ResponseWriter, r *http.Request, err any) {
 	default:
 		problem = api.NewProblem("system.internal", requestID, nil, nil)
 	}
+	if problem.Code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	}
 	if retryAfter > 0 {
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
 	}
@@ -1377,8 +1582,10 @@ func currentSessionEvidence(r *http.Request) string {
 	if value := strings.TrimSpace(r.Header.Get("Authorization")); value != "" {
 		return value
 	}
-	if value := strings.TrimSpace(r.Header.Get("Cookie")); value != "" {
-		return value
+	if cookie, err := r.Cookie("zapna_kratos_session"); err == nil {
+		if value := strings.TrimSpace(cookie.Value); value != "" {
+			return "Bearer " + value
+		}
 	}
 	if value := strings.TrimSpace(r.Header.Get("X-Kratos-Session")); value != "" {
 		return value

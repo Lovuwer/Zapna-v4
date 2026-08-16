@@ -6,6 +6,8 @@ const root = process.cwd();
 const ruleset = await readJson(join(root, ".github/rulesets/v2-001-branch-protection.json"));
 const requiredContexts = [
   "repo-layout",
+  "repo-catalog-validate",
+  "repo-context-eval",
   "repo-format",
   "repo-lint",
   "repo-typecheck",

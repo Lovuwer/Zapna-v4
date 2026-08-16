@@ -329,6 +329,17 @@ export async function collectV2029SecurityChecks({ root = process.cwd() } = {}) 
     [paths.compose, paths.dockerfile, paths.seaweedDockerfile, paths.seaweedPatch, paths.seaweedProvenance, paths.seaweedReadme],
   ));
 
+  const coreSourceReadableByRuntime =
+    /^\s*COPY\s+--chown=1000:1000\s+services\/core\s+\.\/\s*$/m.test(dockerfile);
+  checks.push(v2029Check(
+    "V2-029-CORE-RUNTIME-SOURCE-READABLE",
+    coreSourceReadableByRuntime,
+    coreSourceReadableByRuntime
+      ? "The Core source and migrations are owned by the non-root runtime user."
+      : "The Core source copy must use --chown=1000:1000 so the runtime user can read migrations regardless of checkout umask.",
+    [paths.dockerfile],
+  ));
+
   const docFailures = [];
   for (const [path, fragments] of V2_029_OPERATIONAL_DOC_CONTRACTS) {
     const content = await readTextOrEmpty(join(root, path));

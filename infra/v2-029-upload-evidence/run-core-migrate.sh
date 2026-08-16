@@ -4,6 +4,8 @@ set -eu
 . /usr/local/lib/zapna-file-secret.lib
 
 mode=${1:-migrate}
+ZAPNA_CORE_MIGRATIONS_DIR=${ZAPNA_CORE_MIGRATIONS_DIR:-/workspace/services/core/migrations}
+export ZAPNA_CORE_MIGRATIONS_DIR
 case "$mode" in
   baseline-fixture)
     application_password=$(read_bounded_file_secret /run/secrets/postgres_app_password 32 128) || {

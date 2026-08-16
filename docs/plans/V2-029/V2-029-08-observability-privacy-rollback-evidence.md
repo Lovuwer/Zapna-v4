@@ -45,9 +45,9 @@ Plan 08 owns the one consolidated release-candidate session,
   `zapna-with-tenant`, `zapna-idempotency-pattern`,
   `zapna-pii-scrubber-india`, `systematic-debugging`,
   `verification-before-completion`, and `requesting-code-review`.
-- [ ] Apply `docs/agent-guides/model-orchestration.md` and
-  `zapna-slice-review-verdict`; use independent Luna xhigh review for
-  security/privacy evidence and rollback, and Terra for architecture/source
+- [ ] Run `pnpm repo:context` and apply its emitted route plus
+  `zapna-slice-review-verdict`; use the emitted independent review for
+  security/privacy evidence, rollback, architecture, and source
   authority.
 
 ## Owned Surfaces

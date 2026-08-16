@@ -44,9 +44,9 @@ func TestReadCatalogImportRunDetailPresenceMatrix(t *testing.T) {
 		{ImportRunValidationFailed, false, false, false, false},
 		{ImportRunCancelled, false, false, false, false},
 		{ImportRunSuperseded, false, false, false, false},
-		{ImportRunPreviewReady, true, false, false, true},
-		{ImportRunReviewInProgress, true, false, false, true},
-		{ImportRunApprovalRevoked, true, false, false, true},
+		{ImportRunPreviewReady, true, true, false, true},
+		{ImportRunReviewInProgress, true, true, false, true},
+		{ImportRunApprovalRevoked, true, true, false, true},
 		{ImportRunApproved, true, true, true, true},
 		{ImportRunApplying, true, true, true, true},
 		{ImportRunApplied, true, true, true, true},
@@ -77,6 +77,23 @@ func TestReadCatalogImportRunDetailPresenceMatrix(t *testing.T) {
 				t.Fatalf("presence = preview:%t approved:%t identity:%t summary:%t", result.PreviewHash != "", result.ApprovedDecisionSetHash != "", result.IdentityBindingSetHash != "", result.Summary != nil)
 			}
 		})
+	}
+}
+
+func TestReadCatalogImportRunDetailAllowsFrozenIdentitySetDuringBatchReview(t *testing.T) {
+	row := validReadRunRow(ImportRunReviewInProgress)
+	row.PreviewHash = pgtype.Text{String: validHash(), Valid: true}
+	row.ApprovedDecisionSetHash = pgtype.Text{String: validHash(), Valid: true}
+	row.IdentityBindingSetHash = pgtype.Text{String: validHash(), Valid: true}
+	row.PreviewSummaryJson = []byte(`{"accepted":1,"needs_review":0,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`)
+	row.AcceptedRowCount = 1
+
+	result, err := readCatalogImportRunDetail(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IdentityBindingSetHash != validHash() {
+		t.Fatalf("identity binding set hash = %q", result.IdentityBindingSetHash)
 	}
 }
 

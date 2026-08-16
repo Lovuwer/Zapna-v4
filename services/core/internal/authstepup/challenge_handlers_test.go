@@ -100,6 +100,7 @@ func TestStepUpChallengeHTTPHandlerVerifyPropagatesFactsAndReturnsToken(t *testi
 	request = request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
 	request.Header.Set(api.RequestIDHeader, challengeTestRequest)
 	request.Header.Set("Authorization", "Bearer kratos-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
 	request.Header.Set(idempotency.Header, "idem-handler-verify-001")
 	request.Header.Set("X-Correlation-ID", "corr-handler")
 	request.Header.Set("X-Client-Operation-ID", "op-handler")
@@ -131,6 +132,9 @@ func TestStepUpChallengeHTTPHandlerVerifyPropagatesFactsAndReturnsToken(t *testi
 	}
 	if service.verifyLast.RawSessionEvidence != "Bearer kratos-session" || service.verifyLast.WebSocketCredential {
 		t.Fatalf("session facts = evidence:%q ws:%t", service.verifyLast.RawSessionEvidence, service.verifyLast.WebSocketCredential)
+	}
+	if service.verifyLast.DeviceBindingProof != "v1:binding:secret" {
+		t.Fatalf("device binding proof was not propagated")
 	}
 }
 

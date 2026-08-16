@@ -1,0 +1,63 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.owner-onboarding",
+  "path": "services/core/internal/owneronboarding",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Identity",
+  "summary": "Invite-only initial supermarket owner bootstrap and its phone-bound, single-use authority.",
+  "aliases": [
+    "supermarket signup",
+    "initial owner",
+    "owner invite",
+    "store bootstrap"
+  ],
+  "capabilities": [
+    {
+      "id": "onboarding.initial-owner-bootstrap",
+      "scope": "deployment invite through initial owner, tenant, and store shell",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "customer signup",
+    "ordinary staff provisioning",
+    "outlet configuration",
+    "catalog import"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/owneronboarding/service.go",
+      "symbol": "NewService"
+    },
+    {
+      "path": "services/core/internal/owneronboarding/service.go",
+      "symbol": "NewSignupService"
+    },
+    {
+      "path": "services/core/internal/owneronboarding/service.go",
+      "symbol": "NewSignupCompletionService"
+    },
+    {
+      "path": "services/core/internal/owneronboarding/store_shell.go",
+      "symbol": "NewStoreShellHTTPHandler"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/owneronboarding/service_test.go",
+    "symbol": "TestStartSignupBindsInviteAndPhoneBeforeStartingIdempotentOTP"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-013-operator-dashboard-base.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/owneronboarding"
+  ]
+}

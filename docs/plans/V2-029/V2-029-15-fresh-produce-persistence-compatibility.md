@@ -51,7 +51,7 @@ existing V2-004 migration authority, and V2-029 DB gates.
 - [x] Use Ponytail at `full`, `test-driven-development`,
   `systematic-debugging`, `verification-before-completion`, and
   `requesting-code-review`.
-- [x] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
+- [x] Run `pnpm repo:context` before dispatch or review,
   use `zapna-slice-review-verdict`, and use `zapna-cloud-worker` for every
   build/test/migration/diagnostic command.
 - [x] Treat forced RLS, migration rollback, and lease fencing as security

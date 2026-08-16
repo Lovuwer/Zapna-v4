@@ -149,6 +149,7 @@ func TestStoreLookupActiveDeviceAllowsVerifiedActiveBinding(t *testing.T) {
 		device: db.AuthDeviceBinding{
 			ID:                "33333333-3333-4333-8333-333333333333",
 			ActorID:           "11111111-1111-4111-8111-111111111111",
+			ClientSurface:     OperatorWebClientSurface,
 			BindingSecretHash: testDigest("device-secret"),
 			Status:            DeviceStatusActive,
 			AttestationStatus: "verified",
@@ -162,7 +163,8 @@ func TestStoreLookupActiveDeviceAllowsVerifiedActiveBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupActiveDevice error = %v", err)
 	}
-	if !decision.Allowed || !posture.Trusted || posture.Revoked {
+	if !decision.Allowed || !posture.Trusted || posture.Revoked ||
+		posture.ClientSurface != OperatorWebClientSurface {
 		t.Fatalf("posture=%#v decision=%#v", posture, decision)
 	}
 }

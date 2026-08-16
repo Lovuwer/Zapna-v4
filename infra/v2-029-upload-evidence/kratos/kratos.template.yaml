@@ -1,0 +1,84 @@
+dsn: __DSN__
+
+serve:
+  public:
+    base_url: https://images.example.test/
+    port: 4433
+    host: 0.0.0.0
+    tls:
+      cert:
+        path: /run/secrets/kratos_tls_cert
+      key:
+        path: /run/secrets/kratos_tls_key
+  admin:
+    base_url: https://kratos:4434/
+    port: 4434
+    host: 0.0.0.0
+    tls:
+      cert:
+        path: /run/secrets/kratos_tls_cert
+      key:
+        path: /run/secrets/kratos_tls_key
+
+session:
+  whoami:
+    # Core validates the returned AAL and requires explicit step-up proof on
+    # high-risk actions. Requiring Kratos's highest available AAL here would
+    # make ordinary AAL1 login sessions unresolvable after TOTP enrollment.
+    required_aal: aal1
+
+selfservice:
+  methods:
+    password:
+      enabled: true
+    totp:
+      enabled: true
+    code:
+      passwordless_enabled: true
+      mfa_enabled: false
+      enabled: false
+      config:
+        lifespan: 10m
+        missing_credential_fallback_enabled: false
+  default_browser_return_url: https://images.example.test/
+  allowed_return_urls:
+    - https://images.example.test/
+  flows:
+    error:
+      ui_url: https://images.example.test/auth/error
+    login:
+      ui_url: https://images.example.test/auth/login
+    registration:
+      ui_url: https://images.example.test/auth/registration
+      after:
+        code:
+          hooks:
+            - hook: session
+    settings:
+      ui_url: https://images.example.test/auth/settings
+    recovery:
+      enabled: false
+    verification:
+      enabled: true
+      ui_url: https://images.example.test/auth/verification
+
+identity:
+  default_schema_id: zapna-docker-evidence
+  schemas:
+    - id: zapna-docker-evidence
+      url: file:///etc/kratos/identity.schema.json
+
+secrets:
+  cookie:
+    - "__KRATOS_COOKIE_SECRET__"
+  cipher:
+    - "__KRATOS_CIPHER_SECRET__"
+
+hashers:
+  algorithm: bcrypt
+  bcrypt:
+    cost: 8
+
+log:
+  level: info
+  format: json

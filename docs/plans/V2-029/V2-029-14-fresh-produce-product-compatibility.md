@@ -76,7 +76,7 @@ idempotency/audit contracts, and the standard focused Go test runner.
 - [x] Use Ponytail at `full`, `test-driven-development`,
   `systematic-debugging`, `verification-before-completion`, and
   `requesting-code-review`.
-- [x] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
+- [x] Run `pnpm repo:context` before dispatch or review,
   use `zapna-slice-review-verdict`, and use `zapna-cloud-worker` for every
   build/test/diagnostic command.
 - [x] Apply the existing tenant and idempotency patterns; do not create a

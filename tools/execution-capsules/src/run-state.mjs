@@ -21,10 +21,30 @@ export function createRunState(baseline) {
     schema_version: "run-state.v1",
     baseline,
     active_capsules: {},
+    active_journeys: {},
     merged: {},
     external_blocks: {},
     updated_at: new Date().toISOString(),
   };
+}
+
+export function updateJourneyState(state, journeyID, patch) {
+  if (!journeyID || typeof journeyID !== "string") throw new Error("journey ID is required");
+  const next = structuredClone(state);
+  next.active_journeys ??= {};
+  next.active_journeys[journeyID] = {
+    ...(next.active_journeys[journeyID] ?? {
+      path: null,
+      candidate_sha: null,
+      status: "active",
+      current_stage_id: null,
+      first_broken_edge: null,
+      resume_command: null,
+    }),
+    ...patch,
+  };
+  next.updated_at = new Date().toISOString();
+  return next;
 }
 
 export function updateCapsuleState(state, capsuleID, patch) {

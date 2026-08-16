@@ -1,11 +1,25 @@
 {
-  "extends": "../../packages/tsconfig/base.json",
+  "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "baseUrl": "../..",
+    "strict": true,
+    "baseUrl": ".",
+    "customConditions": [
+      "react-native"
+    ],
     "paths": {
-      "@zapna/api-client-ts": ["packages/api-client-ts/src/index.ts"],
-      "@zapna/api-client-ts/*": ["packages/api-client-ts/src/*"]
+      "@zapna/api-client-ts": [
+        "../../packages/api-client-ts/src/index.ts"
+      ],
+      "@zapna/api-client-ts/*": [
+        "../../packages/api-client-ts/src/*"
+      ]
     }
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "src/**/*.ts", "src/**/*.tsx", "app.config.ts"]
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "app.config.ts"
+  ]
 }

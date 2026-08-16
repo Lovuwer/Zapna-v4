@@ -32,6 +32,7 @@ type StepUpChallengeVerifyRequest struct {
 	ClientOperationID   string `json:"-"`
 	IdempotencyKey      string `json:"-"`
 	RawSessionEvidence  string `json:"-"`
+	DeviceBindingProof  string `json:"-"`
 	WebSocketCredential bool   `json:"-"`
 }
 
@@ -117,7 +118,7 @@ type StepUpTokenIssuer interface {
 
 type StepUpTokenIssueStore interface {
 	LoadStepUpChallengeForVerify(context.Context, StepUpChallengeVerifyLookup) (StepUpChallengeRecord, error)
-	RecordStepUpTokenIssue(context.Context, StepUpTokenIssueRecord, audit.SecurityEvent, StepUpChallengeIdempotencyCompletion) error
+	RecordStepUpTokenIssue(context.Context, StepUpTokenIssueRecord, audit.SecurityEvent) error
 	RecordStepUpProofVerifyDenial(context.Context, string, string, audit.SecurityEvent, StepUpChallengeIdempotencyCompletion) error
 }
 
@@ -395,21 +396,7 @@ func (s *StepUpChallengeService) issueStepUpToken(ctx context.Context, request S
 			NonceHash:  challenge.ChallengeNonceHash,
 		},
 	}
-	pendingProblem := api.NewProblem(CodeProviderUnavailableFailClosed, request.RequestID, nil, nil)
-	body, err := json.Marshal(pendingProblem)
-	if err != nil {
-		return StepUpChallengeVerifyResponse{}, StepUpChallengeProblem("system.internal", 0, err)
-	}
 	completionTenantID := challengeIdempotencyTenant(authContext)
-	completion := StepUpChallengeIdempotencyCompletion{
-		TenantID:  completionTenantID,
-		Scope:     DefaultStepUpProofVerifyIdempotencyScope,
-		Key:       request.IdempotencyKey,
-		Status:    pendingProblem.Status,
-		Body:      body,
-		RequestID: request.RequestID,
-		ActorID:   authContext.ActorID,
-	}
 	event, err := NewSecurityEvent(EventAuthStepUpProofVerified, SecurityEventInput{
 		EventID:                  s.newEventID(),
 		TenantID:                 challenge.TenantID,
@@ -464,7 +451,7 @@ func (s *StepUpChallengeService) issueStepUpToken(ctx context.Context, request S
 		ActorID:            authContext.ActorID,
 		ProofVerifiedAt:    proof.CompletedAt.UTC(),
 	}
-	if err := store.RecordStepUpTokenIssue(ctx, issue, event, completion); err != nil {
+	if err := store.RecordStepUpTokenIssue(ctx, issue, event); err != nil {
 		return StepUpChallengeVerifyResponse{}, normalizeStepUpChallengeError(err, CodeProviderUnavailableFailClosed)
 	}
 	signed, err := s.TokenSigner.Sign(ctx, issueInput)
@@ -485,7 +472,7 @@ func (s *StepUpChallengeService) issueStepUpToken(ctx context.Context, request S
 		ExpiresInSeconds: response.ExpiresInSeconds,
 		TokenClaims:      response.TokenClaims,
 	}
-	body, err = json.Marshal(replayDescriptor)
+	body, err := json.Marshal(replayDescriptor)
 	if err != nil {
 		return StepUpChallengeVerifyResponse{}, StepUpChallengeProblem("system.internal", 0, err)
 	}
@@ -770,6 +757,7 @@ func stepUpChallengeRequestFromVerify(request StepUpChallengeVerifyRequest) Step
 		ClientOperationID:  request.ClientOperationID,
 		IdempotencyKey:     request.IdempotencyKey,
 		RawSessionEvidence: request.RawSessionEvidence,
+		DeviceBindingProof: request.DeviceBindingProof,
 	}
 }
 

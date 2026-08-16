@@ -35,12 +35,13 @@ type CatalogCategoryListEnvelope struct {
 }
 
 type CatalogListingProductResponse struct {
-	ProductID     string  `json:"product_id"`
-	DisplayName   string  `json:"display_name"`
-	Brand         *string `json:"brand,omitempty"`
-	PackSize      string  `json:"pack_size"`
-	UnitOfMeasure string  `json:"unit_of_measure"`
-	ImageUploadID *string `json:"image_upload_id,omitempty"`
+	ProductID       string  `json:"product_id"`
+	DisplayName     string  `json:"display_name"`
+	Brand           *string `json:"brand,omitempty"`
+	PackSize        string  `json:"pack_size"`
+	UnitOfMeasure   string  `json:"unit_of_measure"`
+	ImageUploadID   *string `json:"image_upload_id,omitempty"`
+	PrimaryImageRef string  `json:"primary_image_ref"`
 }
 
 type CatalogListingCategoryResponse struct {
@@ -49,8 +50,10 @@ type CatalogListingCategoryResponse struct {
 }
 
 type CatalogListingPriceResponse struct {
-	MRPPaise          *int32 `json:"mrp_paise"`
-	SellingPricePaise *int32 `json:"selling_price_paise"`
+	MRPPaise            *int32 `json:"mrp_paise"`
+	SellingPricePaise   *int32 `json:"selling_price_paise"`
+	DisplayMRP          string `json:"display_mrp"`
+	DisplaySellingPrice string `json:"display_selling_price"`
 }
 
 type CatalogListingStockResponse struct {

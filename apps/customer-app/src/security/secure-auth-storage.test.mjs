@@ -22,12 +22,16 @@ test("customer app stores auth secrets only in approved OS-backed storage", asyn
 
   await storage.storeKratosNativeSessionToken("invalid-fixture-kratos-native-token");
   await storage.storeZapnaDeviceSecret("invalid-fixture-device-secret");
+  await storage.storeZapnaDeviceBindingProof(
+    "v1:10000000-0000-4000-8000-000000000001:invalid-fixture-device-secret"
+  );
 
   assert.deepEqual(writes.map((write) => write.key), [
     "zapna.customer-app.kratos_native_session_token",
-    "zapna.customer-app.device_secret"
+    "zapna.customer-app.device_secret",
+    "zapna.customer-app.device_binding_proof"
   ]);
-  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true]);
+  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true, false]);
   assert.throws(() => createNativeSecureAuthStorage({
     provider: "async-storage",
     osBacked: false,
@@ -55,6 +59,7 @@ test("customer app production auth storage binds to Expo SecureStore", async () 
 
   await storage.storeKratosNativeSessionToken("invalid-fixture-kratos-native-token");
   assert.equal(await storage.getKratosNativeSessionToken(), "current-session");
+  assert.equal(await storage.getZapnaDeviceBindingProof(), "current-session");
   await storage.clearAuthSession();
 
   assert.deepEqual(writes, [{
@@ -65,10 +70,14 @@ test("customer app production auth storage binds to Expo SecureStore", async () 
       keychainAccessible: "after-first-unlock-device-only"
     }
   }]);
-  assert.deepEqual(reads, ["zapna.customer-app.kratos_native_session_token"]);
+  assert.deepEqual(reads, [
+    "zapna.customer-app.kratos_native_session_token",
+    "zapna.customer-app.device_binding_proof"
+  ]);
   assert.deepEqual(deletes, [
     "zapna.customer-app.kratos_native_session_token",
-    "zapna.customer-app.device_secret"
+    "zapna.customer-app.device_secret",
+    "zapna.customer-app.device_binding_proof"
   ]);
 });
 
@@ -90,7 +99,8 @@ test("customer app reads and deletes its current session", async () => {
   await storage.clearAuthSession();
   assert.deepEqual(deletes, [
     "zapna.customer-app.kratos_native_session_token",
-    "zapna.customer-app.device_secret"
+    "zapna.customer-app.device_secret",
+    "zapna.customer-app.device_binding_proof"
   ]);
 });
 

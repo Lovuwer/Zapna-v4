@@ -1,103 +1,57 @@
 spec_id: V2-014
-title: Phase 1 Google Maps Provider And Zapna Serviceability
-status: Phase 1 reset contract
-production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+title: Phase 1 Google Map Pin And Radius Serviceability
+status: Active bounded-pilot contract
+production_readiness: Not self-approved; requires focused integration evidence
+updated_for: single-supermarket delivery pilot
+updated_at: 2026-08-10
 
-# V2-014: Phase 1 Google Maps Provider And Zapna Serviceability
+# V2-014: Phase 1 Google Map Pin And Radius Serviceability
 
 ## Purpose And Authority
 
-Google Maps improves address UX through place search, map pin, reverse
-geocoding, and external rider navigation. Google suggestions never decide
-whether Zapna accepts an order.
+Phase 1 uses one confirmed WGS84 outlet center and one positive delivery radius
+in meters. Google Maps/Places supplies search, map, pin, and reverse-geocoding
+UX. Provider output is untrusted; Zapna's server-side distance decision alone
+decides whether a confirmed customer pin is serviceable.
 
-Zapna serviceability is the authority: one configurable outlet radius plus
-manual allow/deny overrides.
+The legacy filename does not activate MapmyIndia, OSRM, polygons, routing
+optimization, or a geographic platform.
 
-## Phase 1 Scope
+## Phase 1 Behavior
 
-- Server-mediated Google Places search/session details and reverse geocoding for
-  customer address entry.
-- Confirmed latitude/longitude pin plus structured customer-entered address.
-- Distance from the one outlet using deterministic server geospatial math.
-- Operator-configured delivery radius.
-- Audited manual allow/deny overrides with deny taking precedence.
-- Immutable serviceability decision id/version/reason attached to quote/order.
-- External Google Maps navigation intent for the assigned rider.
+- The invited owner records the pilot outlet center and radius before
+  activation.
+- The customer searches for a Google place, inspects or moves the pin, corrects
+  structured address text, and explicitly confirms it.
+- The server validates coordinates and calculates deterministic geodesic
+  distance from the single outlet center.
+- A pin is serviceable only when its distance is less than or equal to the
+  configured radius. The response includes a stable decision/version reference
+  consumed by cart and V2-068 admission.
+- Provider timeout or malformed data fails visibly. The client never guesses
+  serviceability.
 
-## Out Of Scope
+## Interfaces
 
-- MapmyIndia/Mappls, OSRM, route optimization, ETA promises, distance-matrix
-  dispatch, polygons, H3, multi-outlet routing, client-side serviceability
-  decisions, live rider tracking, or address inferred without confirmation.
+- Customer: location search, place detail, reverse geocode, and serviceability
+  resolve routes used by V2-070.
+- Owner: authenticated read/update of the sole outlet center and radius.
+- Internal: revalidation by V2-068 at order admission.
 
-## Deep Module Boundary
+Exact paths are registered through V2-050 and generated clients; this document
+does not authorize parallel handwritten transports.
 
-The `serviceability` module exposes place-provider adapters plus one
-`decide_delivery` command. Google responses are untrusted provider input;
-normalized coordinates/address candidates are validated before use.
+## Deferred
 
-The provider API key/secret is server-restricted and never accepted from the
-client. Apps and Google cannot write serviceability decisions.
+Polygons, allow/deny overrides, overlapping-store arbitration, multi-outlet
+selection, route ETA, traffic, route optimization, H3 indexing, boundary
+editors, batch geocoding, and global configuration serialization are deferred.
+Existing unused support code may remain, but none is a Phase 1 dependency.
 
-## Decision Order
+## Safety And Acceptance
 
-```text
-manual deny override
--> manual allow override
--> configured radius check
--> deny
-```
-
-- Overrides are bounded, versioned, outlet-scoped, and audited.
-- Delivery requires a confirmed current pin and allowed decision.
-- Store pickup does not require delivery serviceability.
-- Quote/admission revalidates the decision version.
-
-## HTTP Contract
-
-| Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/customer/locations/search?q=&session_token=` | Server-mediated Google place suggestions. |
-| `GET` | `/v1/customer/locations/place/{place_id}?session_token=` | Safe place detail for pin confirmation. |
-| `POST` | `/v1/customer/locations/reverse-geocode` | Safe candidate address for a supplied pin. |
-| `POST` | `/v1/customer/serviceability/check` | Authoritative Zapna decision for confirmed pin/address version. |
-| `GET/POST` | `/v1/operator/serviceability/config` | Versioned radius configuration. |
-| `GET/POST` | `/v1/operator/serviceability/overrides` | Audited allow/deny overrides. |
-
-## Privacy And Failure Rules
-
-- Raw queries, addresses, coordinates, place payloads, and navigation URLs are
-  absent from logs, metrics, and behavioral analytics.
-- Store only confirmed customer address/pin and minimal provider provenance;
-  discard suggestion payloads under the retention policy.
-- Provider outage disables new search/reverse-geocode but never changes saved
-  addresses, accepted orders, or existing serviceability facts.
-- Customers may adjust the pin and structured address before confirming.
-
-## Verification Evidence Required
-
-- Provider response validation, key restriction, timeout, quota, and redaction
-  tests.
-- Radius-boundary and allow/deny precedence tests.
-- Wrong-outlet/RLS and decision-version tests.
-- Pickup bypass and admission revalidation tests.
-- External Google Maps intent test without delivery-state mutation.
-
-## Definition Of Done
-
-- Google provides location UX; Zapna alone decides serviceability.
-- Radius plus manual overrides support the one outlet.
-- No MapmyIndia, OSRM, optimizer, live tracking, or multi-outlet router remains
-  active.
-
-## Foundation Usage Evidence
-
-- Owning product/spec slice: V2-014 serviceability/provider boundary.
-- Foundation owners: V2-004 runtime/RLS, V2-026 operator capability, V2-050
-  OpenAPI/generated clients.
-- Forbidden/deferred: MapmyIndia, OSRM, V2-048, polygons, route optimization,
-  live tracking, and multi-outlet.
-- New foundation introduced: No.
+Google keys remain server-side or platform-restricted. Location text and
+coordinates are PII and must be scrubbed from routine logs. Tests cover valid,
+invalid, boundary, outside-radius, provider-failure, and stale-decision cases.
+The cross-app journey must use a real confirmed address and prove admission is
+accepted inside the radius and rejected outside it.

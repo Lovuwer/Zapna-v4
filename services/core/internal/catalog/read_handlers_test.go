@@ -16,11 +16,13 @@ import (
 )
 
 const (
-	readTestTenantID  = "11111111-1111-4111-8111-111111111111"
-	readTestStoreID   = "22222222-2222-4222-8222-222222222222"
-	readTestOutletID  = "33333333-3333-4333-8333-333333333333"
-	readTestActorID   = "44444444-4444-4444-8444-444444444444"
-	readTestRequestID = "55555555-5555-4555-8555-555555555555"
+	readTestTenantID        = "11111111-1111-4111-8111-111111111111"
+	readTestStoreID         = "22222222-2222-4222-8222-222222222222"
+	readTestOutletID        = "33333333-3333-4333-8333-333333333333"
+	readTestActorID         = "44444444-4444-4444-8444-444444444444"
+	readTestRequestID       = "55555555-5555-4555-8555-555555555555"
+	readTestListingImageRef = "/variants/staging/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	readTestDetailImageRef  = "/variants/staging/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 func TestCatalogReadCategoriesGuardDisabledDoesNotQuery(t *testing.T) {
@@ -284,9 +286,15 @@ func TestCatalogReadListingsUsePublishedRowsPricePaiseStockAndSignedCursor(t *te
 		got.Price.SellingPricePaise == nil || *got.Price.SellingPricePaise != 9900 {
 		t.Fatalf("listing price/data = %#v", got)
 	}
+	if got.Price.DisplayMRP != "₹120.00" || got.Price.DisplaySellingPrice != "₹99.00" {
+		t.Fatalf("listing display prices = %#v, want server-authored INR strings", got.Price)
+	}
 	if got.Stock.QuantityAvailable == nil || *got.Stock.QuantityAvailable != "4.000" || got.Stock.State != "in_stock" ||
 		got.Stock.Version == nil || *got.Stock.Version != 7 {
 		t.Fatalf("listing stock = %#v", got.Stock)
+	}
+	if got.Product.PrimaryImageRef != readTestListingImageRef {
+		t.Fatalf("listing primary image ref = %q, want safe listing variant", got.Product.PrimaryImageRef)
 	}
 	if !envelope.Data.Page.HasMore || envelope.Data.Page.NextCursor == "" || envelope.Data.Page.Sort == "unstable" {
 		t.Fatalf("page metadata = %#v, want signed cursor with stable sort", envelope.Data.Page)
@@ -362,7 +370,10 @@ func TestCatalogReadSparsePaginationAdvancesCursorPastRejectedCandidates(t *test
 		readiness: map[string]ImageReadiness{
 			first.ImageUploadID.String:  {Reason: ImageReadinessQuarantined},
 			second.ImageUploadID.String: {Reason: ImageReadinessVariantMissing},
-			third.ImageUploadID.String:  {Ready: true, Reason: ImageReadinessReady},
+			third.ImageUploadID.String: {
+				Ready: true, Reason: ImageReadinessReady,
+				PrimaryImageRef: readTestListingImageRef,
+			},
 		},
 	}
 	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
@@ -477,6 +488,9 @@ func TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs(t *tes
 	if got.ListingID != detail.ListingID || got.Product.ImageUploadID == nil || *got.Product.ImageUploadID != "99999999-9999-4999-8999-999999999999" {
 		t.Fatalf("detail listing/product = %#v", got)
 	}
+	if got.Product.PrimaryImageRef != readTestDetailImageRef {
+		t.Fatalf("detail primary image ref = %q, want safe detail variant", got.Product.PrimaryImageRef)
+	}
 	if len(got.SourceRefs) != 2 ||
 		got.SourceRefs[0] != (CatalogSourceRef{Kind: "listing_import_run", ID: "77777777-7777-4777-8777-777777777777"}) ||
 		got.SourceRefs[1] != (CatalogSourceRef{Kind: "stock_import_run", ID: "88888888-8888-4888-8888-888888888888"}) {
@@ -549,11 +563,14 @@ func (f *fakePublishedReadStore) ResolveProductImageReadinessBatch(
 	_ context.Context,
 	_ CatalogScope,
 	uploadIDs []string,
-	_ ImageReadinessPurpose,
+	purpose ImageReadinessPurpose,
 ) (map[string]ImageReadiness, error) {
 	result := make(map[string]ImageReadiness, len(uploadIDs))
 	for _, uploadID := range uploadIDs {
-		result[uploadID] = ImageReadiness{Ready: true, Reason: ImageReadinessReady}
+		result[uploadID] = ImageReadiness{
+			Ready: true, Reason: ImageReadinessReady,
+			PrimaryImageRef: imageRefForReadPurpose(purpose),
+		}
 	}
 	return result, nil
 }
@@ -562,9 +579,19 @@ func (f *fakePublishedReadStore) ResolveProductImageReadiness(
 	_ context.Context,
 	_ CatalogScope,
 	_ string,
-	_ ImageReadinessPurpose,
+	purpose ImageReadinessPurpose,
 ) (ImageReadiness, error) {
-	return ImageReadiness{Ready: true, Reason: ImageReadinessReady}, nil
+	return ImageReadiness{
+		Ready: true, Reason: ImageReadinessReady,
+		PrimaryImageRef: imageRefForReadPurpose(purpose),
+	}, nil
+}
+
+func imageRefForReadPurpose(purpose ImageReadinessPurpose) string {
+	if purpose == ImageReadinessPurposeCustomerDetail {
+		return readTestDetailImageRef
+	}
+	return readTestListingImageRef
 }
 
 func publishedListing(listingID string, name string, categorySort int32) coredb.PublishedCatalogListing {

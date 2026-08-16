@@ -1,9 +1,11 @@
 import * as ExpoApplication from "expo-application";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as ExpoUpdates from "expo-updates";
 import { mobileNativeRuntimeMetadataFromExpoModules, resolveMobileAppMetadata, type ZapnaMobileAppMetadata, type ZapnaMobileUpdateChannel } from "@zapna/api-client-ts";
-import appConfig from "../app.config.js";
+import appConfig from "../app.config";
 
 const release = appConfig.expo.extra.zapna.mobileRelease;
+const runningInExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 const resolvedMetadata = resolveMobileAppMetadata({
   app: "rider",
   fallback: {
@@ -13,7 +15,12 @@ const resolvedMetadata = resolveMobileAppMetadata({
     updateChannel: mobileUpdateChannel(release.updateChannel),
     apiClientVersion: "1.0.0"
   },
-  runtime: mobileNativeRuntimeMetadataFromExpoModules(ExpoApplication, ExpoUpdates, { app: "rider", requireComplete: true })
+  runtime: runningInExpoGo
+    ? null
+    : mobileNativeRuntimeMetadataFromExpoModules(ExpoApplication, ExpoUpdates, {
+        app: "rider",
+        requireComplete: true
+      })
 });
 
 export const appMetadata = {

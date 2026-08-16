@@ -823,6 +823,57 @@ func (q *Queries) InsertV2035MappingSuggestion(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const listV2035MappingProfilesForTarget = `-- name: ListV2035MappingProfilesForTarget :many
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at, activation_predecessor_profile_id, activation_predecessor_profile_version
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND mapping_profile_id = $2::uuid
+ORDER BY store_id, outlet_id
+LIMIT 2
+`
+
+type ListV2035MappingProfilesForTargetParams struct {
+	TenantID         string
+	MappingProfileID string
+}
+
+func (q *Queries) ListV2035MappingProfilesForTarget(ctx context.Context, db DBTX, arg ListV2035MappingProfilesForTargetParams) ([]MappingProfile, error) {
+	rows, err := db.Query(ctx, listV2035MappingProfilesForTarget, arg.TenantID, arg.MappingProfileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MappingProfile{}
+	for rows.Next() {
+		var i MappingProfile
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.MappingProfileID,
+			&i.ParseRunID,
+			&i.ImportKind,
+			&i.ProfileVersion,
+			&i.FieldMapJson,
+			&i.CreatedFromRunID,
+			&i.ApprovedByActorID,
+			&i.State,
+			&i.StateVersion,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ActivationPredecessorProfileID,
+			&i.ActivationPredecessorProfileVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listV2035MappingSuggestionsForProfile = `-- name: ListV2035MappingSuggestionsForProfile :many
 SELECT tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
 FROM public.mapping_suggestion

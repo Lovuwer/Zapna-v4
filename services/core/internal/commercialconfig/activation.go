@@ -6,9 +6,11 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
@@ -62,7 +64,8 @@ type ActivationService struct {
 	lockScope        func(context.Context, db.Tx, tenantscope.Scope) error
 	readCurrent      func(context.Context, db.Tx, ReadCurrentQuery) (Facts, error)
 	insertFacts      func(context.Context, db.Tx, Facts, string) error
-	marshalResponse  func(Facts) (int, []byte, error)
+	marshalResponse  func(Facts, string, time.Time) (int, []byte, error)
+	clock            func() time.Time
 }
 
 func NewActivationService(
@@ -273,7 +276,7 @@ func (service *ActivationService) activateStarted(
 	if service.marshalResponse != nil {
 		marshalResponse = service.marshalResponse
 	}
-	status, body, err := marshalResponse(candidate)
+	status, body, err := marshalResponse(candidate, command.RequestID, service.now())
 	if err != nil {
 		return err
 	}
@@ -313,21 +316,38 @@ func (service *ActivationService) writeAudit(
 	})
 }
 
-func marshalActivationResponse(facts Facts) (int, []byte, error) {
-	body, err := json.Marshal(commercialConfigurationActivationResponse{
-		MinimumOrderSubtotalPaise:          facts.MinimumOrderSubtotalPaise,
-		DeliveryFeePaise:                   facts.DeliveryFeePaise,
-		FreeDeliverySubtotalThresholdPaise: facts.FreeDeliverySubtotalThresholdPaise,
-		Version:                            facts.Version,
+func marshalActivationResponse(facts Facts, requestID string, servedAt time.Time) (int, []byte, error) {
+	body, err := json.Marshal(commercialEnvelope[commercialConfigurationActivationResponse]{
+		Data: commercialConfigurationActivationResponse{
+			MinimumOrderSubtotalPaise:          facts.MinimumOrderSubtotalPaise,
+			DeliveryFeePaise:                   facts.DeliveryFeePaise,
+			FreeDeliverySubtotalThresholdPaise: facts.FreeDeliverySubtotalThresholdPaise,
+			Version:                            facts.Version,
+		},
+		Meta: api.ResponseMeta{
+			RequestID:     requestID,
+			ServedAt:      servedAt.UTC().Format(time.RFC3339Nano),
+			APIVersion:    "v1",
+			SchemaVersion: "1.0.0",
+		},
 	})
 	return http.StatusOK, body, err
 }
 
 func activationFactsFromResponse(scope tenantscope.Scope, body []byte) (Facts, error) {
-	var response commercialConfigurationActivationResponse
-	if err := json.Unmarshal(body, &response); err != nil {
+	var envelope commercialEnvelope[commercialConfigurationActivationResponse]
+	if err := json.Unmarshal(body, &envelope); err != nil {
 		return Facts{}, err
 	}
+	if strings.TrimSpace(envelope.Meta.RequestID) == "" ||
+		envelope.Meta.APIVersion != "v1" ||
+		envelope.Meta.SchemaVersion != "1.0.0" {
+		return Facts{}, ErrActivationUnavailable
+	}
+	if _, err := time.Parse(time.RFC3339Nano, envelope.Meta.ServedAt); err != nil {
+		return Facts{}, ErrActivationUnavailable
+	}
+	response := envelope.Data
 	facts := Facts{
 		Scope: scope, Version: response.Version,
 		MinimumOrderSubtotalPaise:          response.MinimumOrderSubtotalPaise,
@@ -338,4 +358,11 @@ func activationFactsFromResponse(scope tenantscope.Scope, body []byte) (Facts, e
 		return Facts{}, err
 	}
 	return facts, nil
+}
+
+func (service *ActivationService) now() time.Time {
+	if service != nil && service.clock != nil {
+		return service.clock().UTC()
+	}
+	return time.Now().UTC()
 }

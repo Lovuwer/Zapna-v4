@@ -30,6 +30,8 @@ const (
 	xlsxContentTheme     = "application/vnd.openxmlformats-officedocument.theme+xml"
 	xlsxContentCoreProps = "application/vnd.openxmlformats-package.core-properties+xml"
 	xlsxContentExtProps  = "application/vnd.openxmlformats-officedocument.extended-properties+xml"
+	xlsxContentDrawing   = "application/vnd.openxmlformats-officedocument.drawing+xml"
+	xlsxContentPerson    = "application/vnd.ms-excel.person+xml"
 )
 
 type xlsxRelationshipKind string
@@ -43,6 +45,8 @@ const (
 	xlsxRelationshipTheme          xlsxRelationshipKind = "theme"
 	xlsxRelationshipCoreProperties xlsxRelationshipKind = "core-properties"
 	xlsxRelationshipExtendedProps  xlsxRelationshipKind = "extended-properties"
+	xlsxRelationshipDrawing        xlsxRelationshipKind = "drawing"
+	xlsxRelationshipPerson         xlsxRelationshipKind = "person"
 )
 
 type xlsxRelationship struct {
@@ -74,6 +78,7 @@ type xlsxPackageModel struct {
 	facts         map[string]*xlsxPartFacts
 	worksheets    map[string]struct{}
 	tables        map[string]struct{}
+	inertMetadata map[string]struct{}
 }
 
 type xlsxXMLBudget struct {
@@ -101,6 +106,7 @@ func buildXLSXPackageModel(ctx context.Context, source []byte, limits ParserLimi
 		facts:         make(map[string]*xlsxPartFacts),
 		worksheets:    make(map[string]struct{}),
 		tables:        make(map[string]struct{}),
+		inertMetadata: make(map[string]struct{}),
 	}
 	maxCompressed := uint64(limits.MaxFileBytes)                          // #nosec G115 -- positive bounded parser limit
 	maxUncompressed := uint64(limits.MaxFileBytes * maxXLSXExpansionRate) // #nosec G115 -- positive 50 MiB parser limit multiplied by four
@@ -336,6 +342,14 @@ func (model *xlsxPackageModel) resolveRelationshipGraph() error {
 				}
 				model.tables[relationship.resolvedTarget] = struct{}{}
 			}
+			if relationship.kind == xlsxRelationshipDrawing {
+				model.inertMetadata[relationship.resolvedTarget] = struct{}{}
+			}
+		}
+	}
+	for _, relationship := range model.relationships[workbookPart] {
+		if relationship.kind == xlsxRelationshipPerson {
+			model.inertMetadata[relationship.resolvedTarget] = struct{}{}
 		}
 	}
 	return nil
@@ -355,6 +369,12 @@ func (model xlsxPackageModel) validateActiveContent(limits ParserLimits) error {
 	}
 	for table := range model.tables {
 		facts := model.facts[table]
+		if facts == nil || facts.formula || facts.dde {
+			return unsafeXLSXProblem()
+		}
+	}
+	for metadata := range model.inertMetadata {
+		facts := model.facts[metadata]
 		if facts == nil || facts.formula || facts.dde {
 			return unsafeXLSXProblem()
 		}
@@ -403,6 +423,8 @@ func (model xlsxPackageModel) validRelationshipDestination(owner string, relatio
 		xlsxRelationshipTheme:          xlsxContentTheme,
 		xlsxRelationshipCoreProperties: xlsxContentCoreProps,
 		xlsxRelationshipExtendedProps:  xlsxContentExtProps,
+		xlsxRelationshipDrawing:        xlsxContentDrawing,
+		xlsxRelationshipPerson:         xlsxContentPerson,
 	}[relationship.kind]
 	if expectedContentType == "" || model.contentTypes[relationship.resolvedTarget] != expectedContentType {
 		return false
@@ -414,6 +436,10 @@ func (model xlsxPackageModel) validRelationshipDestination(owner string, relatio
 		return owner == "xl/workbook.xml"
 	case xlsxRelationshipTable:
 		return model.contentTypes[owner] == xlsxContentWorksheet
+	case xlsxRelationshipDrawing:
+		return model.contentTypes[owner] == xlsxContentWorksheet
+	case xlsxRelationshipPerson:
+		return owner == "xl/workbook.xml"
 	default:
 		return false
 	}
@@ -453,6 +479,8 @@ func allowedXLSXRelationshipType(typeValue string) (xlsxRelationshipKind, bool) 
 		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme":               xlsxRelationshipTheme,
 		"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties":   xlsxRelationshipCoreProperties,
 		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties": xlsxRelationshipExtendedProps,
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing":             xlsxRelationshipDrawing,
+		"http://schemas.microsoft.com/office/2017/10/relationships/person":                        xlsxRelationshipPerson,
 	}
 	kind, ok := allowed[typeValue]
 	return kind, ok

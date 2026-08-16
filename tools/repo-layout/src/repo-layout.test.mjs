@@ -130,9 +130,9 @@ test("layout gate passes required paths, manifests, and workspace discovery", as
           ? {
               zapna: {
                 baseline: {
-                  expoSdk: "56",
-                  react: "19.2.0",
-                  reactNative: "0.85",
+                  expoSdk: "54",
+                  react: "19.1.0",
+                  reactNative: "0.81",
                   newArchitecture: true,
                 },
               },

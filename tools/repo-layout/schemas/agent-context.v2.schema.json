@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.internal/schemas/agent-context.v2.schema.json",
+  "title": "Zapna task-specific routed agent context",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "repo_sha",
+    "catalog_digest",
+    "query",
+    "current_spec_paths",
+    "candidates",
+    "symbol_context",
+    "warnings",
+    "decision_required",
+    "routing_mode",
+    "task_lane",
+    "risk_level",
+    "risk_reasons",
+    "capsule_requirement",
+    "implementation_route",
+    "review_route",
+    "planning_route",
+    "support_route",
+    "required_skills",
+    "focused_checks",
+    "agent_call_limits",
+    "journey_requirement",
+    "journey_status",
+    "journey_id",
+    "completion_ceiling",
+    "allowed_next_action",
+    "active_stage",
+    "first_broken_edge",
+    "journey_timebox",
+    "journey_stop_reason"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "agent-context.v2"
+    },
+    "repo_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "catalog_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent",
+        "mode"
+      ],
+      "properties": {
+        "intent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "enum": [
+            "plan",
+            "implement",
+            "review"
+          ]
+        },
+        "spec": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "journey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "review_scope": {
+          "enum": [
+            "final",
+            "edge"
+          ]
+        }
+      }
+    },
+    "current_spec_paths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^docs/specs/"
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "agent-context.v1.schema.json#/$defs/candidate"
+      }
+    },
+    "symbol_context": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "agent-context.v1.schema.json#/$defs/symbolContext"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "no_match",
+          "ambiguous_ownership",
+          "stale_graph"
+        ]
+      }
+    },
+    "decision_required": {
+      "const": "use | extend | introduce"
+    },
+    "routing_mode": {
+      "enum": [
+        "advisory",
+        "blocking"
+      ]
+    },
+    "task_lane": {
+      "enum": [
+        "trivial",
+        "standard",
+        "protected",
+        "release"
+      ]
+    },
+    "risk_level": {
+      "enum": [
+        "normal",
+        "high"
+      ]
+    },
+    "risk_reasons": {
+      "$ref": "#/$defs/stringArray"
+    },
+    "capsule_requirement": {
+      "enum": [
+        "none",
+        "full"
+      ]
+    },
+    "implementation_route": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/modelRoute"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "review_route": {
+      "$ref": "#/$defs/conditionalRoute"
+    },
+    "planning_route": {
+      "$ref": "#/$defs/planningRoute"
+    },
+    "support_route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "model",
+        "reasoning_effort",
+        "read_only",
+        "maximum_calls"
+      ],
+      "properties": {
+        "role": {
+          "const": "zapna-evidence-worker"
+        },
+        "model": {
+          "const": "gpt-5.6-luna"
+        },
+        "reasoning_effort": {
+          "enum": [
+            "low",
+            "medium"
+          ]
+        },
+        "read_only": {
+          "const": true
+        },
+        "maximum_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "required_skills": {
+      "$ref": "#/$defs/stringArray"
+    },
+    "focused_checks": {
+      "$ref": "#/$defs/stringArray"
+    },
+    "agent_call_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maximum_concurrent_subagents",
+        "maximum_implementation_calls",
+        "maximum_review_calls",
+        "maximum_support_calls",
+        "maximum_broad_rereviews",
+        "maximum_narrow_rereviews",
+        "maximum_failed_terra_escalations",
+        "require_user_approval_above_envelope"
+      ],
+      "properties": {
+        "maximum_concurrent_subagents": {
+          "const": 2
+        },
+        "maximum_implementation_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_review_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_support_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_broad_rereviews": {
+          "const": 0
+        },
+        "maximum_narrow_rereviews": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maximum_failed_terra_escalations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "require_user_approval_above_envelope": {
+          "const": true
+        }
+      }
+    },
+    "journey_requirement": {
+      "enum": [
+        "none",
+        "required"
+      ]
+    },
+    "journey_status": {
+      "enum": [
+        "not_applicable",
+        "missing",
+        "active",
+        "blocked",
+        "stalled",
+        "infrastructure_blocked",
+        "external_blocked",
+        "authority_gap",
+        "green",
+        "stale"
+      ]
+    },
+    "journey_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "completion_ceiling": {
+      "enum": [
+        "component_complete",
+        "vertical_slice_green"
+      ]
+    },
+    "allowed_next_action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "active_stage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "journey_timebox": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "no_progress_minutes",
+            "edge_ceiling_minutes",
+            "max_repair_attempts",
+            "max_resets_per_attempt",
+            "edge_elapsed_minutes",
+            "no_progress_minutes_elapsed",
+            "repair_attempts",
+            "resets_by_attempt"
+          ],
+          "properties": {
+            "no_progress_minutes": {
+              "const": 45
+            },
+            "edge_ceiling_minutes": {
+              "const": 90
+            },
+            "max_repair_attempts": {
+              "const": 2
+            },
+            "max_resets_per_attempt": {
+              "const": 1
+            },
+            "edge_elapsed_minutes": {
+              "type": "number",
+              "minimum": 0
+            },
+            "no_progress_minutes_elapsed": {
+              "type": "number",
+              "minimum": 0
+            },
+            "repair_attempts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resets_by_attempt": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "journey_stop_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "first_broken_edge": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage_id",
+            "failure_class",
+            "owner",
+            "narrow_repair"
+          ],
+          "properties": {
+            "stage_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "failure_class": {
+              "enum": [
+                "infrastructure",
+                "fixture",
+                "contract",
+                "product",
+                "evidence",
+                "external"
+              ]
+            },
+            "owner": {
+              "type": "string",
+              "minLength": 1
+            },
+            "narrow_repair": {
+              "type": "string",
+              "minLength": 1
+            },
+            "failure_fingerprint": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "stringArray": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "modelRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "model",
+        "reasoning_effort"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "enum": [
+            "gpt-5.6-terra",
+            "gpt-5.6-sol"
+          ]
+        },
+        "reasoning_effort": {
+          "enum": [
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        }
+      }
+    },
+    "conditionalRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "role",
+        "model",
+        "reasoning_effort"
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning_effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "planningRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "role",
+        "model",
+        "reasoning_effort",
+        "human_decision_required"
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning_effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "human_decision_required": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -44,7 +44,9 @@ The amendment adds only:
 - secret-safe deployment evidence, retry, rollback, and incident behavior.
 
 Every V2-004 route, tenant-context, RLS, idempotency, audit, privacy,
-observability, rollback, and one-supermarket Phase 1 rule remains unchanged.
+observability, rollback, and per-tenant isolation rule remains unchanged. The
+historical one-supermarket cardinality phrase is superseded only as clarified
+in the V2-074 section below.
 
 ## Role, Membership, Credential, And Connection Contract
 
@@ -520,5 +522,15 @@ existing V2-004 staging and rollback evidence gates are separately satisfied.
 - Broad conversion of unrelated legacy ownership or blanket future-object
   grants.
 
-This amendment preserves the one-supermarket BYO upload/import/validate/approve/
-publish direction and every existing Phase 1 forbidden dependency.
+## V2-074 Multi-Supermarket Cardinality Clarification
+
+The historical “one-supermarket Phase 1” wording selected the launch workflow;
+it did not limit the database, RLS, or runtime to one global tenant. V2-074 now
+permits multiple independent supermarket tenants, each with exactly one outlet.
+This clarification supersedes only that historical product-cardinality phrase.
+
+Every V2-004 transaction, tenant context, RLS, idempotency, migration,
+credential, audit, security, and rollback rule remains unchanged. No global
+tenant registry, runtime bypass, or second authority is introduced. The active
+direction remains BYO upload/import/validate/approve/publish for each isolated
+supermarket tenant, with every existing Phase 1 forbidden dependency preserved.

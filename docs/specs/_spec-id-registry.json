@@ -1,0 +1,13 @@
+{
+  "schema_version": "spec-id-registry.v1",
+  "canonical_root": "docs/specs",
+  "generated_at": "2026-08-10T00:00:00Z",
+  "allocated_ids": ["V2-001", "V2-002", "V2-003", "V2-004", "V2-005", "V2-006", "V2-007", "V2-008", "V2-009", "V2-010", "V2-011", "V2-012", "V2-013", "V2-014", "V2-015", "V2-016", "V2-017", "V2-018", "V2-019", "V2-020", "V2-021", "V2-022", "V2-023", "V2-024", "V2-025", "V2-026", "V2-027", "V2-028", "V2-029", "V2-030", "V2-031", "V2-032", "V2-033", "V2-034", "V2-035", "V2-036", "V2-037", "V2-038", "V2-039", "V2-040", "V2-041", "V2-042", "V2-043", "V2-044", "V2-045", "V2-046", "V2-047", "V2-048", "V2-049", "V2-050", "V2-051", "V2-052", "V2-053", "V2-054", "V2-055", "V2-056", "V2-057", "V2-058", "V2-059", "V2-060", "V2-061", "V2-062", "V2-063", "V2-064", "V2-065", "V2-066", "V2-067", "V2-068", "V2-069", "V2-070", "V2-071", "V2-072", "V2-073", "V2-074", "V2-075"],
+  "entries": [
+    {"id": "V2-026", "title": "Phase 1 Identity, Session, And Capability Foundation", "canonical_path": "docs/specs/V2-026-identity-session-and-capability-foundation.md", "status": "active_existing_foundation_expansion_frozen", "owner": "Security/Backend"},
+    {"id": "V2-074", "title": "Phase 1 Invite-Only Pilot Supermarket Bootstrap", "canonical_path": "docs/specs/V2-074-invite-only-supermarket-onboarding-and-activation.md", "status": "active_bounded_pilot_implementation_partial", "owner": "Product/Engineering"},
+    {"id": "V2-075", "title": "Private Fleet Operations And Route Optimization", "canonical_path": "docs/specs/V2-075-private-fleetops-vroom-logistics-subsystem.md", "status": "deferred_after_phase1_pilot", "owner": "Fulfilment/Platform"}
+  ],
+  "allocation_rule": "Use the lowest unallocated V2-NNN recorded here; reserve it before authoring and check historical references only for collision avoidance.",
+  "authority_rule": "docs/specs is canonical; root specs and historical refs are provenance only."
+}

@@ -69,9 +69,9 @@ verified guarded resume.
   `zapna-with-tenant`, `zapna-idempotency-pattern`,
   `zapna-pii-scrubber-india`, `systematic-debugging`,
   `verification-before-completion`, and `requesting-code-review`.
-- [x] Apply `docs/agent-guides/model-orchestration.md` and
-  `zapna-slice-review-verdict`; use Luna xhigh for transaction/storage/privacy
-  review and Terra for architecture/source authority.
+- [x] Run `pnpm repo:context` and apply its emitted high-risk review route plus
+  `zapna-slice-review-verdict` for transaction, storage, privacy, architecture,
+  and source authority.
 
 ## Verification Cadence
 

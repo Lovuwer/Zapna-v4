@@ -1,53 +1,24 @@
 spec_id: V2-040
-title: Phase 1 Supermarket Invoice
-status: Phase 1 reset contract
-production_readiness: Not self-approved; requires supermarket tax review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+title: Phase 1 Delivered-Order Receipt
+status: Active minimal contract
+production_readiness: Not self-approved; requires delivered-order evidence
+updated_for: single-supermarket COD pilot
+updated_at: 2026-08-10
 
-# V2-040: Phase 1 Supermarket Invoice
+# V2-040: Phase 1 Delivered-Order Receipt
 
-## Commercial Boundary
+After an order is delivered, Zapna presents a durable customer receipt using
+the frozen V2-003 order lines, integer-paise totals/fees, COD collected fact,
+seller/store identity, delivery timestamp, and any preconfigured tax identity
+the pilot supermarket is legally required to show. Zapna does not recalculate
+historical money from the current catalog.
 
-The supermarket is the seller and invoice issuer. Zapna renders/stores the
-supermarket's invoice after delivery or collection; Zapna is not shown as the
-seller or payment recipient.
+The pilot may configure required seller/tax facts privately before activation;
+a general invoice-configuration product is not required. Customer-safe view
+and download are sufficient.
 
-## Phase 1 Invoice
-
-- Issued only after `delivered` or `collected`.
-- Supermarket-configured legal name, address, optional GSTIN, and invoice
-  sequence.
-- Customer/order reference, completion date, frozen item name/fixed pack/
-  quantity/selling-price snapshots, delivery fee, shortage/refund adjustments,
-  and final total.
-- Tax-inclusive amounts exactly as configured/sourced; no invented tax split.
-- Integer paise and immutable source versions.
-- Customer-safe view/download from order detail.
-
-## Deferred
-
-Customer GSTIN, B2B invoice workflow, IRP/e-invoice/e-waybill, credit-note
-platform, accounting exports, marketplace tax, Tally/POS writeback, advanced
-returns documents, or Zapna seller branding.
-
-## Verification Evidence Required
-
-- Unique outlet invoice sequence and concurrent completion tests.
-- Integer-paise line/fee/adjustment total tests.
-- Supermarket identity/GSTIN configuration and no-Zapna-seller tests.
-- Delivery/collection-only issuance and customer ownership tests.
-- PII-safe artifact/log tests.
-
-## Definition Of Done
-
-- Completed orders expose a simple supermarket-issued invoice.
-- No unsupported tax/accounting platform is introduced.
-
-## Foundation Usage Evidence
-
-- Owning product/spec slice: V2-040 supermarket invoice.
-- Uses immutable V2-003/V2-038/V2-039 completion facts.
-- Forbidden/deferred: marketplace tax, customer GSTIN, credit-note platform,
-  IRP, exports, POS/Tally writeback, and V2-048.
-- New foundation introduced: No.
+GST calculation engines, jurisdiction rules, B2B invoicing, e-invoicing,
+credit/debit notes, returns accounting, Tally export, sequential multi-store
+numbering, and automated filing are deferred. If legal advice requires a
+specific invoice field for the pilot, add that bounded field rather than a tax
+platform.

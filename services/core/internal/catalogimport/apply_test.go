@@ -183,8 +183,14 @@ func TestValidApplyLockAllowsOnlyExactRecoveryFenceResume(t *testing.T) {
 		AttemptFenceDigest: validHash(), ApplyIdentityContractVersion: pgtype.Int2{Int16: 1, Valid: true}, ApplyIdentityBindingSetHash: pgtype.Text{String: validHash(), Valid: true},
 		ApplyAppliedByActorID: catalogApplyServiceActorID,
 	}
-	if !validApplyLock(command, locked, "applier") {
+	if !validApplyLock(command, locked, "applier", ApprovalPolicy{}) {
 		t.Fatal("approved apply lock unexpectedly rejected")
+	}
+	if validApplyLock(command, locked, "approver", ApprovalPolicy{}) {
+		t.Fatal("strict approval policy accepted the approving actor as the apply requester")
+	}
+	if !validApplyLock(command, locked, "approver", ApprovalPolicy{AllowCreatorApproval: true}) {
+		t.Fatal("owner approval policy rejected the approving owner as the apply requester")
 	}
 	locked.State = string(ImportRunApplying)
 	locked.ImportRunVersion = 6
@@ -199,7 +205,7 @@ func TestValidApplyLockAllowsOnlyExactRecoveryFenceResume(t *testing.T) {
 		{name: "wrong", fence: "sha256:" + strings.Repeat("b", 64), want: false},
 	} {
 		command.ExpectedAttemptFenceDigest = test.fence
-		got := validApplyLock(command, locked, "applier")
+		got := validApplyLock(command, locked, "applier", ApprovalPolicy{})
 		if got != test.want {
 			t.Fatalf("%s fence accepted=%t want=%t", test.name, got, test.want)
 		}
@@ -209,12 +215,12 @@ func TestValidApplyLockAllowsOnlyExactRecoveryFenceResume(t *testing.T) {
 	locked.ApplyImportRunVersion = 5
 	command.ExpectedRunVersion = 5
 	command.ExpectedAttemptFenceDigest = ""
-	if !validApplyLock(command, locked, "applier") {
+	if !validApplyLock(command, locked, "applier", ApprovalPolicy{}) {
 		t.Fatal("normal approved apply should not require recovery fence")
 	}
 	driftedApprovedRows := command
 	driftedApprovedRows.ApprovedRowsHash = "sha256:" + strings.Repeat("c", 64)
-	if validApplyLock(driftedApprovedRows, locked, "applier") {
+	if validApplyLock(driftedApprovedRows, locked, "applier", ApprovalPolicy{}) {
 		t.Fatal("apply lock accepted approved decision-set drift")
 	}
 	for _, test := range []struct {
@@ -231,7 +237,7 @@ func TestValidApplyLockAllowsOnlyExactRecoveryFenceResume(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			candidate := locked
 			test.mutate(&candidate)
-			if validApplyLock(command, candidate, "applier") {
+			if validApplyLock(command, candidate, "applier", ApprovalPolicy{}) {
 				t.Fatalf("%s accepted", test.name)
 			}
 		})

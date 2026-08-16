@@ -1,63 +1,80 @@
 spec_id: V2-017
-title: Phase 1 One-Supermarket Readiness Gate
-status: Phase 1 reset contract
-production_readiness: Not self-approved; requires independent rollout review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+title: Phase 1 Single-Supermarket Fulfilment Readiness Gate
+status: Phase 1 bounded pilot contract
+production_readiness: Not self-approved; requires one retained-stack journey and independent review
+updated_for: single-supermarket COD completion scope
+updated_at: 2026-08-10
 
-# V2-017: Phase 1 One-Supermarket Readiness Gate
+# V2-017: Phase 1 Single-Supermarket Fulfilment Readiness Gate
 
 ## Purpose
 
-Block launch until the one supermarket can complete the approved end-to-end
-pilot with real configured actors and recovery ownership.
+Block the pilot until one real invited supermarket can complete the complete
+customer-to-delivery journey without fixture-only or manual database handoffs.
+This readiness gate consumes owning specifications; it creates no runtime
+domain authority.
 
 ## Required Evidence
 
-1. Store: legal/invoice/support identity, hours, pricing/minimum/fee,
-   serviceability radius/overrides, and today/tomorrow delivery/pickup windows.
-2. Staff: individual owner, operator, picker, and rider accounts authenticate by
-   MSG91 OTP; no shared account or extra pilot role.
-3. Catalog: ordinary and fresh-produce files parse, map, validate, approve, and
-   publish fixed-pack listing/price/stock; restricted goods are rejected.
-4. Images/storefront: one safe primary image and typed curated sections render;
-   unsupported customer surfaces are absent.
-5. Customer: Android/English auth, Google-assisted address, cart/current quote,
-   minimum/fee, delivery/pickup selection, and status polling work.
-6. Admission/payment: order + all stock + capacity are atomic; supermarket-
-   direct Razorpay test mode, COD, pay-at-pickup, ten-minute expiry, and refund
-   reconciliation are evidenced.
-7. Picking: eligible picker self-claim, Picked/Unavailable, pre-pick
-   cancellation race, pack, and pickup collection work without barcode or
-   manual assignment.
-8. Delivery: packed task enters rider pool, one rider atomically claims, Google
-   Maps opens, cash/store-owned-QR COD collection precedes delivery, and failure
-   requires return.
-9. Recovery/privacy: unavailable stock zero/review, COD deposit, failed-return
-   sellable disposition, account deletion, receiver phone expiry, secret/PII
-   scrubbing, audit, and operational alerts are owned.
-10. Rollback: new actions can stop while expiry, refunds, payment
-    reconciliation, reads, privacy cleanup, cash custody, and recovery continue.
+1. One deployment-provisioned, expiring, single-use invitation bootstraps the
+   pilot owner through MSG91 OTP and creates one tenant/store/outlet shell.
+2. Individual owner/operator/picker/rider identities can authenticate and act
+   only inside the pilot supermarket. Initial staff provisioning may use the
+   private pilot command; a staff-management product is not required.
+3. One real ordinary or fresh-produce workbook passes upload safety, parsing,
+   deterministic/manual mapping, operator review, protected approval, and
+   atomic publish.
+4. Every listed product has one safe primary image. Missing-image products
+   remain hidden and not orderable.
+5. The canonical customer app uses the complete intentional donor design for
+   every active Phase 1 screen and state. Generated clients replace donor
+   fixtures and local commerce authority.
+6. A confirmed Google-assisted address resolves against the pilot outlet's one
+   active radius.
+7. One COD order atomically commits order, every stock line, and one delivery
+   capacity booking or commits nothing.
+8. An online picker atomically self-claims, marks every line `Picked` or
+   `Unavailable`, packs at least one picked line, and hands it to delivery.
+9. An online rider atomically self-claims the packed task, opens external Google
+   navigation, records the exact integer-paise COD amount, and records
+   `delivered` or `failed`.
+10. Customer, picker, rider, and operator read the same canonical order state
+    and the final stock result survives refresh/relaunch.
+
+## Deferred Evidence
+
+Phase 1 does not require a second supermarket, overlap geometry, Razorpay,
+refund execution, pickup, substitutions, stock counts, barcode/weight proof,
+offline replay, tracking, POD media, cash deposit, returned-stock automation,
+FleetOps/VROOM, Gemini, autonomous image generation, advanced merchandising, or
+multiple per-spec completion receipts.
+
+Existing implementation for any deferred item may remain disabled or unused;
+it does not count as authority and cannot block the golden journey.
 
 ## Launch Blockers
 
-- Any manual order-confirm, picker-assign, or rider-assign dependency.
-- Any Zapna money custody/split/settlement path or non-store Razorpay credential.
-- Partial order admission, oversold stock/window, or missing idempotency/RLS.
-- Live POS/ERP, PhonePe, FCM/push dependency, live tracking, substitution,
-  offline mutation, route optimizer/3PL, or hidden deferred UI becoming active.
-- Missing exact verification command/output or independent review.
+- Partial order admission, oversold stock/window capacity, float money, missing
+  tenant isolation, or missing critical idempotency.
+- Customer, operator, picker, or rider surface terminating in fixtures, fake
+  success, blank application roots, or manual database mutation.
+- Missing image gate, real workbook evidence, customer catalogue read, or
+  canonical cross-app order-state propagation.
+- A required dependency on Razorpay, FleetOps, live POS/ERP, push
+  notifications, offline mutation queues, or any explicitly deferred system.
+- Missing `CROSS_APP_JOURNEY_VERIFIED` receipt or unresolved P0/P1 independent
+  review finding.
 
 ## Definition Of Done
 
-- Every item above has fresh named evidence and an operational owner.
-- Required guards are enabled only for the named outlet/environment.
-- Independent reviewer returns the repository's production-readiness verdict
-  for the declared pilot scope.
+- One retained candidate executes every required stage continuously.
+- The terminal customer/order/catalogue/stock assertions use persisted Core
+  state through generated clients.
+- Deferred systems remain hidden and non-blocking.
+- A human retains release approval.
 
 ## Foundation Usage Evidence
 
-- Owning product/spec slice: V2-017 readiness only; no runtime domain authority.
-- Uses V2-001 release evidence plus the active owning specs.
-- Forbidden/deferred: V2-048 dependency and every launch blocker listed above.
+- Uses V2-004/V2-026/V2-050 without expanding them.
+- Uses owning product specifications through their Phase 1 Pilot Dispositions.
 - New foundation introduced: No.

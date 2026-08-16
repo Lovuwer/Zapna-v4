@@ -16,7 +16,8 @@ const (
 	MappingProfileCreateIdempotencyScope   = "v2-035.mapping.profile.create.v1"
 	MappingProfileActivateIdempotencyScope = "v2-035.mapping.profile.activate.v1"
 	MappingProfileRevokeIdempotencyScope   = "v2-035.mapping.profile.revoke.v1"
-	mappingProfileTargetType               = "mapping_profile"
+	MappingProfileTargetType               = "mapping_profile"
+	mappingProfileTargetType               = MappingProfileTargetType
 )
 
 var (

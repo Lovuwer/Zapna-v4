@@ -28,7 +28,7 @@
 
 - [ ] **Step 1: Execute every task in the model-orchestration implementation plan**
 
-Expected: `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6/Terra/Luna routing is active; GPT-5.4 and GPT-5.5 are prohibited.
+Expected: `AGENTS.md` invokes `pnpm repo:context`; machine routing is active.
 
 - [ ] **Step 2: Record the activation commit in `progress.md`**
 

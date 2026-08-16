@@ -75,14 +75,8 @@ func TestProofVerifyIssuesDurableNonceBoundTokenAfterFreshProof(t *testing.T) {
 			t.Fatalf("raw proof material leaked into durable token/audit records: %q in %s", raw, serialized)
 		}
 	}
-	if len(store.completions) != 2 || store.completions[1].Scope != DefaultStepUpProofVerifyIdempotencyScope {
-		t.Fatalf("idempotency completions = %#v", store.completions)
-	}
-	if strings.Contains(string(store.completions[1].Body), response.StepUpToken) {
-		t.Fatalf("raw step-up token persisted in idempotency completion: %s", store.completions[1].Body)
-	}
-	if strings.Contains(string(store.completions[1].Body), "step_up_token") {
-		t.Fatalf("idempotency completion persisted token response field: %s", store.completions[1].Body)
+	if len(store.completions) != 1 || store.completions[0].Scope != DefaultStepUpChallengeIdempotencyScope {
+		t.Fatalf("store-owned idempotency completions = %#v, want only challenge creation", store.completions)
 	}
 	replay, err := service.VerifyStepUpChallenge(context.Background(), request)
 	if err != nil {
@@ -546,6 +540,17 @@ func baseProofVerifyRequest(challengeID string, nonce string) StepUpChallengeVer
 		ClientOperationID:  "op-step-up",
 		IdempotencyKey:     "idem-step-up-verify-001",
 		RawSessionEvidence: "Bearer kratos-session",
+		DeviceBindingProof: testDeviceBindingProofValue(testSessionDeviceID),
+	}
+}
+
+func TestStepUpChallengeRequestFromVerifyCarriesDeviceBindingProof(t *testing.T) {
+	request := baseProofVerifyRequest("aaaaaaaa-aaaa-4aaa-8aaa-000000000001", "AAAAAAAAAAAAAAAAAAAAAA")
+
+	converted := stepUpChallengeRequestFromVerify(request)
+
+	if converted.DeviceBindingProof != request.DeviceBindingProof {
+		t.Fatalf("device binding proof was not propagated")
 	}
 }
 

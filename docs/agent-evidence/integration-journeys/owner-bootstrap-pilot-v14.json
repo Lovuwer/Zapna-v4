@@ -1,0 +1,127 @@
+{
+  "schema_version": "integration-journey-receipt.v1",
+  "journey_id": "owner-bootstrap-pilot-v14",
+  "definition_id": "owner-bootstrap",
+  "definition_digest": "392df87e2b31b061c6c381b052b77d496545eb62acf5dc46670dba0c83479e77",
+  "current_specs": [
+    "docs/specs/V2-074-invite-only-supermarket-onboarding-and-activation.md",
+    "docs/specs/V2-013-operator-dashboard-base.md",
+    "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
+    "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
+    "docs/specs/V2-004-dedicated-migration-authority-amendment.md"
+  ],
+  "boundary_groups": [
+    "app:onboarding-wizard",
+    "app:operator-dashboard",
+    "api:contracts",
+    "api:generated-client",
+    "core:api",
+    "core:authstepup",
+    "core:db",
+    "core:httpserver",
+    "core:migrations",
+    "core:owneronboarding",
+    "runtime:infra",
+    "runtime:launch"
+  ],
+  "base_sha": "122d839fc0314e53839143f03babe093c5703328",
+  "candidate_sha": "cc7781d5e2b431a56d7fd1f35bbf7a4d5e189022",
+  "fixture_ref": "pilot-owner-bootstrap-fixture-v2",
+  "verdict": "VERTICAL_SLICE_GREEN",
+  "preflight_evidence": [
+    "tree-manifest-2d6ad8a2294b1f3cbc8d3f0640d2235a39f8a22863c7710f2118927cd8431df0",
+    "single-file-overlay-e5c52e961aeddd13d3d0f6eadcfe17e9f8586418e75a21eabf57dbcfc9e8b73e",
+    "candidate-cc7781d5e2b431a56d7fd1f35bbf7a4d5e189022"
+  ],
+  "stage_evidence": [
+    {
+      "stage_id": "invite-provisioned",
+      "identifiers": {
+        "invite_id": "2fa15aa0-7c3a-45d9-8b07-27d318d41c1f",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "state": "pending"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    },
+    {
+      "stage_id": "otp-started",
+      "identifiers": {
+        "invite_id": "2fa15aa0-7c3a-45d9-8b07-27d318d41c1f",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "80016a61-5fc0-422e-be92-7c881f34685f",
+        "otp_challenge_id": "proof-flow-owner-signup-complete",
+        "state": "otp_sent"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    },
+    {
+      "stage_id": "otp-verified",
+      "identifiers": {
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "80016a61-5fc0-422e-be92-7c881f34685f",
+        "otp_challenge_id": "proof-flow-owner-signup-complete",
+        "state": "otp_verified"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    },
+    {
+      "stage_id": "bootstrap-committed",
+      "identifiers": {
+        "invite_id": "2fa15aa0-7c3a-45d9-8b07-27d318d41c1f",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "80016a61-5fc0-422e-be92-7c881f34685f",
+        "owner_actor_id": "d1c8064f-26d6-4aa4-b981-a72215b50f49",
+        "tenant_id": "622ffa68-31f5-404f-9301-8aa8f3678985",
+        "store_id": "647e7e56-7c62-47c7-a468-5e957d413a0f",
+        "outlet_id": "4c59f8ab-2fd7-4cb6-a0ed-dc5a552ac5d8",
+        "idempotency_scope": "owner.signup.complete.v1",
+        "state": "bootstrapped"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    },
+    {
+      "stage_id": "session-context",
+      "identifiers": {
+        "owner_actor_id": "d1c8064f-26d6-4aa4-b981-a72215b50f49",
+        "tenant_id": "622ffa68-31f5-404f-9301-8aa8f3678985",
+        "store_id": "647e7e56-7c62-47c7-a468-5e957d413a0f",
+        "session_id": "zs_6a9f549b-755934ed-d69f531e-8a41e266",
+        "state": "active"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    },
+    {
+      "stage_id": "store-shell-read",
+      "identifiers": {
+        "owner_actor_id": "d1c8064f-26d6-4aa4-b981-a72215b50f49",
+        "tenant_id": "622ffa68-31f5-404f-9301-8aa8f3678985",
+        "store_id": "647e7e56-7c62-47c7-a468-5e957d413a0f",
+        "outlet_id": "4c59f8ab-2fd7-4cb6-a0ed-dc5a552ac5d8",
+        "state": "setup"
+      },
+      "evidence": [
+        "job-20260810T014530304Z-775d3bc1"
+      ]
+    }
+  ],
+  "terminal_assertion": {
+    "owner_actor_id": "d1c8064f-26d6-4aa4-b981-a72215b50f49",
+    "tenant_id": "622ffa68-31f5-404f-9301-8aa8f3678985",
+    "store_id": "647e7e56-7c62-47c7-a468-5e957d413a0f",
+    "outlet_id": "4c59f8ab-2fd7-4cb6-a0ed-dc5a552ac5d8"
+  },
+  "first_broken_edge": null,
+  "authority_gap": null,
+  "time_management": null,
+  "recorded_at": "2026-08-10T01:47:17.350Z"
+}

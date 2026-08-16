@@ -74,6 +74,7 @@ type PlatformBinding struct {
 
 type DevicePosture struct {
 	DeviceBindingID string
+	ClientSurface   string
 	Trusted         bool
 	Revoked         bool
 }

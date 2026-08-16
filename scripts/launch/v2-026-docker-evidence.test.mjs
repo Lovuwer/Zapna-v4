@@ -58,10 +58,26 @@ test("V2-026 Docker evidence plan covers every required runtime dependency and d
 test("V2-026 real-operator fixture config enables native TOTP and tenant session context evidence", async () => {
   const template = await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/kratos.template.yaml"), "utf8");
   const schema = await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/identity.schema.json"), "utf8");
+  const courier = await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/msg91-login-code.template.jsonnet"), "utf8");
+  const renderer = await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/render-and-run.sh"), "utf8");
   const source = await readFile(harnessScript, "utf8");
 
-  assert.match(template, /methods:\s*\n\s+totp:\s*\n\s+config:\s*\n\s+issuer:\s+Zapna Docker Evidence\s*\n\s+enabled:\s+true/);
+  assert.match(template, /totp:\s*\n\s+config:\s*\n\s+issuer:\s+Zapna Docker Evidence\s*\n\s+enabled:\s+true/);
+  assert.match(template, /code:\s*\n\s+passwordless_enabled:\s+true[\s\S]*lifespan:\s+10m/);
+  assert.match(template, /registration:\s*\n\s+ui_url:[^\n]+\n\s+after:\s*\n\s+code:\s*\n\s+hooks:\s*\n\s+- hook:\s+session/);
+  assert.match(template, /channels:\s*\n\s+- id:\s+sms\s*\n\s+type:\s+http[\s\S]*__MSG91_BASE_URL__\/api\/v5\/otp/);
+  assert.match(template, /value:\s*"__MSG91_AUTH_KEY__"/);
+  assert.match(template, /cookie:\s*\n\s+-\s+"__KRATOS_COOKIE_SECRET__"/);
+  assert.match(template, /cipher:\s*\n\s+-\s+"__KRATOS_CIPHER_SECRET__"/);
   assert.match(schema, /"totp":\s*\{\s*"account_name":\s*true\s*\}/s);
+  assert.match(schema, /"code":\s*\{\s*"identifier":\s*true,\s*"via":\s*"sms"\s*\}/s);
+  assert.match(schema, /"pattern":\s*"\^\\\\\+91\[6-9\]\[0-9\]\{9\}\$"/);
+  assert.match(courier, /ctx\.template_data\.login_code/);
+  assert.match(courier, /template_id:\s*"__MSG91_TEMPLATE_ID__"/);
+  assert.match(courier, /mobile:\s*std\.substr\(ctx\.recipient,\s*1,\s*12\)/);
+  assert.match(renderer, /umask 077/);
+  assert.match(renderer, /require_safe_config_value "KRATOS_MSG91_AUTH_KEY"/);
+  assert.match(renderer, /kratos serve --dev --watch-courier --config \/tmp\/kratos\.yaml/);
   for (const nativePath of [
     "/admin/identities",
     "/self-service/login/api",
@@ -141,6 +157,9 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
 
     assert.equal(values.ZAPNA_V2026_KRATOS_CIPHER_SECRET.length, 32);
     assert.equal(values.ZAPNA_V2026_KRATOS_COOKIE_SECRET.length, 32);
+    assert.equal(values.ZAPNA_V2026_KRATOS_MSG91_BASE_URL, "https://control.msg91.com");
+    assert.ok(values.ZAPNA_V2026_KRATOS_MSG91_AUTH_KEY.length >= 24);
+    assert.ok(values.ZAPNA_V2026_KRATOS_MSG91_TEMPLATE_ID.length >= 16);
     const publicKeys = JSON.parse(values.ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON);
     const signingKey = JSON.parse(values.ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON);
     const secondSigningKey = JSON.parse(secondValues.ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON);
@@ -157,6 +176,9 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
     assert.equal(ca.ca, true);
     assert.equal(server.checkHost("core.internal"), "core.internal");
     assert.equal(server.verify(ca.publicKey), true);
+    const minimumRetainedHostLifetimeMs = 13 * 24 * 60 * 60 * 1000;
+    assert.ok(new Date(ca.validTo).getTime() - Date.now() >= minimumRetainedHostLifetimeMs);
+    assert.ok(new Date(server.validTo).getTime() - Date.now() >= minimumRetainedHostLifetimeMs);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

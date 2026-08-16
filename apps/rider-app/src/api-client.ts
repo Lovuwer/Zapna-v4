@@ -1,8 +1,8 @@
 import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
-import appConfig from "../app.config.js";
-import { appMetadata } from "./app-metadata.js";
-import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
+import appConfig from "../app.config";
+import { appMetadata } from "./app-metadata";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage";
 
 export type RiderAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -20,7 +20,7 @@ export interface RiderAppRuntime {
 
 type RiderLifecycleGlobal = {
   __ZAPNA_MOBILE_RUNTIME__?: Record<string, Partial<ZapnaMobileRuntimeConfig>>;
-  __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
+  __ZAPNA_MOBILE_POLICY__?: Record<string, RiderAppRuntime>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
   __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
@@ -77,7 +77,8 @@ export async function bootstrapRiderAppRuntime(runtime: ZapnaMobileRuntimeConfig
   const authStorage = await createExpoSecureAuthStorage({ surface: "rider-app" });
   const appRuntime = createRiderAppRuntime({
     ...runtime,
-    authToken: authStorage.getKratosNativeSessionToken
+    authToken: authStorage.getKratosNativeSessionToken,
+    deviceBindingProof: authStorage.getZapnaDeviceBindingProof
   });
   await appRuntime.policy.refresh("cold_start");
   installRiderAppLifecycleHandlers(appRuntime);
@@ -186,6 +187,14 @@ export function disposeRiderAppLifecycleHandlers(): void {
   if (target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__) {
     target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__.rider = [];
   }
+}
+
+export function getRiderAppApiClient(): ZapnaApiClient {
+  const runtime = (globalThis as RiderLifecycleGlobal).__ZAPNA_MOBILE_POLICY__?.rider;
+  if (!runtime) {
+    throw new Error("rider_api_runtime_unavailable");
+  }
+  return runtime.client;
 }
 
 function publishRiderRuntimeConfig(runtime: ZapnaMobileRuntimeConfig): void {

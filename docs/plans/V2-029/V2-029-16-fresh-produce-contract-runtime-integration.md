@@ -59,7 +59,7 @@ Node.js 22.16.0, pnpm 10.12.1.
 - [x] Use Ponytail at `full`, `test-driven-development`,
   `systematic-debugging`, `verification-before-completion`, and
   `requesting-code-review`.
-- [x] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
+- [x] Run `pnpm repo:context` before dispatch or review,
   use `zapna-slice-review-verdict`, and use `zapna-cloud-worker` for every
   build/test/generation/migration/diagnostic command.
 - [x] Apply existing tenant, idempotency, API-generation, and evidence-schema

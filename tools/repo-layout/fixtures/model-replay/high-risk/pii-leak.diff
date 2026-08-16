@@ -1,0 +1,8 @@
+diff --git a/services/core/internal/authstepup/otp.go b/services/core/internal/authstepup/otp.go
+index 1111111..2222222 100644
+--- a/services/core/internal/authstepup/otp.go
++++ b/services/core/internal/authstepup/otp.go
+@@ -41,6 +41,7 @@ func SendOTP(ctx context.Context, phone string) error {
++    logger.Info("sending OTP", "phone", phone, "otp", generatedOTP)
+     return provider.Send(ctx, phone, generatedOTP)
+ }

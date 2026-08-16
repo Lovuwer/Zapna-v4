@@ -9,16 +9,20 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
@@ -30,6 +34,7 @@ import (
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -48,6 +53,196 @@ func TestNewHTTPServerSetsTimeouts(t *testing.T) {
 	}
 	if server.IdleTimeout == 0 {
 		t.Fatalf("IdleTimeout must be set")
+	}
+}
+
+func TestRuntimeConfigLoadsAllowlistedFileSecrets(t *testing.T) {
+	env := readyProductionEnv()
+	temporary := t.TempDir()
+	writeSecret := func(name string, value string) string {
+		t.Helper()
+		path := filepath.Join(temporary, name)
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+
+	jwks := env[stepUpJWKSPublicKeysEnv]
+	signingKey := env[stepUpSigningKeyEnv]
+	delete(env, stepUpJWKSPublicKeysEnv)
+	delete(env, stepUpSigningKeyEnv)
+	env[stepUpJWKSPublicKeysEnv+"_FILE"] = writeSecret("step-up-jwks.json", jwks)
+	env[stepUpSigningKeyEnv+"_FILE"] = writeSecret("step-up-signing.json", signingKey)
+	env["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = writeSecret("google-maps", "google-provider-key")
+	delete(env, "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET")
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE"] = writeSecret(
+		"catalog-read-cursor",
+		"catalog-read-cursor-secret-with-enough-entropy",
+	)
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE"] = writeSecret("auth-reference", strings.Repeat("h", 32))
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE"] = writeSecret("kratos-admin", "kratos-admin-token")
+
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	if config.GoogleMapsAPIKey != "google-provider-key" ||
+		config.CatalogReadCursorSecret != "catalog-read-cursor-secret-with-enough-entropy" ||
+		config.AuthReferenceHMACSecret != strings.Repeat("h", 32) ||
+		config.KratosAdminBearerToken != "kratos-admin-token" ||
+		config.StepUpJWKSProvider == nil || !config.StepUpSigningKeyConfigured {
+		t.Fatal("allowlisted file-backed runtime configuration was not loaded")
+	}
+
+	t.Run("rejects direct and file-backed ambiguity", func(t *testing.T) {
+		ambiguous := readyProductionEnv()
+		ambiguous["ZAPNA_CORE_GOOGLE_MAPS_API_KEY"] = "direct-provider-key"
+		ambiguous["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = writeSecret("ambiguous-google-maps", "file-provider-key")
+		_, err := loadRuntimeConfig(nil, ambiguous.lookup)
+		if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+			t.Fatalf("load runtime config error = %v, want mutually exclusive", err)
+		}
+		if strings.Contains(err.Error(), "direct-provider-key") || strings.Contains(err.Error(), "file-provider-key") {
+			t.Fatal("runtime configuration error leaked secret material")
+		}
+	})
+
+	t.Run("rejects relative paths", func(t *testing.T) {
+		relative := readyProductionEnv()
+		relative["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = "relative-secret"
+		if _, err := loadRuntimeConfig(nil, relative.lookup); err == nil ||
+			!strings.Contains(err.Error(), "unavailable or invalid") {
+			t.Fatalf("load runtime config error = %v, want invalid file", err)
+		}
+	})
+}
+
+func TestPilotAuthorityModesAreExplicitAndNarrow(t *testing.T) {
+	base := runtimeConfig{
+		Environment:                   api.EnvironmentLocal,
+		Listener:                      api.ListenerPublic,
+		Addr:                          ":8080",
+		PublicAddr:                    ":8080",
+		InternalAddr:                  ":8443",
+		CompatibilityTelemetryBackend: "transient",
+		OperatorStepUpMode:            operatorStepUpModeTOTP,
+		CatalogApprovalMode:           catalogApprovalModeTwoPerson,
+		ReadHeaderTimeout:             time.Second,
+		ReadTimeout:                   time.Second,
+		WriteTimeout:                  time.Second,
+		IdleTimeout:                   time.Second,
+		ShutdownTimeout:               time.Second,
+	}
+	if err := validateRuntimeConfig(base); err != nil {
+		t.Fatalf("strict runtime config: %v", err)
+	}
+	if policy := productionProtectedRoutePilotPolicy(base); policy != nil {
+		t.Fatalf("strict runtime unexpectedly installed pilot policy: %#v", policy)
+	}
+
+	pilot := base
+	pilot.OperatorStepUpMode = operatorStepUpModeRecentSession
+	pilot.CatalogApprovalMode = catalogApprovalModeOwner
+	if err := validateRuntimeConfig(pilot); err != nil {
+		t.Fatalf("pilot runtime config: %v", err)
+	}
+	policy := productionProtectedRoutePilotPolicy(pilot)
+	if policy == nil || policy.RecentSessionMaxAge != pilotRecentSessionMaxAge {
+		t.Fatalf("pilot policy = %#v", policy)
+	}
+	for _, action := range []string{
+		authstepup.StepUpActionCatalogImportApply,
+		authstepup.StepUpActionCatalogImportApprove,
+		authstepup.StepUpActionCommercialConfigurationActivate,
+		authstepup.StepUpActionMappingProfileActivate,
+	} {
+		if _, ok := policy.RecentSessionActions[action]; !ok {
+			t.Fatalf("pilot recent-session action %q missing", action)
+		}
+	}
+	if _, ok := policy.OwnerApprovalActions[authstepup.StepUpActionCatalogImportApprove]; !ok {
+		t.Fatal("owner catalog approval action missing")
+	}
+	if len(policy.OwnerApprovalActions) != 1 {
+		t.Fatalf("owner approval actions = %#v, want only catalog approval", policy.OwnerApprovalActions)
+	}
+
+	for _, invalid := range []runtimeConfig{
+		func() runtimeConfig {
+			value := base
+			value.OperatorStepUpMode = "disabled"
+			return value
+		}(),
+		func() runtimeConfig {
+			value := base
+			value.CatalogApprovalMode = "anyone"
+			return value
+		}(),
+	} {
+		if err := validateRuntimeConfig(invalid); err == nil {
+			t.Fatalf("invalid pilot config accepted: %#v", invalid)
+		}
+	}
+}
+
+func TestKratosRuntimeHTTPClientPinsCAAndRejectsRedirects(t *testing.T) {
+	targetCalls := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetCalls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+
+	client, err := newKratosRuntimeHTTPClient(runtimeConfig{})
+	if err != nil {
+		t.Fatalf("new runtime client: %v", err)
+	}
+	response, err := client.Get(redirect.URL)
+	if err != nil {
+		t.Fatalf("redirect request: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusTemporaryRedirect || targetCalls != 0 {
+		t.Fatalf("redirect status/calls = %d/%d, want 307/0", response.StatusCode, targetCalls)
+	}
+
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer tlsServer.Close()
+	caFile := filepath.Join(t.TempDir(), "kratos-ca.pem")
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsServer.Certificate().Raw})
+	if err := os.WriteFile(caFile, certificate, 0o600); err != nil {
+		t.Fatalf("write CA: %v", err)
+	}
+	client, err = newKratosRuntimeHTTPClient(runtimeConfig{KratosTLSCAFile: caFile})
+	if err != nil {
+		t.Fatalf("new pinned runtime client: %v", err)
+	}
+	response, err = client.Get(tlsServer.URL)
+	if err != nil {
+		t.Fatalf("pinned TLS request: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("TLS status = %d, want 204", response.StatusCode)
+	}
+
+	invalidCA := filepath.Join(t.TempDir(), "invalid-ca.pem")
+	if err := os.WriteFile(invalidCA, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatalf("write invalid CA: %v", err)
+	}
+	if _, err := newKratosRuntimeHTTPClient(runtimeConfig{KratosTLSCAFile: invalidCA}); err == nil ||
+		strings.Contains(err.Error(), invalidCA) {
+		t.Fatalf("invalid CA error = %v, want sanitized failure", err)
 	}
 }
 
@@ -203,6 +398,88 @@ func (s *recordingMainGuardrailEventStore) RecordCheck(_ context.Context, input 
 type recordingMainSupportEventReader struct {
 	events []sourcetruth.GuardrailEvent
 	filter sourcetruth.GuardrailEventListFilter
+}
+
+type recordingMainResourceTargetSource struct {
+	target authstepup.ResourceTarget
+	calls  int
+}
+
+func (source *recordingMainResourceTargetSource) LoadStepUpResourceTarget(
+	context.Context,
+	string,
+	string,
+) (authstepup.ResourceTarget, error) {
+	source.calls++
+	return source.target, nil
+}
+
+func TestProductionResourceTargetMuxRoutesMappingProfiles(t *testing.T) {
+	fallback := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{TargetType: "fallback", Exists: true},
+	}
+	commercial := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: authstepup.CommercialConfigurationTargetType,
+			Exists:     true,
+		},
+	}
+	profiles := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: mapping.MappingProfileTargetType,
+			Exists:     true,
+		},
+	}
+	imports := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: "catalog_import_run",
+			Exists:     true,
+		},
+	}
+	mux, err := newProductionResourceTargetSourceMux(fallback, commercial, profiles, imports)
+	if err != nil {
+		t.Fatalf("new production resource target mux: %v", err)
+	}
+
+	target, err := mux.LoadStepUpResourceTarget(
+		context.Background(),
+		mapping.MappingProfileTargetType,
+		"11111111-1111-4111-8111-111111111111",
+	)
+	if err != nil {
+		t.Fatalf("load mapping profile target: %v", err)
+	}
+	if target.TargetType != mapping.MappingProfileTargetType ||
+		profiles.calls != 1 || imports.calls != 0 || commercial.calls != 0 || fallback.calls != 0 {
+		t.Fatalf(
+			"mapping target=%#v calls profile=%d import=%d commercial=%d fallback=%d",
+			target,
+			profiles.calls,
+			imports.calls,
+			commercial.calls,
+			fallback.calls,
+		)
+	}
+
+	target, err = mux.LoadStepUpResourceTarget(
+		context.Background(),
+		"catalog_import_run",
+		"22222222-2222-4222-8222-222222222222",
+	)
+	if err != nil {
+		t.Fatalf("load catalog import target: %v", err)
+	}
+	if target.TargetType != "catalog_import_run" ||
+		imports.calls != 1 || profiles.calls != 1 || commercial.calls != 0 || fallback.calls != 0 {
+		t.Fatalf(
+			"catalog import target=%#v calls profile=%d import=%d commercial=%d fallback=%d",
+			target,
+			profiles.calls,
+			imports.calls,
+			commercial.calls,
+			fallback.calls,
+		)
+	}
 }
 
 func (r *recordingMainSupportEventReader) ListSupportEvents(_ context.Context, filter sourcetruth.GuardrailEventListFilter) ([]sourcetruth.GuardrailEvent, error) {
@@ -492,8 +769,11 @@ func TestProductionCatalogVisibilityRouteBindsSessionToConfiguredOutletScope(t *
 	if err != nil {
 		t.Fatalf("resolve visibility route security: %v", err)
 	}
-	if service.request.Operation != "catalog_operator_visibility" {
-		t.Fatalf("session operation = %q", service.request.Operation)
+	if service.request.Operation != record.OperationID {
+		t.Fatalf("session operation = %q, want %q", service.request.Operation, record.OperationID)
+	}
+	if service.request.ClientSurface != authstepup.OperatorWebClientSurface {
+		t.Fatalf("session client surface = %q, want %q", service.request.ClientSurface, authstepup.OperatorWebClientSurface)
 	}
 	if security.Object.Type != "catalog_visibility_scope" || security.Object.TenantID != tenantID || security.Object.ProviderAccountRef != storeID || security.Object.ID != outletID {
 		t.Fatalf("visibility object scope = %#v", security.Object)
@@ -510,6 +790,228 @@ func TestProductionCatalogVisibilityRouteBindsSessionToConfiguredOutletScope(t *
 	service.response.Context.ActorType = authstepup.ActorTypeCustomer
 	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
 		t.Fatalf("customer visibility session error = %v, want capability denial", err)
+	}
+}
+
+func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+	service := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{
+			Capabilities: []string{"operator.owner"},
+		},
+	}}}
+	resolver := productionOwnerStoreShellRouteSecurityResolver(service)
+	if resolver == nil {
+		t.Fatal("owner store shell resolver must use the configured session service")
+	}
+	record := routeRecordByOperationForTest(t, "getInitialOwnerStoreShell")
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.AddCookie(&http.Cookie{
+		Name:  "zapna_kratos_session",
+		Value: "current-owner-session",
+	})
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:secret")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve owner store shell security: %v", err)
+	}
+	if service.request.Operation != "getInitialOwnerStoreShell" ||
+		service.request.DeviceBindingProof != "v1:device:secret" ||
+		service.request.RawSessionEvidence != "Bearer current-owner-session" ||
+		service.request.ClientSurface != authstepup.OperatorWebClientSurface {
+		t.Fatalf("route auth request = %#v", service.request)
+	}
+	if security.Actor.ID != actorID ||
+		security.Actor.TenantID != tenantID ||
+		security.Object.TenantID != tenantID ||
+		security.Object.OwnerActorID != actorID {
+		t.Fatalf("owner store shell security = %#v", security)
+	}
+
+	service.response.Context.Capabilities = authstepup.CapabilitySnapshot{}
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("missing owner capability error = %v", err)
+	}
+	service.response.Context.Capabilities.Capabilities = []string{"operator.owner"}
+	service.response.Context.ActorType = authstepup.ActorTypeCustomer
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("customer owner shell error = %v", err)
+	}
+}
+
+type stepUpRouteStoreStub struct {
+	record authstepup.StepUpChallengeRecord
+	err    error
+}
+
+func (s *stepUpRouteStoreStub) LoadStepUpChallengeForVerify(_ context.Context, _ authstepup.StepUpChallengeVerifyLookup) (authstepup.StepUpChallengeRecord, error) {
+	return s.record, s.err
+}
+
+func (*stepUpRouteStoreStub) RecordStepUpTokenIssue(context.Context, authstepup.StepUpTokenIssueRecord, audit.SecurityEvent) error {
+	return nil
+}
+
+func (*stepUpRouteStoreStub) RecordStepUpProofVerifyDenial(context.Context, string, string, audit.SecurityEvent, authstepup.StepUpChallengeIdempotencyCompletion) error {
+	return nil
+}
+
+type stepUpRouteRegistryStub struct {
+	action authstepup.StepUpAction
+}
+
+func (s stepUpRouteRegistryStub) LookupStepUpAction(context.Context, string) (authstepup.StepUpAction, authstepup.AuthorizationDecision, error) {
+	return s.action, authstepup.AuthorizationDecision{Allowed: true}, nil
+}
+
+func TestProductionStepUpRouteSecurityResolverBindsExactChallengeAuthority(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+		capability  = "commercial.configuration.activate"
+	)
+	session := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{
+			capability,
+		}},
+	}}}
+	store := &stepUpRouteStoreStub{record: authstepup.StepUpChallengeRecord{
+		ID: challengeID, ActorID: actorID, TenantID: tenantID,
+		ActionKey:  authstepup.StepUpActionCommercialConfigurationActivate,
+		Capability: capability,
+	}}
+	challenges := &authstepup.StepUpChallengeService{
+		TokenStore: store,
+		Registry: stepUpRouteRegistryStub{action: authstepup.StepUpAction{
+			ActionKey:  authstepup.StepUpActionCommercialConfigurationActivate,
+			Capability: capability,
+			Enabled:    true,
+		}},
+	}
+	resolver := productionStepUpRouteSecurityResolver(session, challenges)
+	if resolver == nil {
+		t.Fatal("production step-up resolver must be configured")
+	}
+	createRecord := routeRecordByOperationForTest(t, "createAuthStepUpChallenge")
+	createRequest := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges",
+		strings.NewReader(`{"action_key":"commercial_configuration_activate"}`),
+	)
+	createRequest.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	createRequest.Header.Set("X-Device-Binding-Proof", "v1:device:proof")
+	createSecurity, err := resolver(createRequest, createRecord)
+	if err != nil {
+		t.Fatalf("resolve step-up create security with initial-owner grants: %v", err)
+	}
+	if !createSecurity.Actor.HasCapability(createRecord.Capability) {
+		t.Fatalf("dynamic action validation must project route-local meta capability: %#v", createSecurity.Actor.Capabilities)
+	}
+	session.response.Context.ActorType = authstepup.ActorTypeCustomer
+	customerSecurity, err := resolver(createRequest, createRecord)
+	if err != nil {
+		t.Fatalf("resolve shared step-up create for customer: %v", err)
+	}
+	if customerSecurity.Actor.Type != string(authstepup.ActorTypeCustomer) {
+		t.Fatalf("customer step-up actor type = %q", customerSecurity.Actor.Type)
+	}
+	enrollmentRecord := routeRecordByOperationForTest(t, "startAuthTOTPEnrollment")
+	if _, err := resolver(createRequest, enrollmentRecord); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("customer TOTP enrollment error = %v, want capability denial", err)
+	}
+	session.response.Context.ActorType = authstepup.ActorTypeTenantMember
+
+	record := routeRecordByOperationForTest(t, "createAuthTOTPEvidence")
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/step-up/challenges/"+challengeID+"/totp-evidence", nil)
+	routeContext := chi.NewRouteContext()
+	routeContext.URLParams.Add("challenge_id", challengeID)
+	request = request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:proof")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve step-up security: %v", err)
+	}
+	if security.Actor.ID != actorID || security.Actor.TenantID != tenantID ||
+		security.Object.ID != challengeID || security.Object.TenantID != tenantID ||
+		security.Object.OwnerActorID != actorID {
+		t.Fatalf("step-up security = %#v", security)
+	}
+
+	store.record.TenantID = "99999999-9999-4999-8999-999999999999"
+	if _, err := resolver(request, record); err == nil {
+		t.Fatal("cross-tenant challenge must be denied")
+	}
+	store.record.TenantID = tenantID
+	store.record.Capability = "commercial.configuration.read"
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("mismatched challenge action error = %v", err)
+	}
+}
+
+func TestProductionOperatorWorkspaceAcceptsImportCapableNonOwner(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+	service := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{
+			Capabilities: []string{"commercial.configuration.read"},
+		},
+	}}}
+	resolver := productionOwnerStoreShellRouteSecurityResolver(service)
+	record := routeRecordByOperationForTest(t, "getOperatorWorkspace")
+	request := httptest.NewRequest(http.MethodGet, "/v1/operator/workspace", nil)
+	request.Header.Set("Authorization", "Bearer current-operator-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:secret")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve operator workspace security: %v", err)
+	}
+	if service.request.Operation != "getOperatorWorkspace" ||
+		security.Actor.ID != actorID ||
+		security.Actor.TenantID != tenantID ||
+		security.Object.TenantID != tenantID {
+		t.Fatalf("operator workspace security = %#v request=%#v", security, service.request)
+	}
+
+	service.response.Context.Capabilities = authstepup.CapabilitySnapshot{
+		Capabilities: []string{"operator.owner"},
+	}
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("owner marker without workspace read error = %v", err)
+	}
+}
+
+func TestProductionRuntimeWiresStoreSettingsServiceAndOwnerSecurity(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(strings.Fields(string(source)), " ")
+	for _, required := range []string{
+		"OperatorStoreSettingsService: newProductionStoreSettingsService(ownerPool)",
+		"OperatorStoreSettingsSecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService)",
+		"OperatorServiceabilityPolicyService: newProductionCustomerAddressService(ownerPool)",
+		"OperatorServiceabilityPolicySecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService)",
+		"func newProductionStoreSettingsService(pool *pgxpool.Pool) *serviceability.StoreSettingsService",
+		"serviceability.NewPostgresStoreSettingsRepository()",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("production composition missing %q", required)
+		}
 	}
 }
 
@@ -865,6 +1367,18 @@ func TestProductionCatalogPublishedReadGuardCanBeEnabledFromConfig(t *testing.T)
 	}
 }
 
+func TestProductionCatalogCustomerReadRuntimesBindImageReadiness(t *testing.T) {
+	if productionCatalogPublishedReadRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production published-read image readiness resolver is nil")
+	}
+	if productionCatalogSnapshotRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production checkout-snapshot image readiness resolver is nil")
+	}
+	if productionCatalogVisibilityRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production visibility image readiness resolver is nil")
+	}
+}
+
 func TestProductionSourceTruthDiagnosticsRouteUsesConfiguredSupportTokenScope(t *testing.T) {
 	const storeID = "11111111-1111-4111-8111-111111111111"
 	const outletID = "22222222-2222-4222-8222-222222222222"
@@ -1122,15 +1636,19 @@ func TestProductionHandlerWiresSessionServiceWhenAuthConfigPresent(t *testing.T)
 		typed.KratosRevoker == nil {
 		t.Fatalf("production session service must wire protected guard, guard metrics, proof verifier, target loader, and Kratos revoker, got %#v", service)
 	}
-	if service := newProductionStepUpChallengeService(config); service == nil {
+	challengeService := newProductionStepUpChallengeService(config)
+	if challengeService == nil {
 		t.Fatalf("production step-up challenge service is nil when auth DB, HMAC, and Kratos public URL are configured")
-	} else if typed, ok := service.(*authstepup.StepUpChallengeService); !ok ||
+	} else if typed, ok := challengeService.(*authstepup.StepUpChallengeService); !ok ||
 		typed.Metrics == nil ||
 		typed.ProofEvidenceVerifier == nil ||
 		typed.TokenStore == nil ||
 		typed.TokenSigner == nil ||
 		!typed.ReferenceHasher.Available() {
-		t.Fatalf("production step-up challenge service must wire latency metrics, proof verifier, token store, signer, and hasher, got %#v", service)
+		t.Fatalf("production step-up challenge service must wire latency metrics, proof verifier, token store, signer, and hasher, got %#v", challengeService)
+	}
+	if service := newProductionTOTPService(config, challengeService); service == nil {
+		t.Fatalf("production TOTP service is nil when step-up and Kratos HTTPS authority are configured")
 	}
 }
 
@@ -1226,6 +1744,60 @@ func TestProductionStepUpChallengeGatesFailClosedWithoutAuthoritativeRiskAndProo
 	}
 	if downDecision.Available || downDecision.Code != authstepup.CodeProviderUnavailableFailClosed {
 		t.Fatalf("proof-down decision = %#v, want fail-closed provider unavailable", downDecision)
+	}
+}
+
+func TestDevelopmentDemoStepUpPhoneRiskSourceAllowsOnlyMissingDemoRisk(t *testing.T) {
+	input := authstepup.StepUpChallengeRiskInput{
+		ActorID:   "11111111-1111-4111-8111-111111111111",
+		ActorType: authstepup.ActorTypeTenantMember,
+		RequestID: "22222222-2222-4222-8222-222222222222",
+	}
+	missing := authstepup.PhoneRisk{
+		PhoneHMAC:     []byte(strings.Repeat("b", 32)),
+		State:         authstepup.PhoneRiskStateProviderUnknown,
+		LastCheckedAt: time.Now().UTC(),
+	}
+	source := developmentDemoStepUpPhoneRiskSource{
+		Base: fakeProductionPhoneRiskSource{risk: missing, found: true},
+	}
+	risk, found, err := source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk missing demo risk: %v", err)
+	}
+	if !found ||
+		risk.State != authstepup.PhoneRiskStateClear ||
+		risk.Source != authstepup.PhoneRiskSourceManual ||
+		len(risk.Reasons) != 1 ||
+		risk.Reasons[0] != "none" {
+		t.Fatalf("demo missing-risk decision = %#v, found=%t", risk, found)
+	}
+
+	authoritativeUnknown := missing
+	authoritativeUnknown.Source = authstepup.PhoneRiskSourceProviderOutage
+	authoritativeUnknown.Reasons = []string{"provider_unknown"}
+	source.Base = fakeProductionPhoneRiskSource{risk: authoritativeUnknown, found: true}
+	risk, found, err = source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk authoritative unknown: %v", err)
+	}
+	if !found ||
+		risk.State != authstepup.PhoneRiskStateProviderUnknown ||
+		risk.Source != authstepup.PhoneRiskSourceProviderOutage {
+		t.Fatalf("authoritative provider risk was weakened: %#v, found=%t", risk, found)
+	}
+
+	locked := missing
+	locked.State = authstepup.PhoneRiskStateBlocklisted
+	locked.Source = authstepup.PhoneRiskSourceManual
+	locked.Reasons = []string{"blocklisted"}
+	source.Base = fakeProductionPhoneRiskSource{risk: locked, found: true}
+	risk, found, err = source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk locked risk: %v", err)
+	}
+	if !found || risk.State != authstepup.PhoneRiskStateBlocklisted {
+		t.Fatalf("locked phone risk was weakened: %#v, found=%t", risk, found)
 	}
 }
 
@@ -1470,6 +2042,26 @@ func TestProductionReadinessFailsClosedWhenOTPPipelineNotWired(t *testing.T) {
 	for _, dependency := range []string{"auth_otp_proof_provider", "auth_otp_account_resolver", "auth_otp_decision_store"} {
 		if !strings.Contains(body, dependency) {
 			t.Fatalf("readiness response missing %s dependency: %s", dependency, body)
+		}
+	}
+}
+
+func TestRuntimeReadinessOverridesConfiguredOTPGreenWhenServiceConstructionFails(t *testing.T) {
+	checker := runtimeDependencyReadinessChecker{
+		base: api.NewStaticReadinessChecker(
+			api.DependencyStatus{Name: api.DependencyAuthOTPProofProvider, Ready: true},
+			api.DependencyStatus{Name: api.DependencyAuthOTPAccountResolver, Ready: true},
+			api.DependencyStatus{Name: api.DependencyAuthOTPDecisionStore, Ready: true},
+		),
+		failures: map[string]string{
+			api.DependencyAuthOTPProofProvider:   "runtime service unavailable",
+			api.DependencyAuthOTPAccountResolver: "runtime service unavailable",
+			api.DependencyAuthOTPDecisionStore:   "runtime service unavailable",
+		},
+	}
+	for _, status := range checker.Check(context.Background()) {
+		if status.Ready || status.Detail != "runtime service unavailable" {
+			t.Fatalf("runtime readiness status = %#v, want fail-closed runtime override", status)
 		}
 	}
 }
@@ -1931,6 +2523,187 @@ func TestRuntimeConfigUsesEnvForListenerTimeoutsAndShutdown(t *testing.T) {
 		config.WriteTimeout != 4*time.Second || config.IdleTimeout != 5*time.Second ||
 		config.ShutdownTimeout != 6*time.Second {
 		t.Fatalf("runtime config timeout fields = %#v", config)
+	}
+}
+
+func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_OWNER_SIGNUP_ENABLED"] = "true"
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "AUTH_REFERENCE_HMAC_SECRET") {
+		t.Fatalf("missing owner signup HMAC error = %v", err)
+	}
+
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "owner-signup-reference-hmac-secret-32-bytes"
+	env["ZAPNA_CORE_MSG91_OTP_AUTH_KEY"] = strings.Repeat("a", 24)
+	env["ZAPNA_CORE_MSG91_OTP_WIDGET_ID"] = "owner-signup-widget"
+	env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
+	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+	delete(env, "ZAPNA_CORE_CATALOG_READ_TENANT_ID")
+	bootstrapConfig, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatalf("pre-bootstrap owner signup config: %v", err)
+	}
+	if bootstrapConfig.CatalogReadTenantID != "" {
+		t.Fatalf("pre-bootstrap tenant = %q", bootstrapConfig.CatalogReadTenantID)
+	}
+
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = "33333333-3333-4333-8333-333333333333"
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !config.OwnerSignupEnabled ||
+		config.MSG91OTPAuthKey != strings.Repeat("a", 24) ||
+		config.MSG91OTPWidgetID != "owner-signup-widget" {
+		t.Fatalf("owner signup config = %#v", config)
+	}
+
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = coredb.PlatformTenantID
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "must identify the pilot tenant") {
+		t.Fatalf("platform tenant error = %v", err)
+	}
+
+	delete(env, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED") {
+		t.Fatalf("disabled provider config error = %v", err)
+	}
+}
+
+func TestRuntimeConfigAllowsFileBackedDemoOTPOnlyOutsideProduction(t *testing.T) {
+	temporary := t.TempDir()
+	writeSecret := func(name string, value string) string {
+		t.Helper()
+		path := filepath.Join(temporary, name)
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	demoCode := "482731"
+	demoPhones := "+919999000001,+919999000002"
+	newDemoEnv := func() testEnv {
+		env := readyProductionEnv()
+		env["ZAPNA_CORE_OWNER_SIGNUP_ENABLED"] = "true"
+		env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = strings.Repeat("h", 32)
+		env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
+		env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+		env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+		env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED"] = "true"
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE"] = writeSecret("demo-code", demoCode)
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE"] = writeSecret("demo-phones", demoPhones)
+		return env
+	}
+
+	production := newDemoEnv()
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		production.lookup,
+	); err == nil || !strings.Contains(err.Error(), "development-only") {
+		t.Fatalf("production demo OTP error = %v", err)
+	}
+
+	staging := newDemoEnv()
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=staging", "--listener=public", "--addr=:0"},
+		staging.lookup,
+	)
+	if err != nil {
+		t.Fatalf("staging demo OTP config: %v", err)
+	}
+	if !config.AuthOTPDemoEnabled ||
+		config.AuthOTPDemoCode != demoCode ||
+		len(config.AuthOTPDemoPhoneE164s) != 2 ||
+		config.AuthOTPDemoPhoneE164s[0] != "+919999000001" ||
+		config.AuthOTPDemoPhoneE164s[1] != "+919999000002" {
+		t.Fatal("file-backed demo OTP configuration was not loaded")
+	}
+
+	disabled := newDemoEnv()
+	delete(disabled, "ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED")
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=staging", "--listener=public", "--addr=:0"},
+		disabled.lookup,
+	); err == nil || !strings.Contains(err.Error(), "requires ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED") {
+		t.Fatalf("disabled demo OTP error = %v", err)
+	}
+}
+
+func TestProductionOTPServiceStartsBeforePilotTenantAndCustomerRegistrationFailsClosed(t *testing.T) {
+	service := newProductionOTPService(runtimeConfig{
+		AuthReferenceHMACSecret:     strings.Repeat("h", 32),
+		MSG91OTPBaseURL:             "https://api.msg91.com",
+		MSG91OTPAuthKey:             strings.Repeat("a", 24),
+		MSG91OTPWidgetID:            "owner-signup-widget",
+		KratosPublicURL:             "https://kratos.example.test",
+		KratosAdminURL:              "https://kratos-admin.example.test",
+		KratosAdminBearerToken:      "kratos-admin-test",
+		OwnerSignupKratosSchemaID:   "zapna-phone",
+		OwnerSignupKratosPhoneTrait: "phone",
+	}, new(pgxpool.Pool), &authstepup.DeviceBindingEnrollmentService{})
+	if service == nil {
+		t.Fatal("pre-bootstrap production OTP service is nil")
+	}
+
+	otpService, ok := service.(*authstepup.OTPService)
+	if !ok {
+		t.Fatalf("production OTP service type = %T", service)
+	}
+	account, err := otpService.AccountResolver.LookupActorByPhone(
+		context.Background(),
+		authstepup.OTPAccountLookupRequest{
+			PhoneHMAC:         make([]byte, sha256.Size),
+			Purpose:           authstepup.ProofPurposeLogin,
+			RegisterIfMissing: true,
+			ClientSurface:     "customer_app",
+			RequestID:         "pre-bootstrap-customer-registration",
+		},
+	)
+	if err != nil {
+		t.Fatalf("pre-bootstrap customer lookup: %v", err)
+	}
+	if account.Known || account.ActorID != "" || account.ActorType != "" || account.TenantID != "" {
+		t.Fatalf("pre-bootstrap customer authority = %#v", account)
+	}
+}
+
+func TestProductionOTPServiceBindsDemoDailyLimitToDemoTransport(t *testing.T) {
+	service := newProductionOTPService(runtimeConfig{
+		Environment:                 "staging",
+		AuthReferenceHMACSecret:     strings.Repeat("h", 32),
+		AuthOTPDemoEnabled:          true,
+		AuthOTPDemoCode:             "123456",
+		AuthOTPDemoPhoneE164s:       []string{"+919999000001"},
+		KratosPublicURL:             "https://kratos.example.test",
+		KratosAdminURL:              "https://kratos-admin.example.test",
+		KratosAdminBearerToken:      "kratos-admin-test",
+		OwnerSignupKratosSchemaID:   "zapna-phone",
+		OwnerSignupKratosPhoneTrait: "phone",
+	}, new(pgxpool.Pool), &authstepup.DeviceBindingEnrollmentService{})
+	otp, ok := service.(*authstepup.OTPService)
+	if !ok {
+		t.Fatalf("service type = %T", service)
+	}
+	rateLimiter, ok := otp.RateLimiter.(authstepup.OTPRateLimitEvaluator)
+	if !ok || !rateLimiter.DemoDailyProfile {
+		t.Fatalf("rate limiter = %#v, want demo daily profile", otp.RateLimiter)
 	}
 }
 
