@@ -137,6 +137,33 @@ generate_secrets() {
     >/dev/null
 }
 
+prepare_container_secret_permissions() {
+  local name
+  # The host directory remains root-only. Docker Compose file secrets are bind
+  # mounts, so each explicitly mounted file must itself be readable by the
+  # non-root service user inside its isolated container.
+  for name in \
+    postgres_password postgres_app_password kratos_database_password \
+    postgres_migrator_password migration_evidence_hash_salt \
+    upload_variant_origin_token kratos_cookie_secret kratos_cipher_secret \
+    core_catalog_read_cursor_secret core_auth_reference_hmac_secret \
+    core_kratos_admin_bearer_token operator_import_mapping_cursor_secret \
+    upload_s3_credentials upload_provider_environment \
+    upload_storage_ref_keyring.json core_step_up_jwks_public_keys.json \
+    core_step_up_signing_key.json internal_ca_cert.pem \
+    seaweed_tls_cert.pem seaweed_tls_key.pem \
+    storage_ingress_tls_cert.pem storage_ingress_tls_key.pem \
+    openbao_tls_cert.pem openbao_tls_key.pem \
+    core_internal_tls_cert.pem core_internal_tls_key.pem \
+    nginx_public_tls_cert.pem nginx_public_tls_key.pem \
+    nginx_origin_client_tls_cert.pem nginx_origin_client_tls_key.pem \
+    kratos_tls_cert.pem kratos_tls_key.pem \
+    candidate_sha release_id msg91_auth_key core_google_maps_api_key
+  do
+    [ ! -e "$ZAPNA_SECRET_ROOT/$name" ] || chmod 0444 "$ZAPNA_SECRET_ROOT/$name"
+  done
+}
+
 materialize_provider_secret() {
   local secret_name=$1
   local version=$2
@@ -263,20 +290,20 @@ ensure_openbao_runtime() {
   operation="production-$(openssl rand -hex 12)"
   provisioner_json=$(
     printf '%s\n%s\n' "$root_token" "$operation" \
-      | compose exec -T openbao /openbao/config/operator-command.sh create-provisioner
+      | compose exec -T openbao /bin/sh /openbao/config/operator-command.sh create-provisioner
   )
   provisioner_token=$(printf '%s' "$provisioner_json" | jq -er '.auth.client_token')
   provisioner_accessor=$(printf '%s' "$provisioner_json" | jq -er '.auth.accessor')
   runtime_json=$(
     printf '%s\n%s\n' "$provisioner_token" "$operation" \
-      | compose exec -T openbao /openbao/config/operator-command.sh provision-runtime
+      | compose exec -T openbao /bin/sh /openbao/config/operator-command.sh provision-runtime
   )
   printf '%s\n' "$runtime_json" | jq -er '.auth.client_token' > "$ZAPNA_SECRET_ROOT/openbao_transit_token"
-  chmod 0400 "$ZAPNA_SECRET_ROOT/openbao_transit_token"
+  chmod 0444 "$ZAPNA_SECRET_ROOT/openbao_transit_token"
   printf '%s\n%s\n' "$root_token" "$provisioner_accessor" \
-    | compose exec -T openbao /openbao/config/operator-command.sh revoke-accessor
+    | compose exec -T openbao /bin/sh /openbao/config/operator-command.sh revoke-accessor
   printf '%s\n' "$root_token" \
-    | compose exec -T openbao /openbao/config/operator-command.sh revoke-self
+    | compose exec -T openbao /bin/sh /openbao/config/operator-command.sh revoke-self
   unset root_token provisioner_token provisioner_json runtime_json
 }
 
@@ -361,6 +388,7 @@ deploy() {
   materialize_provider_secret "$ZAPNA_GHCR_SECRET_NAME" "${ZAPNA_GHCR_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/ghcr_read_token"
   materialize_provider_secret "$ZAPNA_MSG91_SECRET_NAME" "${ZAPNA_MSG91_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/msg91_auth_key"
   materialize_provider_secret "$ZAPNA_GOOGLE_SECRET_NAME" "${ZAPNA_GOOGLE_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/core_google_maps_api_key"
+  prepare_container_secret_permissions
   verify_provider_configuration
   render_runtime_environment
   compose config --quiet

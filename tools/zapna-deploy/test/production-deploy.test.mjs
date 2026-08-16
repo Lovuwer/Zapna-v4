@@ -54,6 +54,26 @@ test("GCP production uses a dedicated network, IAP SSH, and public web only", ()
   assert.doesNotMatch(provisionWindows, /tcp:(?:5432|4434|8200|8333|3310|2375)/);
 });
 
+test("KMS metadata and container secret permissions are narrowly provisioned", () => {
+  assert.match(provision, /--role roles\/cloudkms\.viewer/);
+  assert.match(provisionWindows, /--role roles\/cloudkms\.viewer/);
+  assert.match(zapna, /prepare_container_secret_permissions/);
+  assert.match(zapna, /\[ ! -e "\$ZAPNA_SECRET_ROOT\/\$name" \] \|\| chmod 0444/);
+  assert.doesNotMatch(
+    zapna.match(/prepare_container_secret_permissions\(\) \{[\s\S]*?\n\}/)?.[0] ?? "",
+    /internal_ca_key|ghcr_read_token|backup_encryption_key/
+  );
+  assert.match(zapna, /chmod 0444 "\$ZAPNA_SECRET_ROOT\/openbao_transit_token"/);
+  assert.match(
+    zapna,
+    /compose exec -T openbao \/bin\/sh \/openbao\/config\/operator-command\.sh create-provisioner/
+  );
+  assert.doesNotMatch(
+    zapna,
+    /compose exec -T openbao \/openbao\/config\/operator-command\.sh/
+  );
+});
+
 test("backup is encrypted before upload and restore is isolated", () => {
   assert.match(backup, /openssl enc -aes-256-cbc -pbkdf2/);
   assert.match(backup, /gcloud storage cp\s+\\?\s*"\$encrypted"/);
