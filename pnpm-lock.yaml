@@ -24,6 +24,9 @@ importers:
 
   .:
     devDependencies:
+      '@babel/plugin-transform-react-jsx':
+        specifier: 7.29.7
+        version: 7.29.7(@babel/core@7.29.7)
       '@redocly/cli':
         specifier: 2.35.1
         version: 2.35.1

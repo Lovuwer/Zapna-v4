@@ -87,6 +87,7 @@
     "flags:contract": "node tools/gate-runner/src/static-gate-cli.mjs flags:contract Platform"
   },
   "devDependencies": {
+    "@babel/plugin-transform-react-jsx": "7.29.7",
     "@redocly/cli": "2.35.1",
     "@zapna/admin-dashboard": "workspace:*",
     "@zapna/affected-change-matrix": "workspace:*",
