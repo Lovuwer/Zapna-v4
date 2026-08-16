@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
   packages: write
 
 concurrency:
@@ -34,14 +35,17 @@ jobs:
         include:
           - name: core
             image: ghcr.io/lovuwer/zapna-core
+            repository: zapna-core
             file: infra/v2-029-upload-evidence/core.Dockerfile
             context: .
           - name: operator-dashboard
             image: ghcr.io/lovuwer/zapna-operator-dashboard
+            repository: zapna-operator-dashboard
             file: apps/operator-dashboard/Dockerfile
             context: .
           - name: seaweedfs
             image: ghcr.io/lovuwer/zapna-seaweedfs
+            repository: zapna-seaweedfs
             file: infra/v2-029-upload-evidence/seaweed-patched/Dockerfile
             context: infra/v2-029-upload-evidence/seaweed-patched
     steps:
@@ -60,6 +64,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Authenticate to Google Cloud
+        id: gcp-auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUBLISHER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Log in to Artifact Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ${{ vars.GCP_ARTIFACT_REGISTRY_HOST }}
+          username: oauth2accesstoken
+          password: ${{ steps.gcp-auth.outputs.access_token }}
+
       - name: Build and publish immutable image
         id: image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
@@ -72,6 +92,7 @@ jobs:
           sbom: true
           tags: |
             ${{ matrix.image }}:${{ github.sha }}
+            ${{ vars.GCP_ARTIFACT_REGISTRY_REPOSITORY }}/${{ matrix.repository }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
@@ -79,6 +100,7 @@ jobs:
         shell: bash
         env:
           IMAGE_NAME: ${{ matrix.image }}
+          GCP_IMAGE_NAME: ${{ vars.GCP_ARTIFACT_REGISTRY_REPOSITORY }}/${{ matrix.repository }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           COMPONENT: ${{ matrix.name }}
         run: |
@@ -88,8 +110,9 @@ jobs:
           jq -n \
             --arg component "$COMPONENT" \
             --arg image "${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            --arg gcp_image "${GCP_IMAGE_NAME}@${IMAGE_DIGEST}" \
             --arg commit "${GITHUB_SHA}" \
-            '{schema_version:"zapna.production-image.v1",component:$component,image:$image,commit:$commit}' \
+            '{schema_version:"zapna.production-image.v1",component:$component,image:$image,gcp_image:$gcp_image,commit:$commit}' \
             > "artifacts/production-images/${COMPONENT}.json"
 
       - name: Upload digest receipt

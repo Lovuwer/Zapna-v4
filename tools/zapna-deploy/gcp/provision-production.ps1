@@ -31,7 +31,7 @@ function Test-GcloudResource {
 }
 
 Invoke-Gcloud config set project $ProjectId --quiet | Out-Null
-Invoke-Gcloud services enable compute.googleapis.com cloudkms.googleapis.com secretmanager.googleapis.com storage.googleapis.com --quiet | Out-Null
+Invoke-Gcloud services enable artifactregistry.googleapis.com compute.googleapis.com cloudkms.googleapis.com secretmanager.googleapis.com storage.googleapis.com --quiet | Out-Null
 
 if (-not (Test-GcloudResource compute networks describe $Network --project $ProjectId)) {
   Invoke-Gcloud compute networks create $Network --project $ProjectId --subnet-mode custom --quiet | Out-Null
@@ -63,6 +63,7 @@ foreach ($Key in @($KmsKey, $BackupKmsKey)) {
   Invoke-Gcloud kms keys add-iam-policy-binding $Key --project $ProjectId --keyring $KmsRing --location $Region --member "serviceAccount:$ServiceAccount" --role roles/cloudkms.viewer --quiet | Out-Null
 }
 Invoke-Gcloud projects add-iam-policy-binding $ProjectId --member "serviceAccount:$ServiceAccount" --role roles/secretmanager.secretAccessor --condition None --quiet | Out-Null
+Invoke-Gcloud projects add-iam-policy-binding $ProjectId --member "serviceAccount:$ServiceAccount" --role roles/artifactregistry.reader --condition None --quiet | Out-Null
 
 if (-not (Test-GcloudResource compute addresses describe $AddressName --project $ProjectId --region $Region)) {
   Invoke-Gcloud compute addresses create $AddressName --project $ProjectId --region $Region --quiet | Out-Null

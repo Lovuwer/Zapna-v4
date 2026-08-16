@@ -17,6 +17,10 @@ const productionAndroid = readFileSync(
   new URL("../../../.github/workflows/production-android.yml", import.meta.url),
   "utf8"
 );
+const productionImages = readFileSync(
+  new URL("../../../.github/workflows/production-images.yml", import.meta.url),
+  "utf8"
+);
 
 test("deploy requires digest-pinned production images and never builds on the VM", () => {
   assert.match(zapna, /ZAPNA_CORE_IMAGE.*@sha256/);
@@ -37,6 +41,32 @@ test("private GHCR pulls authenticate from a root-only Secret Manager credential
   assert.match(zapna, /docker login ghcr\.io/);
   assert.match(zapna, /--password-stdin/);
   assert.match(zapna, /ghcr_read_token/);
+});
+
+test("GCP Artifact Registry pulls use the VM service account without a stored registry token", () => {
+  assert.match(zapna, /ZAPNA_REGISTRY_AUTH_MODE/);
+  assert.match(zapna, /gcloud auth print-access-token/);
+  assert.match(zapna, /--username oauth2accesstoken/);
+  assert.match(zapna, /docker login "\$ZAPNA_REGISTRY_HOST"/);
+  assert.match(zapna, /case "\$ZAPNA_REGISTRY_AUTH_MODE" in/);
+  assert.match(provision, /artifactregistry\.googleapis\.com/);
+  assert.match(provision, /roles\/artifactregistry\.reader/);
+  assert.match(provisionWindows, /artifactregistry\.googleapis\.com/);
+  assert.match(provisionWindows, /roles\/artifactregistry\.reader/);
+});
+
+test("production images publish to GHCR and Artifact Registry through GitHub OIDC", () => {
+  assert.match(productionImages, /id-token: write/);
+  assert.match(
+    productionImages,
+    /google-github-actions\/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093/
+  );
+  assert.match(productionImages, /workload_identity_provider:/);
+  assert.match(productionImages, /token_format: access_token/);
+  assert.match(productionImages, /username: oauth2accesstoken/);
+  assert.match(productionImages, /GCP_ARTIFACT_REGISTRY_REPOSITORY/);
+  assert.match(productionImages, /gcp_image:\$gcp_image/);
+  assert.doesNotMatch(productionImages, /GCP_SERVICE_ACCOUNT_KEY/);
 });
 
 test("deploy preserves the stack and exposes no teardown or prune command", () => {
@@ -129,11 +159,9 @@ test("production APKs build independently with bounded Gradle memory", () => {
   assert.match(productionAndroid, /SHA-256: \$ZAPNA_BUILD_CERTIFICATE_SHA256/);
   assert.match(productionAndroid, /apksigner.*verify/s);
   assert.match(productionAndroid, /APK Signature Scheme v2\): true/);
-  assert.match(
-    productionAndroid,
-    /certificate_line=\$\(grep -F "Signer #1 certificate DN:"/
-  );
   assert.match(productionAndroid, /CN=\$ZAPNA_BUILD_CERTIFICATE_CN/);
+  assert.match(productionAndroid, /expected_certificate_digest/);
+  assert.match(productionAndroid, /ZAPNA_BUILD_CERTIFICATE_SHA256/);
   assert.match(productionAndroid, /! grep -Fq "CN=Android Debug"/);
   assert.match(productionAndroid, /zapna-production-\$\{\{ matrix\.output \}\}-\$\{\{ github\.sha \}\}/);
   assert.doesNotMatch(

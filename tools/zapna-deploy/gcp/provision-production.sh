@@ -20,6 +20,7 @@ exists() {
 
 gcloud config set project "$PROJECT_ID" >/dev/null
 gcloud services enable \
+  artifactregistry.googleapis.com \
   compute.googleapis.com \
   cloudkms.googleapis.com \
   secretmanager.googleapis.com \
@@ -86,6 +87,10 @@ done
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member "serviceAccount:$SERVICE_ACCOUNT" \
   --role roles/secretmanager.secretAccessor \
+  --condition=None >/dev/null
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member "serviceAccount:$SERVICE_ACCOUNT" \
+  --role roles/artifactregistry.reader \
   --condition=None >/dev/null
 
 if ! exists gcloud compute addresses describe "$ADDRESS_NAME" --region "$REGION"; then
