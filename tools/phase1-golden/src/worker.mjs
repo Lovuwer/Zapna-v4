@@ -252,6 +252,7 @@ export class RetainedWorker {
 
   async resolveWindowsGcloud() {
     if (this.windowsGcloud) return this.windowsGcloud;
+    const windowsPath = path.win32;
     const located = await this.processRunner("where.exe", [this.gcloud], {
       cwd: this.repoRoot,
       capture: true,
@@ -260,12 +261,15 @@ export class RetainedWorker {
     const launcher = located.stdout
       .split(/\r?\n/)
       .map((entry) => entry.trim())
-      .find((entry) => path.isAbsolute(entry) && path.basename(entry).toLowerCase() === "gcloud.cmd");
+      .find(
+        (entry) =>
+          windowsPath.isAbsolute(entry) && windowsPath.basename(entry).toLowerCase() === "gcloud.cmd",
+      );
     if (!launcher) throw new Error("Google Cloud CLI launcher was not found");
-    const sdkRoot = path.resolve(path.dirname(launcher), "..");
+    const sdkRoot = windowsPath.resolve(windowsPath.dirname(launcher), "..");
     this.windowsGcloud = {
-      command: path.join(sdkRoot, "platform", "bundledpython", "python.exe"),
-      prefixArgs: ["-S", path.join(sdkRoot, "lib", "gcloud.py")],
+      command: windowsPath.join(sdkRoot, "platform", "bundledpython", "python.exe"),
+      prefixArgs: ["-S", windowsPath.join(sdkRoot, "lib", "gcloud.py")],
     };
     return this.windowsGcloud;
   }
