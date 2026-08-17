@@ -481,6 +481,13 @@ test("rollback activates an immutable prior release instead of redeploying curre
   assert.match(zapna, /ZAPNA_CONFIG=\$config/);
 });
 
+test("deploy installs the operator CLI from the selected immutable release", () => {
+  assert.match(
+    zapna,
+    /install -m 0755 "\$ZAPNA_RELEASE_ROOT\/tools\/zapna-deploy\/bin\/zapna" \/usr\/local\/bin\/zapna/,
+  );
+});
+
 test("provider smoke is non-delivering and emits only fixed safe status", () => {
   assert.match(zapna, /provider-smoke\.py/);
   assert.match(providerSmoke, /report\/logs\/p\/widget/);
