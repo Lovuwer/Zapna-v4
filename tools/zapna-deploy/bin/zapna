@@ -584,14 +584,14 @@ backup() {
   require_root
   load_config
   [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "deploy must complete before backup"
-  "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" create
+  bash "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" create
 }
 
 restore() {
   require_root
   load_config
   [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "deploy must complete before restore"
-  "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" restore "${1:-}"
+  bash "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/lib/backup.sh" restore "${1:-}"
 }
 
 rollback() {
