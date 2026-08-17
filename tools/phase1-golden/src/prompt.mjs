@@ -7,8 +7,12 @@ export class HumanInputRequired extends Error {
   }
 }
 
+export function requireMaskedOTPInput(input = process.stdin, output = process.stdout) {
+  if (!input.isTTY || !output.isTTY) throw new HumanInputRequired();
+}
+
 export async function readMaskedOTP(prompt = "OTP: ") {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new HumanInputRequired();
+  requireMaskedOTPInput();
   process.stdout.write(prompt);
   process.stdin.setRawMode(true);
   process.stdin.resume();

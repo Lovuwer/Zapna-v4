@@ -34,6 +34,7 @@ import {
   customerCartReplacePlanBody,
   demoImmediateWindowPlan,
   demoImmediateWindowPlanUsable,
+  executeAndroidWhenInputReady,
   fulfilmentTemplateServiceDate,
   listingNeedsUnhide,
   mappingSuggestionDecision,
@@ -46,6 +47,7 @@ import {
   readTrustedCatalogValidationRows,
   recentSessionRefreshRequired,
   safeUploadTransferDiagnostic,
+  sendOTPWhenInputReady,
   selectImmediatePickingWindow,
   riderDeliveryAndroidSteps,
   staffSessionRefreshRequired,
@@ -937,6 +939,68 @@ test("production human input pauses with exit code 2 and persists no OTP", async
   assert.equal(execution.run.status, "human_input_required");
   const bytes = await readFile(path.join(fixture.privateRoot, "runs", `${execution.run.run_id}.json`), "utf8");
   assert.equal(/\b\d{6}\b/.test(bytes), false);
+});
+
+test("production OTP transport does not send before masked input is available", async () => {
+  let sends = 0;
+  await assert.rejects(
+    sendOTPWhenInputReady(
+      { config: { mode: "production" } },
+      async () => {
+        sends += 1;
+        return { state: "sent" };
+      },
+      { isTTY: false },
+      { isTTY: true },
+    ),
+    HumanInputRequired,
+  );
+  assert.equal(sends, 0);
+  assert.deepEqual(
+    await sendOTPWhenInputReady(
+      { config: { mode: "demo" } },
+      async () => {
+        sends += 1;
+        return { state: "sent" };
+      },
+      { isTTY: false },
+      { isTTY: false },
+    ),
+    { state: "sent" },
+  );
+  assert.equal(sends, 1);
+});
+
+test("production Android resume does not press send-code before masked input is available", async () => {
+  let executions = 0;
+  const plan = {
+    actor: "customer",
+    steps: [
+      {
+        action: "press_if_present",
+        selector: "id='golden-customer-send-code'",
+      },
+    ],
+  };
+  const context = {
+    config: { mode: "production" },
+    android: {
+      execute: async () => {
+        executions += 1;
+        return { outcome: "unexpected" };
+      },
+    },
+  };
+  await assert.rejects(
+    executeAndroidWhenInputReady(
+      context,
+      plan,
+      { isTTY: false },
+      { isTTY: true },
+    ),
+    HumanInputRequired,
+  );
+  assert.equal(executions, 0);
 });
 
 test("final check requires all stages and Android evidence", async () => {
