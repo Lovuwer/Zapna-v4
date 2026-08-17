@@ -537,12 +537,22 @@ status() {
   require_root
   load_config
   [ -f "$ZAPNA_RUNTIME_ENV" ] || fail "runtime environment is unavailable"
-  compose ps --format json | jq -s '{
+  local services
+  services=$(compose ps --format json)
+  if ! printf '%s\n' "$services" | jq -se '
+    (map(.Service) | unique | sort) ==
+      (["clamd","core","kratos","openbao","operator-dashboard","postgres",
+        "public-edge","seaweed","storage-ingress","variant-cache"] | sort) and
+    all(.[]; .State == "running" and .Health == "healthy")
+  ' >/dev/null
+  then
+    fail "production service health contract is not satisfied"
+  fi
+  printf '%s\n' "$services" | jq -s '{
     schema_version:"zapna.production-status.v1",
     services: map({name:.Service,state:.State,health:(.Health // "")})
   }'
   curl --fail --silent --show-error --max-time 10 https://api.zapna.shop/health >/dev/null
-  curl --fail --silent --show-error --max-time 10 https://api.zapna.shop/readiness >/dev/null
 }
 
 invite_owner() {
