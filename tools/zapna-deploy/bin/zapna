@@ -503,6 +503,7 @@ deploy() {
   require_root
   load_config
   prepare_release_transition
+  install -m 0755 "$ZAPNA_RELEASE_ROOT/tools/zapna-deploy/bin/zapna" /usr/local/bin/zapna
   install_dependencies
   prepare_directories
   generate_secrets
