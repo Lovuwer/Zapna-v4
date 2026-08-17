@@ -9,6 +9,9 @@ ZAPNA_RUNTIME_ENV=$ZAPNA_ROOT/config/runtime.env
 ZAPNA_SECRET_ROOT=$ZAPNA_ROOT/secrets
 BASE_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/v2-029-upload-evidence/compose.yaml
 PRODUCTION_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/zapna-production/compose.yaml
+RESTORE_CONTAINER=
+RESTORE_VOLUME=
+RESTORE_DIRECTORY=
 
 set -a
 # shellcheck disable=SC1090
@@ -18,6 +21,21 @@ set +a
 compose() {
   docker compose --project-name zapna-production --env-file "$ZAPNA_RUNTIME_ENV" \
     -f "$BASE_COMPOSE" -f "$PRODUCTION_COMPOSE" "$@"
+}
+
+cleanup_restore_resources() {
+  if [ -n "$RESTORE_CONTAINER" ]; then
+    docker rm -f "$RESTORE_CONTAINER" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$RESTORE_VOLUME" ]; then
+    docker volume rm "$RESTORE_VOLUME" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$RESTORE_DIRECTORY" ]; then
+    rm -rf -- "$RESTORE_DIRECTORY"
+  fi
+  RESTORE_CONTAINER=
+  RESTORE_VOLUME=
+  RESTORE_DIRECTORY=
 }
 
 ensure_backup_key() {
@@ -103,12 +121,15 @@ validate_restore() {
     exit 64
   }
   case "$source" in gs://*/postgres.dump.enc) ;; *) printf '%s\n' "invalid backup source" >&2; exit 64 ;; esac
-  local id directory encrypted dump container volume
+  local id nonce directory encrypted dump container volume
   id=$(date -u +%Y%m%dT%H%M%SZ)
-  directory="$ZAPNA_ROOT/backups/restore-$id"
-  container="zapna-restore-validation-$id"
-  volume="zapna-restore-validation-$id"
-  install -d -m 0700 "$directory"
+  nonce=$(openssl rand -hex 8)
+  directory="$ZAPNA_ROOT/backups/restore-$id-$nonce"
+  container="zapna-restore-validation-$id-$nonce"
+  volume="zapna-restore-validation-$id-$nonce"
+  mkdir -m 0700 "$directory"
+  RESTORE_DIRECTORY=$directory
+  trap cleanup_restore_resources EXIT
   encrypted="$directory/postgres.dump.enc"
   dump="$directory/postgres.dump"
   gcloud storage cp "$source" "$encrypted" >/dev/null
@@ -116,22 +137,21 @@ validate_restore() {
     -pass "file:$ZAPNA_SECRET_ROOT/backup_encryption_key" \
     -in "$encrypted" -out "$dump"
   docker volume create "$volume" >/dev/null
-  cleanup() {
-    docker rm -f "$container" >/dev/null 2>&1 || true
-    docker volume rm "$volume" >/dev/null 2>&1 || true
-    rm -rf -- "$directory"
-  }
-  trap cleanup EXIT
+  RESTORE_VOLUME=$volume
   docker run -d --name "$container" \
     -e POSTGRES_PASSWORD="$(openssl rand -base64 36)" \
     -v "$volume:/var/lib/postgresql/data" \
     postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1 >/dev/null
+  RESTORE_CONTAINER=$container
   for _ in $(seq 1 60); do
     docker exec "$container" pg_isready -U postgres >/dev/null 2>&1 && break
     sleep 1
   done
-  docker exec -i "$container" pg_restore -U postgres -d postgres --clean --if-exists < "$dump"
+  docker exec -i "$container" pg_restore -U postgres -d postgres \
+    --clean --if-exists --no-owner --no-privileges < "$dump"
   docker exec "$container" psql -U postgres -d postgres -Atqc 'SELECT 1' | grep -Fx 1 >/dev/null
+  cleanup_restore_resources
+  trap - EXIT
   printf '%s\n' "{\"schema_version\":\"zapna.restore-validation.v1\",\"state\":\"passed\"}"
 }
 
