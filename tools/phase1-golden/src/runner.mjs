@@ -47,7 +47,9 @@ export async function runGolden(repoRoot, args, dependencies = {}) {
     run,
     secrets,
     dispatcher,
-    worker: dependencies.worker ?? new RetainedWorker(repoRoot),
+    worker: dependencies.worker ?? new RetainedWorker(repoRoot, {
+      remote: config.deployment?.remote,
+    }),
     android: dependencies.android ?? new AndroidGoldenDriver({
       device: config.device,
       mode: config.mode,

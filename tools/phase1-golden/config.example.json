@@ -16,6 +16,12 @@
     "configuration_digest": "sha256:<64-lowercase-hex>"
   },
   "deployment": {
+    "remote": {
+      "project": "<gcp-project-id>",
+      "zone": "asia-south1-a",
+      "instance": "<single-vm-instance>",
+      "sudo": true
+    },
     "compose_project": "<retained-compose-project>",
     "core_container": "<retained-core-container>",
     "core_image_ref": "<core-image-repository@sha256:digest>",

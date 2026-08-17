@@ -42,6 +42,11 @@ SeaweedFS, Kratos, and OpenBao are not restarted. A stopped worker can be
 started, but the runner exposes no stop, delete, teardown, prune, or recreate
 operation.
 
+For a dedicated production VM, set `deployment.remote` to its exact GCP
+project, zone, and instance. The runner then performs status and bounded remote
+commands against that VM through IAP instead of the retained demo worker.
+`deployment.remote.sudo` may be enabled when Docker is root-only.
+
 The deployment writes `runtime_identity_file` as exactly three newline-ended
 lines:
 
