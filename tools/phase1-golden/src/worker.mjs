@@ -7,11 +7,14 @@ import { runProcess } from "./process.mjs";
 export class RetainedWorker {
   constructor(repoRoot, options = {}) {
     this.repoRoot = repoRoot;
+    this.platform = options.platform ?? process.platform;
     this.wrapper = path.join(repoRoot, ".codex", "skills", "zapna-cloud-worker", "scripts", "worker.ps1");
-    this.shell = process.platform === "win32" ? "pwsh.exe" : "pwsh";
-    this.gcloud = process.platform === "win32" ? "gcloud.cmd" : "gcloud";
+    this.shell = this.platform === "win32" ? "pwsh.exe" : "pwsh";
+    this.gcloud = this.platform === "win32" ? "gcloud.cmd" : "gcloud";
+    this.temporaryRoot = options.temporaryRoot ?? tmpdir();
     this.remote = validateRemote(options.remote);
     this.processRunner = options.processRunner ?? runProcess;
+    this.windowsGcloud = undefined;
   }
 
   async status() {
@@ -210,15 +213,22 @@ export class RetainedWorker {
   }
 
   async invokeGcloud(args) {
-    return await this.processRunner(this.gcloud, args, {
+    let command = this.gcloud;
+    let invocationArgs = args;
+    if (this.platform === "win32") {
+      const invocation = await this.resolveWindowsGcloud();
+      command = invocation.command;
+      invocationArgs = [...invocation.prefixArgs, ...args];
+    }
+    return await this.processRunner(command, invocationArgs, {
       cwd: this.repoRoot,
       capture: true,
-      shell: process.platform === "win32",
+      shell: false,
     });
   }
 
   async invokeRemoteCommand(command) {
-    const temporary = await mkdtemp(path.join(tmpdir(), "zapna-golden-gcloud-"));
+    const temporary = await mkdtemp(path.join(this.temporaryRoot, "zapna-golden-gcloud-"));
     const flagsFile = path.join(temporary, "flags.json");
     await writeFile(flagsFile, JSON.stringify({ "--command": command }), {
       encoding: "utf8",
@@ -238,6 +248,26 @@ export class RetainedWorker {
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
+  }
+
+  async resolveWindowsGcloud() {
+    if (this.windowsGcloud) return this.windowsGcloud;
+    const located = await this.processRunner("where.exe", [this.gcloud], {
+      cwd: this.repoRoot,
+      capture: true,
+      shell: false,
+    });
+    const launcher = located.stdout
+      .split(/\r?\n/)
+      .map((entry) => entry.trim())
+      .find((entry) => path.isAbsolute(entry) && path.basename(entry).toLowerCase() === "gcloud.cmd");
+    if (!launcher) throw new Error("Google Cloud CLI launcher was not found");
+    const sdkRoot = path.resolve(path.dirname(launcher), "..");
+    this.windowsGcloud = {
+      command: path.join(sdkRoot, "platform", "bundledpython", "python.exe"),
+      prefixArgs: ["-S", path.join(sdkRoot, "lib", "gcloud.py")],
+    };
+    return this.windowsGcloud;
   }
 }
 
