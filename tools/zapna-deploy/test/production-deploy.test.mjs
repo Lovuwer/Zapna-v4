@@ -462,6 +462,14 @@ test("backup is encrypted before upload and restore is isolated", () => {
   assert.match(backup, /gcloud kms encrypt/);
   assert.match(backup, /gcloud kms decrypt/);
   assert.match(zapna, /zapna-backup\.timer/);
+  assert.match(
+    zapna,
+    /bash "\$ZAPNA_RELEASE_ROOT\/tools\/zapna-deploy\/lib\/backup\.sh" create/,
+  );
+  assert.match(
+    zapna,
+    /bash "\$ZAPNA_RELEASE_ROOT\/tools\/zapna-deploy\/lib\/backup\.sh" restore/,
+  );
   assert.match(backup, /zapna-restore-validation-/);
   assert.doesNotMatch(backup, /docker compose down/);
 });
