@@ -120,6 +120,19 @@ test("deploy preserves the stack and exposes no teardown or prune command", () =
   assert.match(zapna, /write_runtime_identity/);
 });
 
+test("status requires the complete healthy service set and keeps readiness private", () => {
+  assert.match(
+    zapna,
+    /map\(\.Service\) \| unique \| sort[\s\S]*"public-edge"[\s\S]*all\(\.\[\]; \.State == "running" and \.Health == "healthy"\)/,
+  );
+  assert.match(zapna, /https:\/\/api\.zapna\.shop\/health/);
+  assert.doesNotMatch(
+    zapna,
+    /https:\/\/api\.zapna\.shop\/readiness/,
+    "the internal-only readiness route must not be probed through the public listener",
+  );
+});
+
 test("GCP production uses a dedicated network, IAP SSH, and public web only", () => {
   assert.match(provision, /--source-ranges 35\.235\.240\.0\/20/);
   assert.match(provision, /--rules tcp:80,tcp:443/);
