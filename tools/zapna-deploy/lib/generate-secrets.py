@@ -246,7 +246,12 @@ def ensure_certificate(
             return
         if not any(
             certificate_matches_contract(
-                key_path, cert_path, list(legacy_names), ca_cert, client
+                key_path,
+                cert_path,
+                list(legacy_names),
+                ca_cert,
+                client,
+                allow_missing_key_usage=True,
             )
             for legacy_names in legacy_dns_names
         ):
@@ -272,6 +277,20 @@ def ensure_certificate(
         .not_valid_after(now + datetime.timedelta(days=825))
         .add_extension(x509.SubjectAlternativeName(san), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_encipherment=False,
+                content_commitment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
         .add_extension(x509.ExtendedKeyUsage(usages), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
@@ -360,16 +379,22 @@ def complete_certificate_rotation(
         raise RuntimeError(
             f"{name} TLS interrupted rotation certificate is invalid"
         )
-    if cert_exists and not any(
+    if cert_exists and not (
         certificate_bytes_match_issued_contract(
             cert_path.read_bytes(),
-            contract_dns_names,
+            dns_names,
             ca_cert,
             client,
         )
-        for contract_dns_names in (
-            dns_names,
-            *(list(legacy_names) for legacy_names in legacy_dns_names),
+        or any(
+            certificate_bytes_match_issued_contract(
+                cert_path.read_bytes(),
+                list(legacy_names),
+                ca_cert,
+                client,
+                allow_missing_key_usage=True,
+            )
+            for legacy_names in legacy_dns_names
         )
     ):
         raise RuntimeError(
@@ -438,6 +463,7 @@ def certificate_matches_contract(
     dns_names: list[str],
     ca_cert: x509.Certificate,
     client: bool,
+    allow_missing_key_usage: bool = False,
 ) -> bool:
     try:
         return certificate_pair_bytes_match_contract(
@@ -446,6 +472,7 @@ def certificate_matches_contract(
             dns_names,
             ca_cert,
             client,
+            allow_missing_key_usage,
         )
     except OSError:
         return False
@@ -457,6 +484,7 @@ def certificate_pair_bytes_match_contract(
     dns_names: list[str],
     ca_cert: x509.Certificate,
     client: bool,
+    allow_missing_key_usage: bool = False,
 ) -> bool:
     try:
         key = serialization.load_pem_private_key(key_bytes, password=None)
@@ -474,6 +502,7 @@ def certificate_pair_bytes_match_contract(
             dns_names,
             ca_cert,
             client,
+            allow_missing_key_usage,
         )
     except (TypeError, ValueError):
         return False
@@ -484,6 +513,7 @@ def certificate_bytes_match_issued_contract(
     dns_names: list[str],
     ca_cert: x509.Certificate,
     client: bool,
+    allow_missing_key_usage: bool = False,
 ) -> bool:
     try:
         certificate = x509.load_pem_x509_certificate(cert_bytes)
@@ -522,6 +552,23 @@ def certificate_bytes_match_issued_contract(
         ).value
         if constraints.ca:
             return False
+        try:
+            key_usage = certificate.extensions.get_extension_for_class(
+                x509.KeyUsage
+            ).value
+            if (
+                not key_usage.digital_signature
+                or key_usage.key_encipherment
+                or key_usage.content_commitment
+                or key_usage.data_encipherment
+                or key_usage.key_agreement
+                or key_usage.key_cert_sign
+                or key_usage.crl_sign
+            ):
+                return False
+        except x509.ExtensionNotFound:
+            if not allow_missing_key_usage:
+                return False
         usages = certificate.extensions.get_extension_for_class(
             x509.ExtendedKeyUsage
         ).value
@@ -670,9 +717,12 @@ def ensure_inventory(root: Path, candidate_sha: str) -> None:
     }
     for name, (dns_names, client) in certificates.items():
         legacy_dns_names = (
-            (("core", "zapna-variant-origin.internal"),)
+            (
+                tuple(dns_names),
+                ("core", "zapna-variant-origin.internal"),
+            )
             if name == "core_internal"
-            else ()
+            else (tuple(dns_names),)
         )
         ensure_certificate(
             root,

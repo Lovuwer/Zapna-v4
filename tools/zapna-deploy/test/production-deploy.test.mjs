@@ -245,10 +245,13 @@ test("Core private TLS uses one exact SAN and repairs the deployed legacy pair o
   const python = process.platform === "win32" ? "python" : "python3";
   const program = `
 from pathlib import Path
+import datetime
 import importlib.util
 import sys
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 spec = importlib.util.spec_from_file_location(
     "generate_secrets", Path.cwd() / "generate-secrets.py"
@@ -260,13 +263,50 @@ generator.hashes = hashes
 root = Path(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True, mode=0o700)
 ca_key, ca_cert = generator.ensure_ca(root)
-generator.ensure_certificate(
-    root,
-    "core_internal",
-    ["core", "zapna-variant-origin.internal"],
-    ca_key,
-    ca_cert,
-)
+
+def write_legacy_core_pair(dns_names):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, dns_names[0])])
+        )
+        .issuer_name(ca_cert.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=825))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(value) for value in dns_names]),
+            critical=False,
+        )
+        .add_extension(
+            x509.BasicConstraints(ca=False, path_length=None),
+            critical=True,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([x509.ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    generator.overwrite_public(
+        root / "core_internal_tls_key.pem",
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+        0o400,
+    )
+    generator.overwrite_public(
+        root / "core_internal_tls_cert.pem",
+        certificate.public_bytes(serialization.Encoding.PEM),
+        0o444,
+    )
+
+write_legacy_core_pair(["core", "zapna-variant-origin.internal"])
 legacy_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
 legacy_key = (root / "core_internal_tls_key.pem").read_bytes()
 
@@ -302,10 +342,21 @@ assert dns_names == ["zapna-variant-origin.internal"], dns_names
 assert certificate_path.read_bytes() != legacy_certificate
 assert key_path.read_bytes() != legacy_key
 assert certificate.public_key().public_numbers() == key.public_key().public_numbers()
+key_usage = certificate.extensions.get_extension_for_class(x509.KeyUsage).value
+assert key_usage.digital_signature
+
+write_legacy_core_pair(["zapna-variant-origin.internal"])
+missing_key_usage_certificate = certificate_path.read_bytes()
+generator.ensure_inventory(root, "b" * 40)
+certificate = x509.load_pem_x509_certificate(certificate_path.read_bytes())
+assert certificate_path.read_bytes() != missing_key_usage_certificate
+assert certificate.extensions.get_extension_for_class(
+    x509.KeyUsage
+).value.digital_signature
 
 reconciled_certificate = certificate_path.read_bytes()
 reconciled_key = key_path.read_bytes()
-generator.ensure_inventory(root, "b" * 40)
+generator.ensure_inventory(root, "c" * 40)
 assert certificate_path.read_bytes() == reconciled_certificate
 assert key_path.read_bytes() == reconciled_key
 `;
