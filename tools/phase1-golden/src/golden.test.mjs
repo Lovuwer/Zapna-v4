@@ -1529,6 +1529,69 @@ test("retained worker starts only from STOPPED and has no teardown path", async 
   await assert.rejects(unsafe.ensureRunning(), /cannot be started/);
 });
 
+test("production golden runner targets its configured single VM without changing the demo worker", async () => {
+  const calls = [];
+  const worker = new RetainedWorker("C:\\repo", {
+    remote: {
+      project: "project-af259118-12be-4c1f-ad9",
+      zone: "asia-south1-a",
+      instance: "zapna-production",
+      sudo: true,
+    },
+    processRunner: async (command, args) => {
+      calls.push({ command, args });
+      if (args.includes("describe")) return { exitCode: 0, stdout: "RUNNING\n", stderr: "" };
+      return { exitCode: 0, stdout: "remote-ok\n", stderr: "" };
+    },
+  });
+  assert.deepEqual(await worker.ensureRunning(), { status: "RUNNING", started: false });
+  assert.equal((await worker.run("docker inspect zapna-production-core-1")).stdout, "remote-ok\n");
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ args }) => args.includes("zapna-production")));
+  assert.ok(calls.every(({ args }) => args.includes("--project=project-af259118-12be-4c1f-ad9")));
+  assert.ok(calls.every(({ args }) => args.includes("--zone=asia-south1-a")));
+  assert.match(
+    calls[1].args.find((argument) => argument.startsWith("--command=")),
+    /^--command=sudo -- bash -c /,
+  );
+  assert.equal(typeof worker.stop, "undefined");
+});
+
+test("production golden runner starts only an exact TERMINATED configured VM", async () => {
+  let describeCalls = 0;
+  const calls = [];
+  const worker = new RetainedWorker("C:\\repo", {
+    remote: {
+      project: "project-af259118-12be-4c1f-ad9",
+      zone: "asia-south1-a",
+      instance: "zapna-production",
+      sudo: true,
+    },
+    processRunner: async (command, args) => {
+      calls.push({ command, args });
+      if (args.includes("describe")) {
+        describeCalls += 1;
+        return {
+          exitCode: 0,
+          stdout: describeCalls === 1 ? "TERMINATED\n" : "RUNNING\n",
+          stderr: "",
+        };
+      }
+      if (args.includes("start")) return { exitCode: 0, stdout: "", stderr: "" };
+      throw new Error("unexpected gcloud invocation");
+    },
+  });
+  assert.deepEqual(await worker.ensureRunning(), {
+    status: "RUNNING",
+    started: true,
+    reason: "unexpectedly_stopped",
+  });
+  assert.deepEqual(
+    calls.map(({ args }) => args.find((value) => value === "describe" || value === "start")),
+    ["describe", "start", "describe"],
+  );
+});
+
 test("Core rebind preserves every stateful dependency", async () => {
   const worker = new RetainedWorker("C:\\repo");
   const commands = [];

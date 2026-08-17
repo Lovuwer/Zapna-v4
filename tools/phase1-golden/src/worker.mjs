@@ -3,15 +3,29 @@ import path from "node:path";
 import { runProcess } from "./process.mjs";
 
 export class RetainedWorker {
-  constructor(repoRoot) {
+  constructor(repoRoot, options = {}) {
     this.repoRoot = repoRoot;
     this.wrapper = path.join(repoRoot, ".codex", "skills", "zapna-cloud-worker", "scripts", "worker.ps1");
     this.shell = process.platform === "win32" ? "pwsh.exe" : "pwsh";
+    this.gcloud = process.platform === "win32" ? "gcloud.cmd" : "gcloud";
+    this.remote = validateRemote(options.remote);
+    this.processRunner = options.processRunner ?? runProcess;
   }
 
   async status() {
-    const result = await this.invoke(["status"]);
-    const status = result.stdout.trim();
+    const result = this.remote
+      ? await this.invokeGcloud([
+          "compute",
+          "instances",
+          "describe",
+          this.remote.instance,
+          `--project=${this.remote.project}`,
+          `--zone=${this.remote.zone}`,
+          "--format=value(status)",
+        ])
+      : await this.invoke(["status"]);
+    const remoteStatus = result.stdout.trim();
+    const status = this.remote && remoteStatus === "TERMINATED" ? "STOPPED" : remoteStatus;
     if (!/^[A-Z_]+$/.test(status)) throw new Error("worker status response was invalid");
     return status;
   }
@@ -22,7 +36,21 @@ export class RetainedWorker {
     if (before !== "STOPPED") {
       throw new Error(`retained worker cannot be started from status ${before}`);
     }
-    const result = await this.invoke(["start"]);
+    let result;
+    if (this.remote) {
+      await this.invokeGcloud([
+          "compute",
+          "instances",
+          "start",
+          this.remote.instance,
+          `--project=${this.remote.project}`,
+          `--zone=${this.remote.zone}`,
+          "--quiet",
+        ]);
+      result = { stdout: `${await this.status()}\n` };
+    } else {
+      result = await this.invoke(["start"]);
+    }
     const after = result.stdout.trim().split(/\r?\n/).at(-1);
     if (after !== "RUNNING") throw new Error("retained worker did not reach RUNNING");
     return { status: after, started: true, reason: "unexpectedly_stopped" };
@@ -31,6 +59,21 @@ export class RetainedWorker {
   async run(remoteCommand) {
     if (typeof remoteCommand !== "string" || remoteCommand.trim() === "") {
       throw new Error("remote command is required");
+    }
+    if (this.remote) {
+      const command = this.remote.sudo
+        ? `sudo -- bash -c ${shellQuote(remoteCommand)}`
+        : remoteCommand;
+      return await this.invokeGcloud([
+        "compute",
+        "ssh",
+        this.remote.instance,
+        `--project=${this.remote.project}`,
+        `--zone=${this.remote.zone}`,
+        "--tunnel-through-iap",
+        "--quiet",
+        `--command=${command}`,
+      ]);
     }
     return await this.invoke(["run", "-RemoteCommand", remoteCommand]);
   }
@@ -167,7 +210,14 @@ export class RetainedWorker {
   }
 
   async invoke(args) {
-    return await runProcess(this.shell, ["-NoProfile", "-NonInteractive", "-File", this.wrapper, ...args], {
+    return await this.processRunner(this.shell, ["-NoProfile", "-NonInteractive", "-File", this.wrapper, ...args], {
+      cwd: this.repoRoot,
+      capture: true,
+    });
+  }
+
+  async invokeGcloud(args) {
+    return await this.processRunner(this.gcloud, args, {
       cwd: this.repoRoot,
       capture: true,
     });
@@ -206,4 +256,29 @@ function safeAbsoluteRemotePath(value) {
 
 function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
+function validateRemote(remote) {
+  if (remote === undefined) return undefined;
+  if (!remote || typeof remote !== "object") {
+    throw new Error("deployment.remote must be an object");
+  }
+  if (!/^[a-z][a-z0-9-]{4,62}[a-z0-9]$/.test(remote.project ?? "")) {
+    throw new Error("deployment.remote.project is invalid");
+  }
+  if (!/^[a-z]+-[a-z0-9]+[0-9]-[a-z]$/.test(remote.zone ?? "")) {
+    throw new Error("deployment.remote.zone is invalid");
+  }
+  if (!/^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/.test(remote.instance ?? "")) {
+    throw new Error("deployment.remote.instance is invalid");
+  }
+  if (remote.sudo !== undefined && typeof remote.sudo !== "boolean") {
+    throw new Error("deployment.remote.sudo must be boolean");
+  }
+  return {
+    project: remote.project,
+    zone: remote.zone,
+    instance: remote.instance,
+    sudo: remote.sudo === true,
+  };
 }
