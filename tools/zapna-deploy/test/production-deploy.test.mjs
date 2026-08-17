@@ -470,6 +470,30 @@ test("backup is encrypted before upload and restore is isolated", () => {
     zapna,
     /bash "\$ZAPNA_RELEASE_ROOT\/tools\/zapna-deploy\/lib\/backup\.sh" restore/,
   );
+  assert.match(backup, /pg_restore[\s\S]*--no-owner --no-privileges/);
+  assert.match(backup, /cleanup_restore_resources/);
+  assert.match(backup, /nonce=\$\(openssl rand -hex 8\)/);
+  const restoreBody = backup.slice(backup.indexOf("validate_restore()"));
+  const cleanupArmedAt = restoreBody.indexOf("trap cleanup_restore_resources EXIT");
+  assert.ok(cleanupArmedAt >= 0);
+  for (const failurePoint of [
+    'gcloud storage cp "$source"',
+    "openssl enc -d",
+    'docker volume create "$volume"',
+  ]) {
+    assert.ok(
+      cleanupArmedAt < restoreBody.indexOf(failurePoint),
+      `cleanup must be armed before ${failurePoint}`,
+    );
+  }
+  assert.ok(
+    restoreBody.indexOf('docker volume create "$volume"') <
+      restoreBody.indexOf("RESTORE_VOLUME=$volume"),
+  );
+  assert.ok(
+    restoreBody.indexOf('docker run -d --name "$container"') <
+      restoreBody.indexOf("RESTORE_CONTAINER=$container"),
+  );
   assert.match(backup, /zapna-restore-validation-/);
   assert.doesNotMatch(backup, /docker compose down/);
 });
