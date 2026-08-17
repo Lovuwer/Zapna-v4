@@ -1531,6 +1531,7 @@ test("retained worker starts only from STOPPED and has no teardown path", async 
 
 test("production golden runner targets its configured single VM without changing the demo worker", async () => {
   const calls = [];
+  let remoteCommand;
   const worker = new RetainedWorker("C:\\repo", {
     remote: {
       project: "project-af259118-12be-4c1f-ad9",
@@ -1538,9 +1539,14 @@ test("production golden runner targets its configured single VM without changing
       instance: "zapna-production",
       sudo: true,
     },
-    processRunner: async (command, args) => {
-      calls.push({ command, args });
+    processRunner: async (command, args, options) => {
+      calls.push({ command, args, options });
       if (args.includes("describe")) return { exitCode: 0, stdout: "RUNNING\n", stderr: "" };
+      const flagsArgument = args.find((argument) => argument.startsWith("--flags-file="));
+      if (flagsArgument) {
+        const flags = JSON.parse(await readFile(flagsArgument.slice("--flags-file=".length), "utf8"));
+        remoteCommand = flags["--command"];
+      }
       return { exitCode: 0, stdout: "remote-ok\n", stderr: "" };
     },
   });
@@ -1550,10 +1556,9 @@ test("production golden runner targets its configured single VM without changing
   assert.ok(calls.every(({ args }) => args.includes("zapna-production")));
   assert.ok(calls.every(({ args }) => args.includes("--project=project-af259118-12be-4c1f-ad9")));
   assert.ok(calls.every(({ args }) => args.includes("--zone=asia-south1-a")));
-  assert.match(
-    calls[1].args.find((argument) => argument.startsWith("--command=")),
-    /^--command=sudo -- bash -c /,
-  );
+  assert.ok(calls.every(({ options }) => options.shell === (process.platform === "win32")));
+  assert.ok(calls[1].args.some((argument) => argument.startsWith("--flags-file=")));
+  assert.match(remoteCommand, /^sudo -- bash -c /);
   assert.equal(typeof worker.stop, "undefined");
 });
 

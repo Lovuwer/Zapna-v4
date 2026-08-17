@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { runProcess } from "./process.mjs";
 
@@ -64,16 +66,7 @@ export class RetainedWorker {
       const command = this.remote.sudo
         ? `sudo -- bash -c ${shellQuote(remoteCommand)}`
         : remoteCommand;
-      return await this.invokeGcloud([
-        "compute",
-        "ssh",
-        this.remote.instance,
-        `--project=${this.remote.project}`,
-        `--zone=${this.remote.zone}`,
-        "--tunnel-through-iap",
-        "--quiet",
-        `--command=${command}`,
-      ]);
+      return await this.invokeRemoteCommand(command);
     }
     return await this.invoke(["run", "-RemoteCommand", remoteCommand]);
   }
@@ -220,7 +213,31 @@ export class RetainedWorker {
     return await this.processRunner(this.gcloud, args, {
       cwd: this.repoRoot,
       capture: true,
+      shell: process.platform === "win32",
     });
+  }
+
+  async invokeRemoteCommand(command) {
+    const temporary = await mkdtemp(path.join(tmpdir(), "zapna-golden-gcloud-"));
+    const flagsFile = path.join(temporary, "flags.json");
+    await writeFile(flagsFile, JSON.stringify({ "--command": command }), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    try {
+      return await this.invokeGcloud([
+        "compute",
+        "ssh",
+        this.remote.instance,
+        `--project=${this.remote.project}`,
+        `--zone=${this.remote.zone}`,
+        "--tunnel-through-iap",
+        "--quiet",
+        `--flags-file=${flagsFile}`,
+      ]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
   }
 }
 
