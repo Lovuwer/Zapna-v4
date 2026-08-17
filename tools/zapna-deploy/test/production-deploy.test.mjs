@@ -240,6 +240,66 @@ test("storage credentials satisfy the Seaweed contract and replace invalid legac
   }
 });
 
+test("Core private TLS uses one exact SAN and repairs the deployed legacy pair once", () => {
+  const root = mkdtempSync(join(tmpdir(), "zapna-core-private-tls-"));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const program = `
+from pathlib import Path
+import importlib.util
+import sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+
+spec = importlib.util.spec_from_file_location(
+    "generate_secrets", Path.cwd() / "generate-secrets.py"
+)
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+generator.hashes = hashes
+
+root = Path(sys.argv[1])
+root.mkdir(parents=True, exist_ok=True, mode=0o700)
+ca_key, ca_cert = generator.ensure_ca(root)
+generator.ensure_certificate(
+    root,
+    "core_internal",
+    ["core", "zapna-variant-origin.internal"],
+    ca_key,
+    ca_cert,
+)
+legacy_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
+legacy_key = (root / "core_internal_tls_key.pem").read_bytes()
+
+generator.ensure_inventory(root, "a" * 40)
+certificate_path = root / "core_internal_tls_cert.pem"
+key_path = root / "core_internal_tls_key.pem"
+certificate = x509.load_pem_x509_certificate(certificate_path.read_bytes())
+key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+dns_names = certificate.extensions.get_extension_for_class(
+    x509.SubjectAlternativeName
+).value.get_values_for_type(x509.DNSName)
+assert dns_names == ["zapna-variant-origin.internal"], dns_names
+assert certificate_path.read_bytes() != legacy_certificate
+assert key_path.read_bytes() != legacy_key
+assert certificate.public_key().public_numbers() == key.public_key().public_numbers()
+
+reconciled_certificate = certificate_path.read_bytes()
+reconciled_key = key_path.read_bytes()
+generator.ensure_inventory(root, "b" * 40)
+assert certificate_path.read_bytes() == reconciled_certificate
+assert key_path.read_bytes() == reconciled_key
+`;
+  try {
+    const result = spawnSync(python, ["-c", program, root], {
+      cwd: secretLibraryDirectory,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("parser downstream service tokens are generated privately and only hashes reach Core", () => {
   for (const name of [
     "import_parser_mapping_sample_token",
