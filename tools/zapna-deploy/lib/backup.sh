@@ -121,7 +121,7 @@ validate_restore() {
     exit 64
   }
   case "$source" in gs://*/postgres.dump.enc) ;; *) printf '%s\n' "invalid backup source" >&2; exit 64 ;; esac
-  local id nonce directory encrypted dump container volume
+  local id nonce directory encrypted dump container volume role
   id=$(date -u +%Y%m%dT%H%M%SZ)
   nonce=$(openssl rand -hex 8)
   directory="$ZAPNA_ROOT/backups/restore-$id-$nonce"
@@ -146,6 +146,18 @@ validate_restore() {
   for _ in $(seq 1 60); do
     docker exec "$container" pg_isready -U postgres >/dev/null 2>&1 && break
     sleep 1
+  done
+  for role in \
+    zapna_core_migrator \
+    zapna_core_owner \
+    zapna_core_runtime \
+    zapna_import_parser_maintenance \
+    zapna_import_parser_raw_executor
+  do
+    docker exec "$container" psql -U postgres -d postgres \
+      -v ON_ERROR_STOP=1 \
+      -c "CREATE ROLE \"$role\" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS" \
+      >/dev/null
   done
   docker exec -i "$container" pg_restore -U postgres -d postgres \
     --clean --if-exists --no-owner --no-privileges < "$dump"

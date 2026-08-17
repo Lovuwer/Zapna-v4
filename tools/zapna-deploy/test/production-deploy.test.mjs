@@ -494,6 +494,19 @@ test("backup is encrypted before upload and restore is isolated", () => {
     restoreBody.indexOf('docker run -d --name "$container"') <
       restoreBody.indexOf("RESTORE_CONTAINER=$container"),
   );
+  for (const role of [
+    "zapna_core_migrator",
+    "zapna_core_owner",
+    "zapna_core_runtime",
+    "zapna_import_parser_maintenance",
+    "zapna_import_parser_raw_executor",
+  ]) {
+    assert.match(restoreBody, new RegExp(`\\b${role}\\b`));
+  }
+  assert.match(
+    restoreBody,
+    /CREATE ROLE[\s\S]*NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS/,
+  );
   assert.match(backup, /zapna-restore-validation-/);
   assert.doesNotMatch(backup, /docker compose down/);
 });
