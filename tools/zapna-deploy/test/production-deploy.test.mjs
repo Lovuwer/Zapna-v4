@@ -240,6 +240,136 @@ test("storage credentials satisfy the Seaweed contract and replace invalid legac
   }
 });
 
+test("Core private TLS uses one exact SAN and repairs the deployed legacy pair once", () => {
+  const root = mkdtempSync(join(tmpdir(), "zapna-core-private-tls-"));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const program = `
+from pathlib import Path
+import importlib.util
+import sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+
+spec = importlib.util.spec_from_file_location(
+    "generate_secrets", Path.cwd() / "generate-secrets.py"
+)
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+generator.hashes = hashes
+
+root = Path(sys.argv[1])
+root.mkdir(parents=True, exist_ok=True, mode=0o700)
+ca_key, ca_cert = generator.ensure_ca(root)
+generator.ensure_certificate(
+    root,
+    "core_internal",
+    ["core", "zapna-variant-origin.internal"],
+    ca_key,
+    ca_cert,
+)
+legacy_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
+legacy_key = (root / "core_internal_tls_key.pem").read_bytes()
+
+original_overwrite_public = generator.overwrite_public
+interrupted = False
+def interrupt_after_key(path, data, mode):
+    global interrupted
+    original_overwrite_public(path, data, mode)
+    if path.name == "core_internal_tls_key.pem" and not interrupted:
+        interrupted = True
+        raise RuntimeError("injected interruption after Core TLS key replacement")
+
+generator.overwrite_public = interrupt_after_key
+try:
+    generator.ensure_inventory(root, "a" * 40)
+    raise AssertionError("Core TLS rotation unexpectedly survived fault injection")
+except RuntimeError as error:
+    assert "injected interruption" in str(error), error
+finally:
+    generator.overwrite_public = original_overwrite_public
+
+assert (root / "core_internal_tls_cert.pem").read_bytes() == legacy_certificate
+assert (root / "core_internal_tls_key.pem").read_bytes() != legacy_key
+generator.ensure_inventory(root, "a" * 40)
+certificate_path = root / "core_internal_tls_cert.pem"
+key_path = root / "core_internal_tls_key.pem"
+certificate = x509.load_pem_x509_certificate(certificate_path.read_bytes())
+key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+dns_names = certificate.extensions.get_extension_for_class(
+    x509.SubjectAlternativeName
+).value.get_values_for_type(x509.DNSName)
+assert dns_names == ["zapna-variant-origin.internal"], dns_names
+assert certificate_path.read_bytes() != legacy_certificate
+assert key_path.read_bytes() != legacy_key
+assert certificate.public_key().public_numbers() == key.public_key().public_numbers()
+
+reconciled_certificate = certificate_path.read_bytes()
+reconciled_key = key_path.read_bytes()
+generator.ensure_inventory(root, "b" * 40)
+assert certificate_path.read_bytes() == reconciled_certificate
+assert key_path.read_bytes() == reconciled_key
+`;
+  try {
+    const result = spawnSync(python, ["-c", program, root], {
+      cwd: secretLibraryDirectory,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("persisted internal CA authority is validated before inventory mutation", () => {
+  const root = mkdtempSync(join(tmpdir(), "zapna-invalid-private-ca-"));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const program = `
+from pathlib import Path
+import importlib.util
+import sys
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+spec = importlib.util.spec_from_file_location(
+    "generate_secrets", Path.cwd() / "generate-secrets.py"
+)
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+
+root = Path(sys.argv[1])
+root.mkdir(parents=True, exist_ok=True, mode=0o700)
+generator.ensure_ca(root)
+
+wrong_ca_key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+generator.overwrite_public(
+    root / "internal_ca_key.pem",
+    wrong_ca_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ),
+    0o400,
+)
+inventory_before = sorted(path.name for path in root.iterdir())
+try:
+    generator.ensure_inventory(root, "b" * 40)
+    raise AssertionError("mismatched internal CA authority was accepted")
+except RuntimeError as error:
+    assert "internal CA credential contract mismatch" in str(error), error
+
+assert sorted(path.name for path in root.iterdir()) == inventory_before
+`;
+  try {
+    const result = spawnSync(python, ["-c", program, root], {
+      cwd: secretLibraryDirectory,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("parser downstream service tokens are generated privately and only hashes reach Core", () => {
   for (const name of [
     "import_parser_mapping_sample_token",
