@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -1529,31 +1529,52 @@ test("retained worker starts only from STOPPED and has no teardown path", async 
   await assert.rejects(unsafe.ensureRunning(), /cannot be started/);
 });
 
-test("production golden runner targets its configured single VM without changing the demo worker", async () => {
+test("production golden runner targets its configured single VM without changing the demo worker", async (t) => {
   const calls = [];
+  let remoteCommand;
+  let flagsPath;
+  const temporaryRoot = await mkdtemp(path.join(tmpdir(), "zapna gcloud & (flags) "));
+  t.after(async () => await rm(temporaryRoot, { recursive: true, force: true }));
   const worker = new RetainedWorker("C:\\repo", {
+    platform: "win32",
+    temporaryRoot,
     remote: {
       project: "project-af259118-12be-4c1f-ad9",
       zone: "asia-south1-a",
       instance: "zapna-production",
       sudo: true,
     },
-    processRunner: async (command, args) => {
-      calls.push({ command, args });
+    processRunner: async (command, args, options) => {
+      calls.push({ command, args, options });
+      if (command === "where.exe") {
+        return {
+          exitCode: 0,
+          stdout: "C:\\Cloud SDK & Tools\\google-cloud-sdk\\bin\\gcloud.cmd\n",
+          stderr: "",
+        };
+      }
       if (args.includes("describe")) return { exitCode: 0, stdout: "RUNNING\n", stderr: "" };
+      const flagsArgument = args.find((argument) => argument.startsWith("--flags-file="));
+      if (flagsArgument) {
+        flagsPath = flagsArgument.slice("--flags-file=".length);
+        const flags = JSON.parse(await readFile(flagsPath, "utf8"));
+        remoteCommand = flags["--command"];
+      }
       return { exitCode: 0, stdout: "remote-ok\n", stderr: "" };
     },
   });
   assert.deepEqual(await worker.ensureRunning(), { status: "RUNNING", started: false });
   assert.equal((await worker.run("docker inspect zapna-production-core-1")).stdout, "remote-ok\n");
-  assert.equal(calls.length, 2);
-  assert.ok(calls.every(({ args }) => args.includes("zapna-production")));
-  assert.ok(calls.every(({ args }) => args.includes("--project=project-af259118-12be-4c1f-ad9")));
-  assert.ok(calls.every(({ args }) => args.includes("--zone=asia-south1-a")));
-  assert.match(
-    calls[1].args.find((argument) => argument.startsWith("--command=")),
-    /^--command=sudo -- bash -c /,
-  );
+  const gcloudCalls = calls.filter(({ command }) => command !== "where.exe");
+  assert.equal(gcloudCalls.length, 2);
+  assert.ok(gcloudCalls.every(({ command }) => command.endsWith("\\platform\\bundledpython\\python.exe")));
+  assert.ok(gcloudCalls.every(({ args }) => args[0] === "-S" && args[1].endsWith("\\lib\\gcloud.py")));
+  assert.ok(gcloudCalls.every(({ args }) => args.includes("zapna-production")));
+  assert.ok(gcloudCalls.every(({ args }) => args.includes("--project=project-af259118-12be-4c1f-ad9")));
+  assert.ok(gcloudCalls.every(({ args }) => args.includes("--zone=asia-south1-a")));
+  assert.ok(calls.every(({ options }) => options.shell === false));
+  assert.ok(flagsPath.includes("zapna gcloud & (flags) "));
+  assert.match(remoteCommand, /^sudo -- bash -c /);
   assert.equal(typeof worker.stop, "undefined");
 });
 
@@ -1561,6 +1582,7 @@ test("production golden runner starts only an exact TERMINATED configured VM", a
   let describeCalls = 0;
   const calls = [];
   const worker = new RetainedWorker("C:\\repo", {
+    platform: "linux",
     remote: {
       project: "project-af259118-12be-4c1f-ad9",
       zone: "asia-south1-a",
