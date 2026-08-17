@@ -338,10 +338,7 @@ spec.loader.exec_module(generator)
 
 root = Path(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True, mode=0o700)
-generator.ensure_inventory(root, "a" * 40)
-core_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
-core_key = (root / "core_internal_tls_key.pem").read_bytes()
-candidate = (root / "candidate_sha").read_bytes()
+generator.ensure_ca(root)
 
 wrong_ca_key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 generator.overwrite_public(
@@ -353,15 +350,14 @@ generator.overwrite_public(
     ),
     0o400,
 )
+inventory_before = sorted(path.name for path in root.iterdir())
 try:
     generator.ensure_inventory(root, "b" * 40)
     raise AssertionError("mismatched internal CA authority was accepted")
 except RuntimeError as error:
     assert "internal CA credential contract mismatch" in str(error), error
 
-assert (root / "core_internal_tls_cert.pem").read_bytes() == core_certificate
-assert (root / "core_internal_tls_key.pem").read_bytes() == core_key
-assert (root / "candidate_sha").read_bytes() == candidate
+assert sorted(path.name for path in root.iterdir()) == inventory_before
 `;
   try {
     const result = spawnSync(python, ["-c", program, root], {

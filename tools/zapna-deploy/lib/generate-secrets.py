@@ -615,6 +615,8 @@ def ensure_step_up_keys(root: Path) -> None:
 def ensure_inventory(root: Path, candidate_sha: str) -> None:
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(root, 0o700)
+    ca_key, ca_cert = ensure_ca(root)
+
     for name, length in {
         "postgres_password": 48,
         "postgres_app_password": 48,
@@ -657,7 +659,6 @@ def ensure_inventory(root: Path, candidate_sha: str) -> None:
     )
     ensure_step_up_keys(root)
 
-    ca_key, ca_cert = ensure_ca(root)
     certificates = {
         "seaweed": (["seaweed"], False),
         "storage_ingress": (["storage-ingress"], False),
