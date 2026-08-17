@@ -78,11 +78,24 @@ def b64url(value: bytes) -> str:
 def ensure_ca(root: Path) -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
     key_path = root / "internal_ca_key.pem"
     cert_path = root / "internal_ca_cert.pem"
-    if key_path.exists() and cert_path.exists():
-        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
-        if not isinstance(key, rsa.RSAPrivateKey):
-            raise RuntimeError("internal CA key has the wrong type")
+    if key_path.is_symlink() or cert_path.is_symlink():
+        raise RuntimeError("internal CA credentials must not be symlinks")
+    key_exists = key_path.exists()
+    cert_exists = cert_path.exists()
+    if key_exists != cert_exists:
+        raise RuntimeError("internal CA credential pair is incomplete")
+    if key_exists:
+        try:
+            key = serialization.load_pem_private_key(
+                key_path.read_bytes(), password=None
+            )
+            cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        except (OSError, TypeError, ValueError) as error:
+            raise RuntimeError(
+                "internal CA credential contract mismatch"
+            ) from error
+        if not internal_ca_matches_contract(key, cert):
+            raise RuntimeError("internal CA credential contract mismatch")
         return key, cert
 
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -126,6 +139,71 @@ def ensure_ca(root: Path) -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
     return key, cert
 
 
+def internal_ca_matches_contract(
+    key: object,
+    certificate: x509.Certificate,
+) -> bool:
+    try:
+        if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
+            return False
+        key_public = key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        certificate_public_key = certificate.public_key()
+        if not isinstance(certificate_public_key, rsa.RSAPublicKey):
+            return False
+        certificate_public = certificate_public_key.public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        expected_subject = x509.Name(
+            [
+                x509.NameAttribute(
+                    NameOID.COMMON_NAME,
+                    "Zapna Production Internal CA",
+                )
+            ]
+        )
+        if (
+            key_public != certificate_public
+            or certificate.subject != expected_subject
+            or certificate.issuer != expected_subject
+        ):
+            return False
+        certificate_public_key.verify(
+            certificate.signature,
+            certificate.tbs_certificate_bytes,
+            padding.PKCS1v15(),
+            certificate.signature_hash_algorithm,
+        )
+        constraints = certificate.extensions.get_extension_for_class(
+            x509.BasicConstraints
+        ).value
+        key_usage = certificate.extensions.get_extension_for_class(
+            x509.KeyUsage
+        ).value
+        return (
+            constraints.ca
+            and constraints.path_length == 0
+            and key_usage.digital_signature
+            and key_usage.key_cert_sign
+            and key_usage.crl_sign
+            and not key_usage.key_encipherment
+            and not key_usage.content_commitment
+            and not key_usage.data_encipherment
+            and not key_usage.key_agreement
+            and certificate_valid_now(certificate)
+        )
+    except (
+        InvalidSignature,
+        TypeError,
+        ValueError,
+        x509.ExtensionNotFound,
+    ):
+        return False
+
+
 def ensure_certificate(
     root: Path,
     name: str,
@@ -137,13 +215,30 @@ def ensure_certificate(
 ) -> None:
     key_path = root / f"{name}_tls_key.pem"
     cert_path = root / f"{name}_tls_cert.pem"
-    if key_path.is_symlink() or cert_path.is_symlink():
+    rotation_path = root / f".{name}_tls_rotation.v1.json"
+    if (
+        key_path.is_symlink()
+        or cert_path.is_symlink()
+        or rotation_path.is_symlink()
+    ):
         raise RuntimeError(f"{name} TLS credentials must not be symlinks")
+    if rotation_path.exists():
+        complete_certificate_rotation(
+            name,
+            key_path,
+            cert_path,
+            rotation_path,
+            dns_names,
+            legacy_dns_names,
+            ca_cert,
+            client,
+        )
+        return
+
     key_exists = key_path.exists()
     cert_exists = cert_path.exists()
     if key_exists != cert_exists:
         raise RuntimeError(f"{name} TLS credential pair is incomplete")
-    replace_existing = False
     if key_exists:
         if certificate_matches_contract(
             key_path, cert_path, dns_names, ca_cert, client
@@ -156,7 +251,6 @@ def ensure_certificate(
             for legacy_names in legacy_dns_names
         ):
             raise RuntimeError(f"{name} TLS credential contract mismatch")
-        replace_existing = True
 
     now = datetime.datetime.now(datetime.timezone.utc)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -187,12 +281,155 @@ def ensure_certificate(
         serialization.NoEncryption(),
     )
     cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
-    if replace_existing:
-        overwrite_public(key_path, key_bytes, 0o400)
-        overwrite_public(cert_path, cert_bytes, 0o444)
+    rotation = {
+        "schema_version": "zapna.tls-pair-rotation.v1",
+        "key_pem_b64": base64.b64encode(key_bytes).decode("ascii"),
+        "certificate_pem_b64": base64.b64encode(cert_bytes).decode("ascii"),
+    }
+    atomic_write(
+        rotation_path,
+        (json.dumps(rotation, sort_keys=True, separators=(",", ":")) + "\n").encode(
+            "utf-8"
+        ),
+        0o400,
+    )
+    complete_certificate_rotation(
+        name,
+        key_path,
+        cert_path,
+        rotation_path,
+        dns_names,
+        legacy_dns_names,
+        ca_cert,
+        client,
+    )
+
+
+def complete_certificate_rotation(
+    name: str,
+    key_path: Path,
+    cert_path: Path,
+    rotation_path: Path,
+    dns_names: list[str],
+    legacy_dns_names: tuple[tuple[str, ...], ...],
+    ca_cert: x509.Certificate,
+    client: bool,
+) -> None:
+    key_bytes, cert_bytes = read_certificate_rotation(rotation_path)
+    if not certificate_pair_bytes_match_contract(
+        key_bytes,
+        cert_bytes,
+        dns_names,
+        ca_cert,
+        client,
+    ):
+        raise RuntimeError(f"{name} TLS rotation authority is invalid")
+
+    staged_key_public = private_key_public_bytes(key_bytes)
+    staged_certificate_public = certificate_public_bytes(cert_bytes)
+    if (
+        staged_key_public is None
+        or staged_certificate_public is None
+        or staged_key_public != staged_certificate_public
+    ):
+        raise RuntimeError(f"{name} TLS rotation authority is invalid")
+
+    key_exists = key_path.exists()
+    cert_exists = cert_path.exists()
+    if key_path.is_symlink() or cert_path.is_symlink():
+        raise RuntimeError(f"{name} TLS credentials must not be symlinks")
+    if key_exists and cert_exists and certificate_matches_contract(
+        key_path,
+        cert_path,
+        dns_names,
+        ca_cert,
+        client,
+    ):
+        remove_private_file(rotation_path)
         return
-    atomic_write(key_path, key_bytes, 0o400)
-    atomic_write(cert_path, cert_bytes, 0o444)
+
+    current_key_public = (
+        private_key_public_bytes(key_path.read_bytes()) if key_exists else None
+    )
+    current_certificate_public = (
+        certificate_public_bytes(cert_path.read_bytes()) if cert_exists else None
+    )
+    if key_exists and current_key_public is None:
+        raise RuntimeError(f"{name} TLS interrupted rotation key is invalid")
+    if cert_exists and current_certificate_public is None:
+        raise RuntimeError(
+            f"{name} TLS interrupted rotation certificate is invalid"
+        )
+    if cert_exists and not any(
+        certificate_bytes_match_issued_contract(
+            cert_path.read_bytes(),
+            contract_dns_names,
+            ca_cert,
+            client,
+        )
+        for contract_dns_names in (
+            dns_names,
+            *(list(legacy_names) for legacy_names in legacy_dns_names),
+        )
+    ):
+        raise RuntimeError(
+            f"{name} TLS interrupted rotation certificate contract mismatch"
+        )
+    if key_exists and current_key_public not in {
+        staged_key_public,
+        current_certificate_public,
+    }:
+        raise RuntimeError(
+            f"{name} TLS interrupted rotation key contract mismatch"
+        )
+
+    overwrite_public(key_path, key_bytes, 0o400)
+    overwrite_public(cert_path, cert_bytes, 0o444)
+    if not certificate_matches_contract(
+        key_path,
+        cert_path,
+        dns_names,
+        ca_cert,
+        client,
+    ):
+        raise RuntimeError(f"{name} TLS rotation did not commit")
+    remove_private_file(rotation_path)
+
+
+def read_certificate_rotation(rotation_path: Path) -> tuple[bytes, bytes]:
+    if rotation_path.is_symlink():
+        raise RuntimeError("TLS rotation authority must not be a symlink")
+    payload = rotation_path.read_bytes()
+    if len(payload) > 64 * 1024:
+        raise RuntimeError("TLS rotation authority is oversized")
+    try:
+        decoded = json.loads(payload.decode("utf-8"))
+        if set(decoded) != {
+            "schema_version",
+            "key_pem_b64",
+            "certificate_pem_b64",
+        }:
+            raise ValueError("unexpected fields")
+        if decoded["schema_version"] != "zapna.tls-pair-rotation.v1":
+            raise ValueError("unexpected schema")
+        key_bytes = base64.b64decode(decoded["key_pem_b64"], validate=True)
+        cert_bytes = base64.b64decode(
+            decoded["certificate_pem_b64"],
+            validate=True,
+        )
+    except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as error:
+        raise RuntimeError("TLS rotation authority is invalid") from error
+    return key_bytes, cert_bytes
+
+
+def remove_private_file(path: Path) -> None:
+    if path.is_symlink():
+        raise RuntimeError("private file must not be a symlink")
+    if not path.exists():
+        return
+    if os.name == "nt":
+        os.chmod(path, path.stat().st_mode | stat.S_IWUSR)
+    path.unlink()
 
 
 def certificate_matches_contract(
@@ -203,21 +440,54 @@ def certificate_matches_contract(
     client: bool,
 ) -> bool:
     try:
-        key = serialization.load_pem_private_key(
-            key_path.read_bytes(), password=None
+        return certificate_pair_bytes_match_contract(
+            key_path.read_bytes(),
+            cert_path.read_bytes(),
+            dns_names,
+            ca_cert,
+            client,
         )
-        certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    except OSError:
+        return False
+
+
+def certificate_pair_bytes_match_contract(
+    key_bytes: bytes,
+    cert_bytes: bytes,
+    dns_names: list[str],
+    ca_cert: x509.Certificate,
+    client: bool,
+) -> bool:
+    try:
+        key = serialization.load_pem_private_key(key_bytes, password=None)
         if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
             return False
         key_public = key.public_key().public_bytes(
             serialization.Encoding.DER,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
-        certificate_public = certificate.public_key().public_bytes(
-            serialization.Encoding.DER,
-            serialization.PublicFormat.SubjectPublicKeyInfo,
+        certificate_public = certificate_public_bytes(cert_bytes)
+        if key_public != certificate_public:
+            return False
+        return certificate_bytes_match_issued_contract(
+            cert_bytes,
+            dns_names,
+            ca_cert,
+            client,
         )
-        if key_public != certificate_public or certificate.issuer != ca_cert.subject:
+    except (TypeError, ValueError):
+        return False
+
+
+def certificate_bytes_match_issued_contract(
+    cert_bytes: bytes,
+    dns_names: list[str],
+    ca_cert: x509.Certificate,
+    client: bool,
+) -> bool:
+    try:
+        certificate = x509.load_pem_x509_certificate(cert_bytes)
+        if certificate.issuer != ca_cert.subject:
             return False
         ca_public_key = ca_cert.public_key()
         if not isinstance(ca_public_key, rsa.RSAPublicKey):
@@ -262,26 +532,56 @@ def certificate_matches_contract(
         )
         if list(usages) != [expected_usage]:
             return False
-        now = datetime.datetime.now(datetime.timezone.utc)
-        not_before = getattr(certificate, "not_valid_before_utc", None)
-        if not_before is None:
-            not_before = certificate.not_valid_before.replace(
-                tzinfo=datetime.timezone.utc
-            )
-        not_after = getattr(certificate, "not_valid_after_utc", None)
-        if not_after is None:
-            not_after = certificate.not_valid_after.replace(
-                tzinfo=datetime.timezone.utc
-            )
-        return not_before <= now < not_after
+        return certificate_valid_now(certificate)
     except (
         InvalidSignature,
-        OSError,
         TypeError,
         ValueError,
         x509.ExtensionNotFound,
     ):
         return False
+
+
+def private_key_public_bytes(key_bytes: bytes) -> bytes | None:
+    try:
+        key = serialization.load_pem_private_key(key_bytes, password=None)
+        if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
+            return None
+        return key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def certificate_public_bytes(cert_bytes: bytes) -> bytes | None:
+    try:
+        certificate = x509.load_pem_x509_certificate(cert_bytes)
+        public_key = certificate.public_key()
+        if not isinstance(public_key, rsa.RSAPublicKey):
+            return None
+        return public_key.public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    except ValueError:
+        return None
+
+
+def certificate_valid_now(certificate: x509.Certificate) -> bool:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    not_before = getattr(certificate, "not_valid_before_utc", None)
+    if not_before is None:
+        not_before = certificate.not_valid_before.replace(
+            tzinfo=datetime.timezone.utc
+        )
+    not_after = getattr(certificate, "not_valid_after_utc", None)
+    if not_after is None:
+        not_after = certificate.not_valid_after.replace(
+            tzinfo=datetime.timezone.utc
+        )
+    return not_before <= now < not_after
 
 
 def ensure_step_up_keys(root: Path) -> None:

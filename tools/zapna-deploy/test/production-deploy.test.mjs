@@ -270,6 +270,26 @@ generator.ensure_certificate(
 legacy_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
 legacy_key = (root / "core_internal_tls_key.pem").read_bytes()
 
+original_overwrite_public = generator.overwrite_public
+interrupted = False
+def interrupt_after_key(path, data, mode):
+    global interrupted
+    original_overwrite_public(path, data, mode)
+    if path.name == "core_internal_tls_key.pem" and not interrupted:
+        interrupted = True
+        raise RuntimeError("injected interruption after Core TLS key replacement")
+
+generator.overwrite_public = interrupt_after_key
+try:
+    generator.ensure_inventory(root, "a" * 40)
+    raise AssertionError("Core TLS rotation unexpectedly survived fault injection")
+except RuntimeError as error:
+    assert "injected interruption" in str(error), error
+finally:
+    generator.overwrite_public = original_overwrite_public
+
+assert (root / "core_internal_tls_cert.pem").read_bytes() == legacy_certificate
+assert (root / "core_internal_tls_key.pem").read_bytes() != legacy_key
 generator.ensure_inventory(root, "a" * 40)
 certificate_path = root / "core_internal_tls_cert.pem"
 key_path = root / "core_internal_tls_key.pem"
@@ -288,6 +308,60 @@ reconciled_key = key_path.read_bytes()
 generator.ensure_inventory(root, "b" * 40)
 assert certificate_path.read_bytes() == reconciled_certificate
 assert key_path.read_bytes() == reconciled_key
+`;
+  try {
+    const result = spawnSync(python, ["-c", program, root], {
+      cwd: secretLibraryDirectory,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("persisted internal CA authority is validated before inventory mutation", () => {
+  const root = mkdtempSync(join(tmpdir(), "zapna-invalid-private-ca-"));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const program = `
+from pathlib import Path
+import importlib.util
+import sys
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+spec = importlib.util.spec_from_file_location(
+    "generate_secrets", Path.cwd() / "generate-secrets.py"
+)
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+
+root = Path(sys.argv[1])
+root.mkdir(parents=True, exist_ok=True, mode=0o700)
+generator.ensure_inventory(root, "a" * 40)
+core_certificate = (root / "core_internal_tls_cert.pem").read_bytes()
+core_key = (root / "core_internal_tls_key.pem").read_bytes()
+candidate = (root / "candidate_sha").read_bytes()
+
+wrong_ca_key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+generator.overwrite_public(
+    root / "internal_ca_key.pem",
+    wrong_ca_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ),
+    0o400,
+)
+try:
+    generator.ensure_inventory(root, "b" * 40)
+    raise AssertionError("mismatched internal CA authority was accepted")
+except RuntimeError as error:
+    assert "internal CA credential contract mismatch" in str(error), error
+
+assert (root / "core_internal_tls_cert.pem").read_bytes() == core_certificate
+assert (root / "core_internal_tls_key.pem").read_bytes() == core_key
+assert (root / "candidate_sha").read_bytes() == candidate
 `;
   try {
     const result = spawnSync(python, ["-c", program, root], {
