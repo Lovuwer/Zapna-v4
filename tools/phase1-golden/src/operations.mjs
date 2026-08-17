@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { GoldenHTTPClient } from "./http.mjs";
-import { readMaskedOTP } from "./prompt.mjs";
+import { readMaskedOTP, requireMaskedOTPInput } from "./prompt.mjs";
 import { sha256 } from "./redaction.mjs";
 
 export function createOperations(context) {
@@ -103,13 +103,14 @@ async function ownerBootstrap(context, client) {
   const inviteSecret = await context.secrets.readPath(required(secretFiles.owner_invite_secret, "owner invite secret file"));
   const phone = await context.secrets.readPath(required(secretFiles.owner_phone_e164, "owner phone file"));
   const owner = client("owner");
-  const started = await owner.request("POST", "/v1/owner/signup/start", {
-    body: {
-      invite_secret: inviteSecret,
-      owner_phone_e164: phone,
-      client_surface: "operator_web",
-    },
-  });
+  const started = await sendOTPWhenInputReady(context, () =>
+    owner.request("POST", "/v1/owner/signup/start", {
+      body: {
+        invite_secret: inviteSecret,
+        owner_phone_e164: phone,
+        client_surface: "operator_web",
+      },
+    }));
   const signupOTP = await otp(context);
   const completed = await owner.request("POST", "/v1/owner/signup/complete", {
     body: {
@@ -1967,14 +1968,15 @@ async function login(context, client, actor, surface, phone, registerIfMissing) 
     );
   }
   const proof = await context.secrets.read(proofName);
-  const sent = await client.request("POST", "/v1/auth/otp/send", {
-    body: {
-      phone_e164: phone,
-      purpose: "login",
-      register_if_missing: registerIfMissing,
-      client_surface: surface,
-    },
-  });
+  const sent = await sendOTPWhenInputReady(context, () =>
+    client.request("POST", "/v1/auth/otp/send", {
+      body: {
+        phone_e164: phone,
+        purpose: "login",
+        register_if_missing: registerIfMissing,
+        client_surface: surface,
+      },
+    }));
   const code = await otp(context);
   const verified = await client.request("POST", "/v1/auth/otp/verify", {
     body: {
@@ -2056,6 +2058,16 @@ async function otp(context) {
     return await context.secrets.readPath(required(context.config.secret_files?.demo_otp_code, "demo OTP code file"));
   }
   return await readMaskedOTP("Enter the current OTP (input hidden): ");
+}
+
+export async function sendOTPWhenInputReady(
+  context,
+  send,
+  input = process.stdin,
+  output = process.stdout,
+) {
+  if (context.config.mode === "production") requireMaskedOTPInput(input, output);
+  return await send();
 }
 
 async function operatorWorkspace(client) {
@@ -2488,10 +2500,31 @@ async function androidFor(context, stageId, overrides = {}) {
   if (context.config.device_mode !== "android") return undefined;
   const app = context.config.android?.stages?.[stageId];
   if (!app) throw new Error(`Android golden steps are missing for ${stageId}`);
-  return await context.android.execute({
+  const plan = {
     ...materializeAndroidStep(app, context.run.identifiers),
     ...overrides,
-  });
+  };
+  return await executeAndroidWhenInputReady(context, plan);
+}
+
+export async function executeAndroidWhenInputReady(
+  context,
+  plan,
+  input = process.stdin,
+  output = process.stdout,
+) {
+  if (context.config.mode === "production" && androidPlanMaySendOTP(plan)) {
+    requireMaskedOTPInput(input, output);
+  }
+  return await context.android.execute(plan);
+}
+
+export function androidPlanMaySendOTP(plan) {
+  return Array.isArray(plan?.steps) && plan.steps.some(
+    (step) =>
+      ["press", "press_if_present"].includes(step?.action)
+      && /^id='golden-(?:customer|picker|rider)-send-code'$/.test(step?.selector ?? ""),
+  );
 }
 
 function androidChecks(result) {
