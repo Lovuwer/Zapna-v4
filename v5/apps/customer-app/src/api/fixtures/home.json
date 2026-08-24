@@ -1,0 +1,13 @@
+{
+  "rails": [
+    { "type": "hero", "id": "football-fever", "headline": "Football Fever Unleashed" },
+    { "type": "popularity", "title": "Most shopped near you", "productIds": ["milk-bread", "coriander-leaves", "little-hearts-biscuits", "cola-can", "curd", "eggs"] },
+    { "type": "deptGrid", "title": "Fresh items", "categoryIds": ["fresh-vegetables", "fresh-fruits", "dairy-bread-eggs", "meat-seafood"] },
+    { "type": "deptGrid", "title": "Grocery & kitchen", "categoryIds": ["atta-rice-dal", "masalas", "oils-ghee", "cereals-breakfast"] },
+    { "type": "deptGrid", "title": "Snacks & drinks", "categoryIds": ["cold-drinks-juices", "ice-creams-frozen-desserts", "chips-namkeens", "chocolates", "biscuits-cakes", "tea-coffee-milk-drinks", "sauces-spreads", "sweet-corner", "noodles-pasta-vermicelli", "frozen-food", "dry-fruits-seeds-mix", "paan-corner"] },
+    { "type": "deptGrid", "title": "Beauty & wellness", "categoryIds": ["bath-body", "hair-care", "skincare", "makeup", "feminine-hygiene", "sexual-wellness", "health-pharma", "baby-care"] },
+    { "type": "deptGrid", "title": "Household & lifestyle", "categoryIds": ["home-kitchen", "puja-store", "cleaners-repellents", "toys-stationery", "electronics-appliances", "fashion", "pet-supplies", "sports-fitness"] },
+    { "type": "popularity", "title": "Trending near you", "productIds": ["green-chilli", "cowpea-beans", "slim-curd", "coriander-leaves", "ooty-carrot", "garlic"] },
+    { "type": "hero", "id": "best-price-offers", "headline": "Best Price Offers!" }
+  ]
+}

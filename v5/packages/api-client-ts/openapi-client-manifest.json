@@ -1,0 +1,26 @@
+{
+  "schema_version": "openapi-client-manifest.v1",
+  "source": "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+  "source_sha256": "sha256:dd041740fbcf8d0bf69f1f4391e4c5e51a0b8416ccb386a0429c8dcb9c5a1d22",
+  "generator": {
+    "name": "openapi-typescript",
+    "version": "7.8.0"
+  },
+  "package": {
+    "name": "@zapna/api-client-ts",
+    "version": "1.0.0"
+  },
+  "api_major": 1,
+  "output_files": [
+    {
+      "path": "packages/api-client-ts/src/generated/core.ts",
+      "sha256": "sha256:3f1df276dfc8d1bc873d421f4faa17bf2b78758bc31feaa6c1f66c828f88f15a"
+    }
+  ],
+  "operation_count": 97,
+  "compatibility_snapshot_sha256": "sha256:000bedb9a9a3eb24ca51efab60c8487d34c7dd03edda8208af06e876cd59d3e8",
+  "react_query_version": "5.80.7",
+  "commit_sha_policy": "source_commit_or_release_candidate",
+  "openapi_commit_sha_policy": "source_commit_or_release_candidate",
+  "publication_state": "generated"
+}

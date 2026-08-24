@@ -1,0 +1,73 @@
+[
+  {
+    "id": "fresh-items",
+    "name": "Fresh items",
+    "image": "https://assets.zapna.app/tiles/fresh-items.jpg",
+    "subcategories": [
+      { "id": "fresh-vegetables", "name": "Fresh Vegetables", "image": "https://assets.zapna.app/tiles/fresh-vegetables.jpg" },
+      { "id": "fresh-fruits", "name": "Fresh Fruits", "image": "https://assets.zapna.app/tiles/fresh-fruits.jpg" },
+      { "id": "dairy-bread-eggs", "name": "Dairy, Bread and Eggs", "image": "https://assets.zapna.app/tiles/dairy-bread-eggs.jpg" },
+      { "id": "meat-seafood", "name": "Meat and Seafood", "image": "https://assets.zapna.app/tiles/meat-seafood.jpg" }
+    ]
+  },
+  {
+    "id": "grocery-kitchen",
+    "name": "Grocery & kitchen",
+    "image": "https://assets.zapna.app/tiles/grocery-kitchen.jpg",
+    "subcategories": [
+      { "id": "atta-rice-dal", "name": "Atta, Rice and Dal", "image": "https://assets.zapna.app/tiles/atta-rice-dal.jpg" },
+      { "id": "masalas", "name": "Masalas", "image": "https://assets.zapna.app/tiles/masalas.jpg" },
+      { "id": "oils-ghee", "name": "Oils and Ghee", "image": "https://assets.zapna.app/tiles/oils-ghee.jpg" },
+      { "id": "cereals-breakfast", "name": "Cereals and Breakfast", "image": "https://assets.zapna.app/tiles/cereals-breakfast.jpg" }
+    ]
+  },
+  {
+    "id": "snacks-drinks",
+    "name": "Snacks & drinks",
+    "image": "https://assets.zapna.app/tiles/snacks-drinks.jpg",
+    "subcategories": [
+      { "id": "cold-drinks-juices", "name": "Cold Drinks and Juices", "image": "https://assets.zapna.app/tiles/cold-drinks-juices.jpg" },
+      { "id": "ice-creams-frozen-desserts", "name": "Ice Creams and Frozen Desserts", "image": "https://assets.zapna.app/tiles/ice-creams-frozen-desserts.jpg" },
+      { "id": "chips-namkeens", "name": "Chips and Namkeens", "image": "https://assets.zapna.app/tiles/chips-namkeens.jpg" },
+      { "id": "chocolates", "name": "Chocolates", "image": "https://assets.zapna.app/tiles/chocolates.jpg" },
+      { "id": "biscuits-cakes", "name": "Biscuits and Cakes", "image": "https://assets.zapna.app/tiles/biscuits-cakes.jpg" },
+      { "id": "tea-coffee-milk-drinks", "name": "Tea, Coffee and Milk drinks", "image": "https://assets.zapna.app/tiles/tea-coffee-milk-drinks.jpg" },
+      { "id": "sauces-spreads", "name": "Sauces and Spreads", "image": "https://assets.zapna.app/tiles/sauces-spreads.jpg" },
+      { "id": "sweet-corner", "name": "Sweet Corner", "image": "https://assets.zapna.app/tiles/sweet-corner.jpg" },
+      { "id": "noodles-pasta-vermicelli", "name": "Noodles, Pasta and Vermicelli", "image": "https://assets.zapna.app/tiles/noodles-pasta-vermicelli.jpg" },
+      { "id": "frozen-food", "name": "Frozen Food", "image": "https://assets.zapna.app/tiles/frozen-food.jpg" },
+      { "id": "dry-fruits-seeds-mix", "name": "Dry Fruits and Seeds Mix", "image": "https://assets.zapna.app/tiles/dry-fruits-seeds-mix.jpg" },
+      { "id": "paan-corner", "name": "Paan Corner", "image": "https://assets.zapna.app/tiles/paan-corner.jpg" }
+    ]
+  },
+  {
+    "id": "beauty-wellness",
+    "name": "Beauty & wellness",
+    "image": "https://assets.zapna.app/tiles/beauty-wellness.jpg",
+    "subcategories": [
+      { "id": "bath-body", "name": "Bath and Body", "image": "https://assets.zapna.app/tiles/bath-body.jpg" },
+      { "id": "hair-care", "name": "Hair Care", "image": "https://assets.zapna.app/tiles/hair-care.jpg" },
+      { "id": "skincare", "name": "Skincare", "image": "https://assets.zapna.app/tiles/skincare.jpg" },
+      { "id": "makeup", "name": "Makeup", "image": "https://assets.zapna.app/tiles/makeup.jpg" },
+      { "id": "feminine-hygiene", "name": "Feminine Hygiene", "image": "https://assets.zapna.app/tiles/feminine-hygiene.jpg" },
+      { "id": "sexual-wellness", "name": "Sexual Wellness", "image": "https://assets.zapna.app/tiles/sexual-wellness.jpg" },
+      { "id": "health-pharma", "name": "Health and Pharma", "image": "https://assets.zapna.app/tiles/health-pharma.jpg" },
+      { "id": "baby-care", "name": "Baby Care", "image": "https://assets.zapna.app/tiles/baby-care.jpg" }
+    ]
+  },
+  {
+    "id": "household-lifestyle",
+    "name": "Household & lifestyle",
+    "image": "https://assets.zapna.app/tiles/household-lifestyle.jpg",
+    "subcategories": [
+      { "id": "home-kitchen", "name": "Home and Kitchen", "image": "https://assets.zapna.app/tiles/home-kitchen.jpg" },
+      { "id": "puja-store", "name": "Puja Store", "image": "https://assets.zapna.app/tiles/puja-store.jpg" },
+      { "id": "cleaners-repellents", "name": "Cleaners and Repellents", "image": "https://assets.zapna.app/tiles/cleaners-repellents.jpg" },
+      { "id": "toys-stationery", "name": "Toys and Stationery", "image": "https://assets.zapna.app/tiles/toys-stationery.jpg" },
+      { "id": "electronics-appliances", "name": "Electronics", "image": "https://assets.zapna.app/tiles/electronics-appliances.jpg" },
+      { "id": "fashion", "name": "Fashion", "image": "https://assets.zapna.app/tiles/fashion.jpg" },
+      { "id": "pet-supplies", "name": "Pet Supplies", "image": "https://assets.zapna.app/tiles/pet-supplies.jpg" },
+      { "id": "sports-fitness", "name": "Sports and Fitness", "image": "https://assets.zapna.app/tiles/sports-fitness.jpg" }
+    ]
+  }
+]

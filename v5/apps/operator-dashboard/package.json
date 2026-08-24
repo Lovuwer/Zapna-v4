@@ -1,0 +1,45 @@
+{
+  "name": "@zapna/operator-dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Web",
+  "scripts": {
+    "dev": "next dev",
+    "start": "next start",
+    "build": "next build",
+    "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/operator-dashboard:lint V2-001-03 Web",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm test:imports",
+    "test:imports": "node --experimental-strip-types --test src/imports/*.test.mjs && vitest run --passWithNoTests=false",
+    "test:imports:browser": "playwright test src/imports/*.spec.ts --grep-invert='@a11y'",
+    "test:imports:accessibility": "playwright test src/imports/*.spec.ts --grep='@a11y'"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.80.7",
+    "@zapna/api-client-ts": "workspace:*",
+    "next": "15.5.21",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "@playwright/test": "1.55.1",
+    "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "16.2.0",
+    "@types/node": "22.15.21",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "jsdom": "26.1.0",
+    "typescript": "5.8.3",
+    "vitest": "3.2.7"
+  },
+  "zapna": {
+    "surface": "web",
+    "baseline": {
+      "next": "15.5.21",
+      "react": "19.1.0",
+      "reactDom": "19.1.0"
+    }
+  }
+}
