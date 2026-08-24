@@ -1,0 +1,19 @@
+{
+  "fresh-vegetables": [
+    { "id": "fresh-vegetables", "name": "Fresh Vegetables", "image": "https://assets.zapna.app/tiles/fresh-vegetables.jpg" },
+    { "id": "leafy-seasonings", "name": "Leafy and Seasonings", "image": "https://assets.zapna.app/tiles/leafy-seasonings.jpg", "productIds": ["coriander-leaves", "mint-leaves", "red-amaranthus", "green-amaranthus", "green-chilli", "ginger", "garlic"] },
+    { "id": "exotic-vegetables", "name": "Exotic Vegetables", "image": "https://assets.zapna.app/tiles/exotic-vegetables.jpg" },
+    { "id": "necta-store", "name": "necta", "image": "https://assets.zapna.app/tiles/necta-store.jpg", "store": true },
+    { "id": "certified-organics", "name": "Certified Organics", "image": "https://assets.zapna.app/tiles/certified-organics.jpg", "productIds": ["french-beans"] },
+    { "id": "frozen-vegetables", "name": "Frozen Vegetables", "image": "https://assets.zapna.app/tiles/frozen-vegetables.jpg" },
+    { "id": "bouquet-plants", "name": "Bouquet & Plants", "image": "https://assets.zapna.app/tiles/bouquet-plants.jpg" }
+  ],
+  "frozen-food": [
+    { "id": "frozen-food", "name": "Veg Frozen Snacks", "image": "https://assets.zapna.app/tiles/veg-frozen-snacks.jpg" },
+    { "id": "non-veg-frozen-snacks", "name": "Non Veg Frozen Snacks", "image": "https://assets.zapna.app/tiles/non-veg-frozen-snacks.jpg" },
+    { "id": "cold-cuts", "name": "Cold Cuts", "image": "https://assets.zapna.app/tiles/cold-cuts.jpg" },
+    { "id": "kebabs", "name": "Kebabs", "image": "https://assets.zapna.app/tiles/kebabs.jpg" },
+    { "id": "regional-favourites", "name": "Regional Favourites", "image": "https://assets.zapna.app/tiles/regional-favourites.jpg", "productIds": ["mini-punjabi-samosa", "veg-momos"] },
+    { "id": "seafood", "name": "Seafood", "image": "https://assets.zapna.app/tiles/seafood.jpg" }
+  ]
+}

@@ -1,0 +1,2716 @@
+[
+  {
+    "id": "ginger",
+    "name": "Fresh Ginger",
+    "images": [
+      "https://assets.zapna.app/products/ginger.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "ginger-200g",
+        "label": "200 g",
+        "price": 57,
+        "mrp": 71,
+        "displayPrice": "₹57",
+        "displayOriginalPrice": "₹71",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹28.5/100 g",
+        "inStock": true
+      },
+      {
+        "id": "ginger-2x200g",
+        "label": "2 x 200 g",
+        "price": 112,
+        "mrp": 142,
+        "displayPrice": "₹112",
+        "displayOriginalPrice": "₹142",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹28/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Farmly",
+    "tagline": "Farm-fresh whole ginger, hand-cleaned",
+    "rating": {
+      "value": 4.3,
+      "count": 128
+    },
+    "seller": {
+      "name": "Nexora Retail Pvt Ltd - Chungam",
+      "fssai": "10125064000318"
+    },
+    "highlights": [
+      {
+        "label": "Shelf Life",
+        "value": "7 days"
+      },
+      {
+        "label": "Country of Origin",
+        "value": "India"
+      },
+      {
+        "label": "Storage",
+        "value": "Cool, dry place"
+      }
+    ],
+    "returnsPolicy": "No return or exchange on fresh produce. Report quality issues within 24 hours for a refund."
+  },
+  {
+    "id": "ooty-carrot",
+    "name": "Ooty Carrot",
+    "images": [
+      "https://assets.zapna.app/products/ooty-carrot.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "ooty-carrot-250g",
+        "label": "250 g",
+        "price": 39,
+        "mrp": 49,
+        "displayPrice": "₹39",
+        "displayOriginalPrice": "₹49",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹15.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 11920
+    }
+  },
+  {
+    "id": "red-amaranthus",
+    "name": "Red Amaranthus",
+    "images": [
+      "https://assets.zapna.app/products/red-amaranthus.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "red-amaranthus-250-300g",
+        "label": "250 - 300 g",
+        "price": 22,
+        "mrp": 28,
+        "displayPrice": "₹22",
+        "displayOriginalPrice": "₹28",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹8/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.1,
+      "count": 872
+    }
+  },
+  {
+    "id": "green-amaranthus",
+    "name": "Green Amaranthus",
+    "images": [
+      "https://assets.zapna.app/products/green-amaranthus.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "green-amaranthus-250-300g",
+        "label": "250 - 300 g",
+        "price": 19,
+        "mrp": 24,
+        "displayPrice": "₹19",
+        "displayOriginalPrice": "₹24",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹6.9/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.3,
+      "count": 17812
+    }
+  },
+  {
+    "id": "green-chilli",
+    "name": "Green Chilli",
+    "images": [
+      "https://assets.zapna.app/products/green-chilli.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "green-chilli-100g",
+        "label": "100 g",
+        "price": 13,
+        "mrp": 16,
+        "displayPrice": "₹13",
+        "displayOriginalPrice": "₹16",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹13/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.4,
+      "count": 15420
+    }
+  },
+  {
+    "id": "coriander-leaves",
+    "name": "Coriander Leaves",
+    "images": [
+      "https://assets.zapna.app/products/coriander-leaves.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "coriander-leaves-1bunch",
+        "label": "1 Bunch",
+        "price": 13,
+        "mrp": 16,
+        "displayPrice": "₹13",
+        "displayOriginalPrice": "₹16",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹13/bunch",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.1,
+      "count": 29747
+    }
+  },
+  {
+    "id": "garlic",
+    "name": "Garlic",
+    "images": [
+      "https://assets.zapna.app/products/garlic.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "garlic-200g",
+        "label": "200 g",
+        "price": 60,
+        "mrp": 75,
+        "displayPrice": "₹60",
+        "displayOriginalPrice": "₹75",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹30/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.3,
+      "count": 2489
+    }
+  },
+  {
+    "id": "mint-leaves",
+    "name": "Mint Leaves",
+    "images": [
+      "https://assets.zapna.app/products/mint-leaves.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "mint-leaves-90g",
+        "label": "80-100 g",
+        "price": 10,
+        "mrp": 13,
+        "displayPrice": "₹10",
+        "displayOriginalPrice": "₹13",
+        "displayDiscount": "23% OFF",
+        "unitLabel": "₹11.1/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 3.8,
+      "count": 1094
+    }
+  },
+  {
+    "id": "french-beans",
+    "name": "Verdora Organic French Beans",
+    "images": [
+      "https://assets.zapna.app/products/french-beans.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "french-beans-250g",
+        "label": "250 g",
+        "price": 43,
+        "mrp": 54,
+        "displayPrice": "₹43",
+        "displayOriginalPrice": "₹54",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹17.2/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.7,
+      "count": 3580
+    }
+  },
+  {
+    "id": "cowpea-beans",
+    "name": "Cowpea Beans (Vanpayaru)",
+    "images": [
+      "https://assets.zapna.app/products/cowpea-beans.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-vegetables",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "cowpea-beans-250g",
+        "label": "250 g",
+        "price": 26,
+        "mrp": 33,
+        "displayPrice": "₹26",
+        "displayOriginalPrice": "₹33",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹10.4/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.2,
+      "count": 23120
+    }
+  },
+  {
+    "id": "bananas",
+    "name": "Verdora Organic Bananas",
+    "images": [
+      "https://assets.zapna.app/products/bananas.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-fruits",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "bananas-500g",
+        "label": "500 g",
+        "price": 33,
+        "mrp": 40,
+        "displayPrice": "₹33",
+        "displayOriginalPrice": "₹40",
+        "displayDiscount": "18% OFF",
+        "unitLabel": "₹6.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.7,
+      "count": 2240
+    }
+  },
+  {
+    "id": "rambutan",
+    "name": "Rambutan (Jungle Litchi)",
+    "images": [
+      "https://assets.zapna.app/products/rambutan.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "fresh-fruits",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "rambutan-150g",
+        "label": "150 g",
+        "price": 89,
+        "mrp": 111,
+        "displayPrice": "₹89",
+        "displayOriginalPrice": "₹111",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹59.3/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 3.9,
+      "count": 19952
+    }
+  },
+  {
+    "id": "milk-bread",
+    "name": "Bakeora Milk Bread",
+    "images": [
+      "https://assets.zapna.app/products/milk-bread.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "milk-bread-400g",
+        "label": "400 g",
+        "price": 42,
+        "mrp": 55,
+        "displayPrice": "₹42",
+        "displayOriginalPrice": "₹55",
+        "displayDiscount": "24% OFF",
+        "unitLabel": "₹10.5/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Bakeora",
+    "tagline": "Soft milk bread loaf for sandwiches and toast",
+    "rating": {
+      "value": 4.5,
+      "count": 176
+    },
+    "seller": {
+      "name": "Nexora Retail Pvt Ltd - Chungam",
+      "fssai": "10125064000320"
+    },
+    "highlights": [
+      {
+        "label": "Shelf Life",
+        "value": "5 days"
+      },
+      {
+        "label": "Country of Origin",
+        "value": "India"
+      },
+      {
+        "label": "Storage",
+        "value": "Store in a cool, dry place"
+      }
+    ],
+    "returnsPolicy": "No return or exchange on bakery items. Report quality issues within 24 hours for a refund."
+  },
+  {
+    "id": "salted-chips",
+    "name": "Crispora Classic Salted Potato Chips",
+    "images": [
+      "https://assets.zapna.app/products/salted-chips.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "chips-namkeens",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "salted-chips-80g",
+        "label": "80 g",
+        "price": 100,
+        "mrp": 143,
+        "displayPrice": "₹100",
+        "displayOriginalPrice": "₹143",
+        "displayDiscount": "30% OFF",
+        "unitLabel": "₹125/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Crispora",
+    "rating": {
+      "value": 4.6,
+      "count": 3560
+    },
+    "soldOut": true
+  },
+  {
+    "id": "cola-can",
+    "name": "Fizzora Original Taste Can",
+    "images": [
+      "https://assets.zapna.app/products/cola-can.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "cola-can-250ml",
+        "label": "250 ml",
+        "price": 40,
+        "mrp": 45,
+        "displayPrice": "₹40",
+        "displayOriginalPrice": "₹45",
+        "displayDiscount": "11% OFF",
+        "unitLabel": "₹16/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Fizzora",
+    "rating": {
+      "value": 4.5,
+      "count": 7178
+    },
+    "soldOut": true
+  },
+  {
+    "id": "morning-glucose-biscuits",
+    "name": "Crumbora Original Gluco Biscuits",
+    "images": [
+      "https://assets.zapna.app/products/morning-glucose-biscuits.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "biscuits-cakes",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "morning-glucose-biscuits-250g",
+        "label": "250 g",
+        "price": 31,
+        "mrp": 38,
+        "displayPrice": "₹31",
+        "displayOriginalPrice": "₹38",
+        "displayDiscount": "18% OFF",
+        "unitLabel": "₹12.4/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Crumbora",
+    "rating": {
+      "value": 4.5,
+      "count": 13352
+    }
+  },
+  {
+    "id": "choco-cream-biscuits",
+    "name": "Cacaoora Chocolate Creme Biscuits",
+    "images": [
+      "https://assets.zapna.app/products/choco-cream-biscuits.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "biscuits-cakes",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "choco-cream-biscuits-150g",
+        "label": "150 g",
+        "price": 64,
+        "mrp": 82,
+        "displayPrice": "₹64",
+        "displayOriginalPrice": "₹82",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹42.7/100 g",
+        "inStock": true
+      },
+      {
+        "id": "choco-cream-biscuits-300g",
+        "label": "300 g",
+        "price": 122,
+        "mrp": 155,
+        "displayPrice": "₹122",
+        "displayOriginalPrice": "₹155",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹40.7/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Cacaoora",
+    "rating": {
+      "value": 4.1,
+      "count": 1508
+    }
+  },
+  {
+    "id": "tutti-fruit-cake",
+    "name": "Biskora Gobbles Fruity Fun Cake",
+    "images": [
+      "https://assets.zapna.app/products/tutti-fruit-cake.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "biscuits-cakes",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "tutti-fruit-cake-200g",
+        "label": "200 g",
+        "price": 46,
+        "mrp": 65,
+        "displayPrice": "₹46",
+        "displayOriginalPrice": "₹65",
+        "displayDiscount": "29% OFF",
+        "unitLabel": "₹23/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Biskora",
+    "rating": {
+      "value": 4.3,
+      "count": 8608
+    }
+  },
+  {
+    "id": "little-hearts-biscuits",
+    "name": "Biskora Little Hearts Classic",
+    "images": [
+      "https://assets.zapna.app/products/little-hearts-biscuits.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "biscuits-cakes",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "little-hearts-biscuits-79g",
+        "label": "79 g",
+        "price": 24,
+        "mrp": 30,
+        "displayPrice": "₹24",
+        "displayOriginalPrice": "₹30",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹30.4/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Biskora",
+    "rating": {
+      "value": 4,
+      "count": 4496
+    }
+  },
+  {
+    "id": "elaichi-soan-papdi",
+    "name": "Snackora Nagpur Elaichi Soan Papdi",
+    "images": [
+      "https://assets.zapna.app/products/elaichi-soan-papdi.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "sweet-corner",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "elaichi-soan-papdi-250g",
+        "label": "250 g",
+        "price": 89,
+        "mrp": 120,
+        "displayPrice": "₹89",
+        "displayOriginalPrice": "₹120",
+        "displayDiscount": "26% OFF",
+        "unitLabel": "₹35.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Snackora",
+    "rating": {
+      "value": 4.5,
+      "count": 5280
+    }
+  },
+  {
+    "id": "gulab-jamun-tin",
+    "name": "Snackora Gulab Jamun Tin",
+    "images": [
+      "https://assets.zapna.app/products/gulab-jamun-tin.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "sweet-corner",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "gulab-jamun-tin-1kg",
+        "label": "1 kg",
+        "price": 129,
+        "mrp": 165,
+        "displayPrice": "₹129",
+        "displayOriginalPrice": "₹165",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹129/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Snackora",
+    "rating": {
+      "value": 4.6,
+      "count": 8924
+    }
+  },
+  {
+    "id": "kaju-katli-box",
+    "name": "Snackora Kaju Katli Box",
+    "images": [
+      "https://assets.zapna.app/products/kaju-katli-box.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "sweet-corner",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "kaju-katli-box-250g",
+        "label": "250 g",
+        "price": 225,
+        "mrp": 280,
+        "displayPrice": "₹225",
+        "displayOriginalPrice": "₹280",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹90/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Snackora",
+    "rating": {
+      "value": 3.8,
+      "count": 10110
+    }
+  },
+  {
+    "id": "strawberry-ice-cream",
+    "name": "Dairora Strawberry Ice Cream Tub",
+    "images": [
+      "https://assets.zapna.app/products/strawberry-ice-cream.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "strawberry-ice-cream-100ml",
+        "label": "100 ml",
+        "price": 38,
+        "mrp": 45,
+        "displayPrice": "₹38",
+        "displayOriginalPrice": "₹45",
+        "displayDiscount": "16% OFF",
+        "unitLabel": "₹38/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.7,
+      "count": 1508
+    }
+  },
+  {
+    "id": "curd",
+    "name": "Dairora Classic Curd",
+    "images": [
+      "https://assets.zapna.app/products/curd.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "curd-500g",
+        "label": "500 g",
+        "price": 35,
+        "mrp": 42,
+        "displayPrice": "₹35",
+        "displayOriginalPrice": "₹42",
+        "displayDiscount": "17% OFF",
+        "unitLabel": "₹7/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 3.9,
+      "count": 890
+    }
+  },
+  {
+    "id": "eggs",
+    "name": "Nutri Eggs 6 Pack",
+    "images": [
+      "https://assets.zapna.app/products/eggs.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "eggs-6pc",
+        "label": "6 pc",
+        "price": 54,
+        "mrp": 60,
+        "displayPrice": "₹54",
+        "displayOriginalPrice": "₹60",
+        "displayDiscount": "10% OFF",
+        "unitLabel": "₹9/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": false,
+    "brand": "Nutri Eggs",
+    "tagline": "Fresh table eggs packed for everyday breakfasts",
+    "rating": {
+      "value": 4.4,
+      "count": 214
+    },
+    "seller": {
+      "name": "Nexora Retail Pvt Ltd - Chungam",
+      "fssai": "10125064000319"
+    },
+    "highlights": [
+      {
+        "label": "Pack Size",
+        "value": "6 pieces"
+      },
+      {
+        "label": "Country of Origin",
+        "value": "India"
+      },
+      {
+        "label": "Storage",
+        "value": "Keep refrigerated"
+      }
+    ],
+    "returnsPolicy": "No return or exchange on perishable items. Report quality issues within 24 hours for a refund."
+  },
+  {
+    "id": "brown-eggs-6-pack",
+    "name": "Eggora Brown Eggs 6 Pack",
+    "images": [
+      "https://assets.zapna.app/products/brown-eggs-6-pack.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "brown-eggs-6-pack-6pc",
+        "label": "6 pieces",
+        "price": 66,
+        "mrp": 78,
+        "displayPrice": "₹66",
+        "displayOriginalPrice": "₹78",
+        "displayDiscount": "15% OFF",
+        "unitLabel": "₹11/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": false,
+    "brand": "Eggora",
+    "rating": {
+      "value": 4.1,
+      "count": 80
+    }
+  },
+  {
+    "id": "country-eggs-6-pack",
+    "name": "Eggora Country Eggs 6 Pack",
+    "images": [
+      "https://assets.zapna.app/products/country-eggs-6-pack.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "country-eggs-6-pack-6pc",
+        "label": "6 pieces",
+        "price": 84,
+        "mrp": 110,
+        "displayPrice": "₹84",
+        "displayOriginalPrice": "₹110",
+        "displayDiscount": "24% OFF",
+        "unitLabel": "₹14/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": false,
+    "brand": "Eggora",
+    "rating": {
+      "value": 4.7,
+      "count": 4606
+    }
+  },
+  {
+    "id": "fresh-malai-paneer",
+    "name": "Dairora Fresh Paneer",
+    "images": [
+      "https://assets.zapna.app/products/fresh-malai-paneer.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "fresh-malai-paneer-200g",
+        "label": "200 g",
+        "price": 82,
+        "mrp": 105,
+        "displayPrice": "₹82",
+        "displayOriginalPrice": "₹105",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹41/100 g",
+        "inStock": true
+      },
+      {
+        "id": "fresh-malai-paneer-400g",
+        "label": "400 g",
+        "price": 158,
+        "mrp": 200,
+        "displayPrice": "₹158",
+        "displayOriginalPrice": "₹200",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹39.5/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.2,
+      "count": 2204
+    }
+  },
+  {
+    "id": "greek-style-thick-curd",
+    "name": "Dairora Greek Style Thick Curd",
+    "images": [
+      "https://assets.zapna.app/products/greek-style-thick-curd.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "greek-style-thick-curd-400g",
+        "label": "400 g",
+        "price": 58,
+        "mrp": 72,
+        "displayPrice": "₹58",
+        "displayOriginalPrice": "₹72",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹14.5/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.4,
+      "count": 20372
+    }
+  },
+  {
+    "id": "toned-milk-pouch",
+    "name": "Dairora Toned Milk",
+    "images": [
+      "https://assets.zapna.app/products/toned-milk-pouch.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "toned-milk-pouch-500ml",
+        "label": "500 ml",
+        "price": 27,
+        "mrp": 32,
+        "displayPrice": "₹27",
+        "displayOriginalPrice": "₹32",
+        "displayDiscount": "16% OFF",
+        "unitLabel": "₹54/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.1,
+      "count": 4678
+    }
+  },
+  {
+    "id": "full-cream-milk",
+    "name": "Dairora Gold Full Cream Milk",
+    "images": [
+      "https://assets.zapna.app/products/full-cream-milk.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "full-cream-milk-1l",
+        "label": "1 litre",
+        "price": 68,
+        "mrp": 78,
+        "displayPrice": "₹68",
+        "displayOriginalPrice": "₹78",
+        "displayDiscount": "13% OFF",
+        "unitLabel": "₹68/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.5,
+      "count": 10713
+    }
+  },
+  {
+    "id": "slim-curd",
+    "name": "Dairora Slim Curd",
+    "images": [
+      "https://assets.zapna.app/products/slim-curd.jpg"
+    ],
+    "categoryId": "fresh-items",
+    "subcategoryId": "dairy-bread-eggs",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "slim-curd-500g",
+        "label": "500 g",
+        "price": 40,
+        "mrp": 40,
+        "displayPrice": "₹40",
+        "unitLabel": "₹8/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 3.9,
+      "count": 6368
+    }
+  },
+  {
+    "id": "family-vanilla-tub",
+    "name": "Dairora Vanilla Magic Family Pack",
+    "images": [
+      "https://assets.zapna.app/products/family-vanilla-tub.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "family-vanilla-tub-500ml",
+        "label": "500 ml",
+        "price": 149,
+        "mrp": 199,
+        "displayPrice": "₹149",
+        "displayOriginalPrice": "₹199",
+        "displayDiscount": "25% OFF",
+        "unitLabel": "₹29.8/100 ml",
+        "inStock": true
+      },
+      {
+        "id": "family-vanilla-tub-1l",
+        "label": "1 litre",
+        "price": 269,
+        "mrp": 349,
+        "displayPrice": "₹269",
+        "displayOriginalPrice": "₹349",
+        "displayDiscount": "23% OFF",
+        "unitLabel": "₹269/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.1,
+      "count": 5750
+    }
+  },
+  {
+    "id": "choco-fudge-tub",
+    "name": "Chillora Choco Fudge Tub",
+    "images": [
+      "https://assets.zapna.app/products/choco-fudge-tub.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "choco-fudge-tub-500ml",
+        "label": "500 ml",
+        "price": 169,
+        "mrp": 220,
+        "displayPrice": "₹169",
+        "displayOriginalPrice": "₹220",
+        "displayDiscount": "23% OFF",
+        "unitLabel": "₹33.8/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Chillora",
+    "rating": {
+      "value": 4.7,
+      "count": 10880
+    }
+  },
+  {
+    "id": "mango-kulfi",
+    "name": "Dairora Mango Kulfi",
+    "images": [
+      "https://assets.zapna.app/products/mango-kulfi.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "mango-kulfi-4pc",
+        "label": "4 pieces",
+        "price": 92,
+        "mrp": 115,
+        "displayPrice": "₹92",
+        "displayOriginalPrice": "₹115",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹23/piece",
+        "inStock": true
+      },
+      {
+        "id": "mango-kulfi-8pc",
+        "label": "8 pieces",
+        "price": 176,
+        "mrp": 220,
+        "displayPrice": "₹176",
+        "displayOriginalPrice": "₹220",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹22/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.3,
+      "count": 17302
+    }
+  },
+  {
+    "id": "malai-kulfi",
+    "name": "Dairora Malai Kulfi",
+    "images": [
+      "https://assets.zapna.app/products/malai-kulfi.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "malai-kulfi-4pc",
+        "label": "4 pieces",
+        "price": 100,
+        "mrp": 125,
+        "displayPrice": "₹100",
+        "displayOriginalPrice": "₹125",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹25/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 4.1,
+      "count": 248
+    }
+  },
+  {
+    "id": "almond-cone",
+    "name": "Chillora Cornetto Almond Cone",
+    "images": [
+      "https://assets.zapna.app/products/almond-cone.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "almond-cone-1pc",
+        "label": "1 piece",
+        "price": 54,
+        "mrp": 65,
+        "displayPrice": "₹54",
+        "displayOriginalPrice": "₹65",
+        "displayDiscount": "17% OFF",
+        "unitLabel": "₹54/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Chillora",
+    "rating": {
+      "value": 3.8,
+      "count": 575
+    }
+  },
+  {
+    "id": "orange-sorbet",
+    "name": "Chillora Orange Sorbet Tub",
+    "images": [
+      "https://assets.zapna.app/products/orange-sorbet.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "orange-sorbet-500ml",
+        "label": "500 ml",
+        "price": 159,
+        "mrp": 199,
+        "displayPrice": "₹159",
+        "displayOriginalPrice": "₹199",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹31.8/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Chillora",
+    "rating": {
+      "value": 4.7,
+      "count": 13691
+    }
+  },
+  {
+    "id": "pista-stick",
+    "name": "Dairora Pista Stick",
+    "images": [
+      "https://assets.zapna.app/products/pista-stick.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "pista-stick-6pc",
+        "label": "6 pieces",
+        "price": 132,
+        "mrp": 165,
+        "displayPrice": "₹132",
+        "displayOriginalPrice": "₹165",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹22/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Dairora",
+    "rating": {
+      "value": 3.9,
+      "count": 2330
+    }
+  },
+  {
+    "id": "butterscotch-cup",
+    "name": "Chillora Butterscotch Cup",
+    "images": [
+      "https://assets.zapna.app/products/butterscotch-cup.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "ice-creams-frozen-desserts",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "butterscotch-cup-100ml",
+        "label": "100 ml",
+        "price": 36,
+        "mrp": 45,
+        "displayPrice": "₹36",
+        "displayOriginalPrice": "₹45",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹36/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Chillora",
+    "rating": {
+      "value": 4,
+      "count": 332
+    }
+  },
+  {
+    "id": "hy-french-fries",
+    "name": "Frostora French Fries",
+    "images": [
+      "https://assets.zapna.app/products/hy-french-fries.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "hy-french-fries-425g",
+        "label": "425 g",
+        "price": 106,
+        "mrp": 125,
+        "displayPrice": "₹106",
+        "displayOriginalPrice": "₹125",
+        "displayDiscount": "15% OFF",
+        "unitLabel": "₹24.9/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Frostora",
+    "rating": {
+      "value": 4.3,
+      "count": 17072
+    }
+  },
+  {
+    "id": "mini-punjabi-samosa",
+    "name": "Suvida Mini Punjabi Samosa (No Palm Oil) | Ready To Cook",
+    "images": [
+      "https://assets.zapna.app/products/mini-punjabi-samosa.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "mini-punjabi-samosa-240g",
+        "label": "240 g",
+        "price": 109,
+        "mrp": 149,
+        "displayPrice": "₹109",
+        "displayOriginalPrice": "₹149",
+        "displayDiscount": "27% OFF",
+        "unitLabel": "₹45.4/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Suvida",
+    "rating": {
+      "value": 4.5,
+      "count": 12012
+    }
+  },
+  {
+    "id": "chilli-cheesy-nuggets",
+    "name": "Crispello Chilli Cheesy Nuggets",
+    "images": [
+      "https://assets.zapna.app/products/chilli-cheesy-nuggets.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "chilli-cheesy-nuggets-250g",
+        "label": "250 g",
+        "price": 132,
+        "mrp": 165,
+        "displayPrice": "₹132",
+        "displayOriginalPrice": "₹165",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹52.8/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Crispello",
+    "rating": {
+      "value": 3.8,
+      "count": 1970
+    }
+  },
+  {
+    "id": "family-french-fries",
+    "name": "Crispello French Fries",
+    "images": [
+      "https://assets.zapna.app/products/family-french-fries.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "family-french-fries-750g",
+        "label": "750 g",
+        "price": 223,
+        "mrp": 223,
+        "displayPrice": "₹223",
+        "unitLabel": "₹29.7/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Crispello",
+    "rating": {
+      "value": 4.4,
+      "count": 6736
+    }
+  },
+  {
+    "id": "lebanese-falafel",
+    "name": "Suvida Lebanese Falafel (No Palm Oil & No Added Preservatives)",
+    "images": [
+      "https://assets.zapna.app/products/lebanese-falafel.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "lebanese-falafel-300g",
+        "label": "300 g",
+        "price": 109,
+        "mrp": 150,
+        "displayPrice": "₹109",
+        "displayOriginalPrice": "₹150",
+        "displayDiscount": "27% OFF",
+        "unitLabel": "₹36.3/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Suvida",
+    "rating": {
+      "value": 4.6,
+      "count": 2602
+    }
+  },
+  {
+    "id": "cheese-pizza-samosa",
+    "name": "Crispello Cheese Pizza Mini Samosa",
+    "images": [
+      "https://assets.zapna.app/products/cheese-pizza-samosa.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "cheese-pizza-samosa-240g",
+        "label": "240 g",
+        "price": 119,
+        "mrp": 155,
+        "displayPrice": "₹119",
+        "displayOriginalPrice": "₹155",
+        "displayDiscount": "23% OFF",
+        "unitLabel": "₹49.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Suvida",
+    "rating": {
+      "value": 4.4,
+      "count": 8507
+    }
+  },
+  {
+    "id": "potato-shots",
+    "name": "Chefkraft Chilli Garlic Potato Shots Nuggets, 52 Pieces",
+    "images": [
+      "https://assets.zapna.app/products/potato-shots.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "potato-shots-420g",
+        "label": "420 g",
+        "price": 109,
+        "mrp": 140,
+        "displayPrice": "₹109",
+        "displayOriginalPrice": "₹140",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹26/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Crispello",
+    "rating": {
+      "value": 4,
+      "count": 15090
+    }
+  },
+  {
+    "id": "veg-momos",
+    "name": "Steamora Classic Darjeeling Veg Momos, Fresh Veggies | No Preservatives",
+    "images": [
+      "https://assets.zapna.app/products/veg-momos.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "frozen-food",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "veg-momos-24pc",
+        "label": "24 Pieces",
+        "price": 243,
+        "mrp": 270,
+        "displayPrice": "₹243",
+        "displayOriginalPrice": "₹270",
+        "displayDiscount": "10% OFF",
+        "unitLabel": "₹10.1/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Steamora",
+    "rating": {
+      "value": 4.7,
+      "count": 7130
+    }
+  },
+  {
+    "id": "whole-wheat-atta",
+    "name": "Grainora Whole Wheat Atta",
+    "images": [
+      "https://assets.zapna.app/products/whole-wheat-atta.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "whole-wheat-atta-5kg",
+        "label": "5 kg",
+        "price": 255,
+        "mrp": 320,
+        "displayPrice": "₹255",
+        "displayOriginalPrice": "₹320",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹51/kg",
+        "inStock": true
+      },
+      {
+        "id": "whole-wheat-atta-10kg",
+        "label": "10 kg",
+        "price": 489,
+        "mrp": 610,
+        "displayPrice": "₹489",
+        "displayOriginalPrice": "₹610",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹48.9/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Grainora",
+    "rating": {
+      "value": 4.5,
+      "count": 2529
+    }
+  },
+  {
+    "id": "basmati-rice",
+    "name": "Ricora Classic Basmati Rice",
+    "images": [
+      "https://assets.zapna.app/products/basmati-rice.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "basmati-rice-1kg",
+        "label": "1 kg",
+        "price": 145,
+        "mrp": 180,
+        "displayPrice": "₹145",
+        "displayOriginalPrice": "₹180",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹145/kg",
+        "inStock": true
+      },
+      {
+        "id": "basmati-rice-5kg",
+        "label": "5 kg",
+        "price": 699,
+        "mrp": 860,
+        "displayPrice": "₹699",
+        "displayOriginalPrice": "₹860",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹139.8/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Ricora",
+    "rating": {
+      "value": 4.6,
+      "count": 5072
+    }
+  },
+  {
+    "id": "sona-masuri-rice",
+    "name": "Ricora Sona Masuri Rice",
+    "images": [
+      "https://assets.zapna.app/products/sona-masuri-rice.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "sona-masuri-rice-5kg",
+        "label": "5 kg",
+        "price": 379,
+        "mrp": 480,
+        "displayPrice": "₹379",
+        "displayOriginalPrice": "₹480",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹75.8/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Ricora",
+    "rating": {
+      "value": 4.4,
+      "count": 25952
+    }
+  },
+  {
+    "id": "toor-dal",
+    "name": "Pulseora Toor Dal",
+    "images": [
+      "https://assets.zapna.app/products/toor-dal.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "toor-dal-500g",
+        "label": "500 g",
+        "price": 89,
+        "mrp": 110,
+        "displayPrice": "₹89",
+        "displayOriginalPrice": "₹110",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹17.8/100 g",
+        "inStock": true
+      },
+      {
+        "id": "toor-dal-1kg",
+        "label": "1 kg",
+        "price": 169,
+        "mrp": 210,
+        "displayPrice": "₹169",
+        "displayOriginalPrice": "₹210",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹169/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Pulseora",
+    "rating": {
+      "value": 4.3,
+      "count": 7373
+    }
+  },
+  {
+    "id": "chana-dal",
+    "name": "Pulseora Chana Dal",
+    "images": [
+      "https://assets.zapna.app/products/chana-dal.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "chana-dal-500g",
+        "label": "500 g",
+        "price": 58,
+        "mrp": 72,
+        "displayPrice": "₹58",
+        "displayOriginalPrice": "₹72",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹11.6/100 g",
+        "inStock": true
+      },
+      {
+        "id": "chana-dal-1kg",
+        "label": "1 kg",
+        "price": 112,
+        "mrp": 140,
+        "displayPrice": "₹112",
+        "displayOriginalPrice": "₹140",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹112/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Pulseora",
+    "rating": {
+      "value": 4.2,
+      "count": 7836
+    }
+  },
+  {
+    "id": "moong-dal",
+    "name": "Pulseora Moong Dal",
+    "images": [
+      "https://assets.zapna.app/products/moong-dal.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "moong-dal-1kg",
+        "label": "1 kg",
+        "price": 149,
+        "mrp": 185,
+        "displayPrice": "₹149",
+        "displayOriginalPrice": "₹185",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹149/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Pulseora",
+    "rating": {
+      "value": 4.1,
+      "count": 1980
+    }
+  },
+  {
+    "id": "besan",
+    "name": "Pulseora Besan",
+    "images": [
+      "https://assets.zapna.app/products/besan.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "besan-500g",
+        "label": "500 g",
+        "price": 62,
+        "mrp": 78,
+        "displayPrice": "₹62",
+        "displayOriginalPrice": "₹78",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹12.4/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Pulseora",
+    "rating": {
+      "value": 4.4,
+      "count": 992
+    }
+  },
+  {
+    "id": "suji",
+    "name": "Grainora Roasted Rava Suji",
+    "images": [
+      "https://assets.zapna.app/products/suji.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "suji-500g",
+        "label": "500 g",
+        "price": 38,
+        "mrp": 48,
+        "displayPrice": "₹38",
+        "displayOriginalPrice": "₹48",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹7.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Grainora",
+    "rating": {
+      "value": 4.2,
+      "count": 6196
+    }
+  },
+  {
+    "id": "ragi-flour",
+    "name": "Earthora Organic Ragi Flour",
+    "images": [
+      "https://assets.zapna.app/products/ragi-flour.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "ragi-flour-1kg",
+        "label": "1 kg",
+        "price": 92,
+        "mrp": 115,
+        "displayPrice": "₹92",
+        "displayOriginalPrice": "₹115",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹92/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Earthora",
+    "rating": {
+      "value": 3.9,
+      "count": 2104
+    }
+  },
+  {
+    "id": "rajma",
+    "name": "Pulseora Kashmiri Rajma",
+    "images": [
+      "https://assets.zapna.app/products/rajma.jpg"
+    ],
+    "categoryId": "grocery-kitchen",
+    "subcategoryId": "atta-rice-dal",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "rajma-500g",
+        "label": "500 g",
+        "price": 118,
+        "mrp": 145,
+        "displayPrice": "₹118",
+        "displayOriginalPrice": "₹145",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹23.6/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Pulseora",
+    "rating": {
+      "value": 3.8,
+      "count": 25460
+    }
+  },
+  {
+    "id": "face-wash",
+    "name": "Herbora Purifying Neem Face Wash",
+    "images": [
+      "https://assets.zapna.app/products/face-wash.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "skincare",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "face-wash-100ml",
+        "label": "100 ml",
+        "price": 119,
+        "mrp": 150,
+        "displayPrice": "₹119",
+        "displayOriginalPrice": "₹150",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹119/100 ml",
+        "inStock": true
+      },
+      {
+        "id": "face-wash-200ml",
+        "label": "200 ml",
+        "price": 219,
+        "mrp": 275,
+        "displayPrice": "₹219",
+        "displayOriginalPrice": "₹275",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹109.5/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Herbora",
+    "rating": {
+      "value": 4,
+      "count": 4906
+    }
+  },
+  {
+    "id": "aloe-moisturizer",
+    "name": "Glowora Aloe Hydration Moisturizer",
+    "images": [
+      "https://assets.zapna.app/products/aloe-moisturizer.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "skincare",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "aloe-moisturizer-100g",
+        "label": "100 g",
+        "price": 149,
+        "mrp": 190,
+        "displayPrice": "₹149",
+        "displayOriginalPrice": "₹190",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹149/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Glowora",
+    "rating": {
+      "value": 4.4,
+      "count": 1994
+    }
+  },
+  {
+    "id": "shampoo",
+    "name": "Silkora Strong & Long Shampoo",
+    "images": [
+      "https://assets.zapna.app/products/shampoo.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "hair-care",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "shampoo-180ml",
+        "label": "180 ml",
+        "price": 126,
+        "mrp": 160,
+        "displayPrice": "₹126",
+        "displayOriginalPrice": "₹160",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹70/100 ml",
+        "inStock": true
+      },
+      {
+        "id": "shampoo-340ml",
+        "label": "340 ml",
+        "price": 238,
+        "mrp": 299,
+        "displayPrice": "₹238",
+        "displayOriginalPrice": "₹299",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹70/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Silkora",
+    "rating": {
+      "value": 4.2,
+      "count": 1376
+    }
+  },
+  {
+    "id": "hair-oil",
+    "name": "Herbora Amla Hair Oil",
+    "images": [
+      "https://assets.zapna.app/products/hair-oil.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "hair-care",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "hair-oil-200ml",
+        "label": "200 ml",
+        "price": 98,
+        "mrp": 125,
+        "displayPrice": "₹98",
+        "displayOriginalPrice": "₹125",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹49/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Herbora",
+    "rating": {
+      "value": 4.4,
+      "count": 3023
+    }
+  },
+  {
+    "id": "toothpaste",
+    "name": "Smilemint MaxFresh Toothpaste",
+    "images": [
+      "https://assets.zapna.app/products/toothpaste.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "health-pharma",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "toothpaste-100g",
+        "label": "100 g",
+        "price": 72,
+        "mrp": 90,
+        "displayPrice": "₹72",
+        "displayOriginalPrice": "₹90",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹72/100 g",
+        "inStock": true
+      },
+      {
+        "id": "toothpaste-200g",
+        "label": "200 g",
+        "price": 136,
+        "mrp": 170,
+        "displayPrice": "₹136",
+        "displayOriginalPrice": "₹170",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹68/100 g",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Smilemint",
+    "rating": {
+      "value": 4.6,
+      "count": 14854
+    }
+  },
+  {
+    "id": "toothbrush",
+    "name": "Smilemint Pro-Health Soft Toothbrush",
+    "images": [
+      "https://assets.zapna.app/products/toothbrush.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "health-pharma",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "toothbrush-2pc",
+        "label": "2 pieces",
+        "price": 79,
+        "mrp": 99,
+        "displayPrice": "₹79",
+        "displayOriginalPrice": "₹99",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹39.5/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Smilemint",
+    "rating": {
+      "value": 3.9,
+      "count": 9998
+    }
+  },
+  {
+    "id": "body-wash",
+    "name": "Bathora Sandalwood Body Wash",
+    "images": [
+      "https://assets.zapna.app/products/body-wash.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "bath-body",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "body-wash-250ml",
+        "label": "250 ml",
+        "price": 165,
+        "mrp": 210,
+        "displayPrice": "₹165",
+        "displayOriginalPrice": "₹210",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹66/100 ml",
+        "inStock": true
+      },
+      {
+        "id": "body-wash-500ml",
+        "label": "500 ml",
+        "price": 315,
+        "mrp": 399,
+        "displayPrice": "₹315",
+        "displayOriginalPrice": "₹399",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹63/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Bathora",
+    "rating": {
+      "value": 4.1,
+      "count": 836
+    }
+  },
+  {
+    "id": "bath-soap",
+    "name": "Bathora Sandal & Turmeric Soap",
+    "images": [
+      "https://assets.zapna.app/products/bath-soap.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "bath-body",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "bath-soap-4pc",
+        "label": "4 pieces",
+        "price": 116,
+        "mrp": 145,
+        "displayPrice": "₹116",
+        "displayOriginalPrice": "₹145",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹29/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Bathora",
+    "rating": {
+      "value": 4.4,
+      "count": 5852
+    }
+  },
+  {
+    "id": "sanitary-pads",
+    "name": "Comforta Ultra Clean Sanitary Pads",
+    "images": [
+      "https://assets.zapna.app/products/sanitary-pads.jpg"
+    ],
+    "categoryId": "beauty-wellness",
+    "subcategoryId": "feminine-hygiene",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "sanitary-pads-15pc",
+        "label": "15 pieces",
+        "price": 119,
+        "mrp": 149,
+        "displayPrice": "₹119",
+        "displayOriginalPrice": "₹149",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹7.9/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Comforta",
+    "rating": {
+      "value": 4.5,
+      "count": 80
+    }
+  },
+  {
+    "id": "floor-cleaner",
+    "name": "Cleanora Citrus Floor Cleaner",
+    "images": [
+      "https://assets.zapna.app/products/floor-cleaner.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "floor-cleaner-1l",
+        "label": "1 litre",
+        "price": 168,
+        "mrp": 210,
+        "displayPrice": "₹168",
+        "displayOriginalPrice": "₹210",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹168/litre",
+        "inStock": true
+      },
+      {
+        "id": "floor-cleaner-2l",
+        "label": "2 litre",
+        "price": 319,
+        "mrp": 399,
+        "displayPrice": "₹319",
+        "displayOriginalPrice": "₹399",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹159.5/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Cleanora",
+    "rating": {
+      "value": 4.4,
+      "count": 13926
+    }
+  },
+  {
+    "id": "dishwash-gel",
+    "name": "Cleanora Lemon Dishwash Gel",
+    "images": [
+      "https://assets.zapna.app/products/dishwash-gel.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "dishwash-gel-500ml",
+        "label": "500 ml",
+        "price": 98,
+        "mrp": 125,
+        "displayPrice": "₹98",
+        "displayOriginalPrice": "₹125",
+        "displayDiscount": "22% OFF",
+        "unitLabel": "₹19.6/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Cleanora",
+    "rating": {
+      "value": 4.7,
+      "count": 14729
+    }
+  },
+  {
+    "id": "toilet-cleaner",
+    "name": "Cleanora Power Plus Toilet Cleaner",
+    "images": [
+      "https://assets.zapna.app/products/toilet-cleaner.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "toilet-cleaner-500ml",
+        "label": "500 ml",
+        "price": 84,
+        "mrp": 105,
+        "displayPrice": "₹84",
+        "displayOriginalPrice": "₹105",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹16.8/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Cleanora",
+    "rating": {
+      "value": 3.9,
+      "count": 16900
+    }
+  },
+  {
+    "id": "steel-scrub-pads",
+    "name": "Scrubora Steel Scrub Pads",
+    "images": [
+      "https://assets.zapna.app/products/steel-scrub-pads.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "home-kitchen",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "steel-scrub-pads-3pc",
+        "label": "3 pieces",
+        "price": 45,
+        "mrp": 56,
+        "displayPrice": "₹45",
+        "displayOriginalPrice": "₹56",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹15/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Scrubora",
+    "rating": {
+      "value": 4.3,
+      "count": 2794
+    }
+  },
+  {
+    "id": "garbage-bags",
+    "name": "Tidyora Garbage Bags",
+    "images": [
+      "https://assets.zapna.app/products/garbage-bags.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "home-kitchen",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "garbage-bags-30pc",
+        "label": "30 pieces",
+        "price": 119,
+        "mrp": 150,
+        "displayPrice": "₹119",
+        "displayOriginalPrice": "₹150",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹4/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "brand": "Tidyora",
+    "rating": {
+      "value": 4.4,
+      "count": 8820
+    }
+  },
+  {
+    "id": "laundry-detergent",
+    "name": "Washora Fresh Laundry Detergent",
+    "images": [
+      "https://assets.zapna.app/products/laundry-detergent.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "laundry-detergent-1kg",
+        "label": "1 kg",
+        "price": 179,
+        "mrp": 225,
+        "displayPrice": "₹179",
+        "displayOriginalPrice": "₹225",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹179/kg",
+        "inStock": true
+      },
+      {
+        "id": "laundry-detergent-2kg",
+        "label": "2 kg",
+        "price": 340,
+        "mrp": 425,
+        "displayPrice": "₹340",
+        "displayOriginalPrice": "₹425",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹170/kg",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 3.9,
+      "count": 11955
+    }
+  },
+  {
+    "id": "fabric-conditioner",
+    "name": "Washora Lily Fabric Conditioner",
+    "images": [
+      "https://assets.zapna.app/products/fabric-conditioner.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "fabric-conditioner-860ml",
+        "label": "860 ml",
+        "price": 189,
+        "mrp": 239,
+        "displayPrice": "₹189",
+        "displayOriginalPrice": "₹239",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹22/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.7,
+      "count": 90
+    }
+  },
+  {
+    "id": "air-freshener",
+    "name": "Aromist Jasmine Air Freshener",
+    "images": [
+      "https://assets.zapna.app/products/air-freshener.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "cleaners-repellents",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "air-freshener-250ml",
+        "label": "250 ml",
+        "price": 139,
+        "mrp": 175,
+        "displayPrice": "₹139",
+        "displayOriginalPrice": "₹175",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹55.6/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 9230
+    }
+  },
+  {
+    "id": "agarbatti",
+    "name": "Aromist Sandal Agarbatti",
+    "images": [
+      "https://assets.zapna.app/products/agarbatti.jpg"
+    ],
+    "categoryId": "household-lifestyle",
+    "subcategoryId": "puja-store",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "agarbatti-80sticks",
+        "label": "80 sticks",
+        "price": 72,
+        "mrp": 90,
+        "displayPrice": "₹72",
+        "displayOriginalPrice": "₹90",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹0.9/piece",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 7301
+    }
+  },
+  {
+    "id": "orange-juice",
+    "name": "Juicora Orange Juice",
+    "images": [
+      "https://assets.zapna.app/products/orange-juice.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "orange-juice-1l",
+        "label": "1 litre",
+        "price": 112,
+        "mrp": 140,
+        "displayPrice": "₹112",
+        "displayOriginalPrice": "₹140",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹112/litre",
+        "inStock": true
+      },
+      {
+        "id": "orange-juice-2x1l",
+        "label": "2 x 1 litre",
+        "price": 216,
+        "mrp": 270,
+        "displayPrice": "₹216",
+        "displayOriginalPrice": "₹270",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹108/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4,
+      "count": 3260
+    }
+  },
+  {
+    "id": "mango-juice",
+    "name": "Juicora Mango Juice",
+    "images": [
+      "https://assets.zapna.app/products/mango-juice.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "mango-juice-1l",
+        "label": "1 litre",
+        "price": 104,
+        "mrp": 130,
+        "displayPrice": "₹104",
+        "displayOriginalPrice": "₹130",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹104/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 5372
+    }
+  },
+  {
+    "id": "lime-soda",
+    "name": "Fizzora Lime Soda",
+    "images": [
+      "https://assets.zapna.app/products/lime-soda.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "lime-soda-750ml",
+        "label": "750 ml",
+        "price": 54,
+        "mrp": 68,
+        "displayPrice": "₹54",
+        "displayOriginalPrice": "₹68",
+        "displayDiscount": "21% OFF",
+        "unitLabel": "₹7.2/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4,
+      "count": 9071
+    }
+  },
+  {
+    "id": "orange-soda",
+    "name": "Fizzora Orange Soda",
+    "images": [
+      "https://assets.zapna.app/products/orange-soda.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "orange-soda-750ml",
+        "label": "750 ml",
+        "price": 56,
+        "mrp": 70,
+        "displayPrice": "₹56",
+        "displayOriginalPrice": "₹70",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹7.5/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 3.9,
+      "count": 6659
+    }
+  },
+  {
+    "id": "sparkling-water",
+    "name": "Aquiva Sparkling Water",
+    "images": [
+      "https://assets.zapna.app/products/sparkling-water.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "sparkling-water-500ml",
+        "label": "500 ml",
+        "price": 36,
+        "mrp": 45,
+        "displayPrice": "₹36",
+        "displayOriginalPrice": "₹45",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹7.2/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 4358
+    }
+  },
+  {
+    "id": "mineral-water",
+    "name": "Aquiva Mineral Water",
+    "images": [
+      "https://assets.zapna.app/products/mineral-water.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "mineral-water-1l",
+        "label": "1 litre",
+        "price": 18,
+        "mrp": 22,
+        "displayPrice": "₹18",
+        "displayOriginalPrice": "₹22",
+        "displayDiscount": "18% OFF",
+        "unitLabel": "₹18/litre",
+        "inStock": true
+      },
+      {
+        "id": "mineral-water-2l",
+        "label": "2 litre",
+        "price": 32,
+        "mrp": 40,
+        "displayPrice": "₹32",
+        "displayOriginalPrice": "₹40",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹16/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.1,
+      "count": 10877
+    }
+  },
+  {
+    "id": "energy-drink",
+    "name": "Voltora Berry Energy Drink",
+    "images": [
+      "https://assets.zapna.app/products/energy-drink.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "energy-drink-250ml",
+        "label": "250 ml",
+        "price": 80,
+        "mrp": 99,
+        "displayPrice": "₹80",
+        "displayOriginalPrice": "₹99",
+        "displayDiscount": "19% OFF",
+        "unitLabel": "₹32/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.6,
+      "count": 5567
+    }
+  },
+  {
+    "id": "coconut-water",
+    "name": "Nutriqua Tender Coconut Water",
+    "images": [
+      "https://assets.zapna.app/products/coconut-water.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "coconut-water-200ml",
+        "label": "200 ml",
+        "price": 36,
+        "mrp": 45,
+        "displayPrice": "₹36",
+        "displayOriginalPrice": "₹45",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹18/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 3.8,
+      "count": 10256
+    }
+  },
+  {
+    "id": "apple-juice",
+    "name": "Juicora Apple Juice",
+    "images": [
+      "https://assets.zapna.app/products/apple-juice.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "apple-juice-1l",
+        "label": "1 litre",
+        "price": 120,
+        "mrp": 150,
+        "displayPrice": "₹120",
+        "displayOriginalPrice": "₹150",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹120/litre",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.2,
+      "count": 660
+    }
+  },
+  {
+    "id": "masala-soda",
+    "name": "Fizzora Masala Soda",
+    "images": [
+      "https://assets.zapna.app/products/masala-soda.jpg"
+    ],
+    "categoryId": "snacks-drinks",
+    "subcategoryId": "cold-drinks-juices",
+    "etaMins": 15,
+    "variants": [
+      {
+        "id": "masala-soda-750ml",
+        "label": "750 ml",
+        "price": 60,
+        "mrp": 75,
+        "displayPrice": "₹60",
+        "displayOriginalPrice": "₹75",
+        "displayDiscount": "20% OFF",
+        "unitLabel": "₹8/100 ml",
+        "inStock": true
+      }
+    ],
+    "isVeg": true,
+    "rating": {
+      "value": 4.4,
+      "count": 3248
+    }
+  }
+]

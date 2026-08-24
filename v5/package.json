@@ -1,0 +1,16 @@
+{
+  "name": "@zapna/v5",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @zapna/v5-api dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @zapna/v5-api test",
+    "check": "pnpm typecheck && pnpm test"
+  }
+}
