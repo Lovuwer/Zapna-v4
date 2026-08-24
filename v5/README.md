@@ -2,7 +2,7 @@
 
 Zapna v5 is an isolated TypeScript reboot focused on proving the supermarket commerce loop with the least architecture necessary.
 
-v4 is intentionally left untouched. This directory clones only product code that has already earned its keep and ports backend behavior vertically rather than translating Go line-for-line.
+v4 is intentionally left untouched. This directory copies only product code that is useful as migration source material and ports backend behavior vertically rather than translating Go line-for-line.
 
 ## What is cloned in the foundation
 
@@ -10,6 +10,8 @@ v4 is intentionally left untouched. This directory clones only product code that
 - `apps/operator-dashboard` — existing Next.js operator experience.
 - `packages/api-client-ts` — existing frontend integration knowledge and generated contract types.
 - `packages/tsconfig` — shared TypeScript configuration required by the cloned packages.
+
+These cloned trees are **migration source snapshots**, not blanket architectural approvals. They still contain v4-specific assumptions and dormant paths such as production auth/configuration. A copied path becomes part of the v5 design only when its vertical slice deliberately keeps or rewrites it. Until then, v5 must not add infrastructure merely to satisfy those legacy assumptions.
 
 Everything else remains in v4 until a vertical slice proves it is required.
 
