@@ -394,15 +394,6 @@ function filterProducts(
   });
 }
 
-function sendScopeError(
-  reply: Parameters<Parameters<FastifyInstance["get"]>[1]>[1],
-  scope: Extract<CatalogScopeResolution, { ok: false }>,
-) {
-  return reply.code(scope.status).send({
-    error: { code: scope.code, detail: scope.detail },
-  });
-}
-
 export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: CatalogListQuery }>(
     "/v1/catalog/products",
