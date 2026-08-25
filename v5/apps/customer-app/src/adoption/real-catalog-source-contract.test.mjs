@@ -26,14 +26,19 @@ test('temporary native Product client bridge expires when generated contract cat
     readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8'),
   ]);
 
+  const generatedHasProductCollection = generated.includes('/v1/catalog/products');
+  const generatedHasProductDetail = generated.includes('/v1/catalog/products/{product_id}');
   const generatedContractCaughtUp =
-    generated.includes('/v1/catalog/products') &&
-    generated.includes('/v1/catalog/products/{product_id}');
+    generatedHasProductCollection && generatedHasProductDetail;
 
-  if (generatedContractCaughtUp) {
-    assert.doesNotMatch(catalog, /as unknown as NativeProductCatalogClient/);
-    assert.doesNotMatch(catalog, /nativeProductCatalogClient/);
+  if (!generatedContractCaughtUp) {
+    assert.match(catalog, /as unknown as NativeProductCatalogClient/);
+    assert.match(catalog, /nativeProductCatalogClient/);
+    return;
   }
+
+  assert.doesNotMatch(catalog, /as unknown as NativeProductCatalogClient/);
+  assert.doesNotMatch(catalog, /nativeProductCatalogClient/);
 });
 
 test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {
