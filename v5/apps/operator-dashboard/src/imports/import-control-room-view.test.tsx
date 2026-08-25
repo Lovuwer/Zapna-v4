@@ -15,7 +15,7 @@ describe("import control room view", () => {
 
   it("golden 01 detects a clean CSV table before upload", async () => {
     const intents: unknown[] = [];
-    render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
 
     const file = new File([
       "SKU,Title,Price,Specifications\n",
@@ -23,11 +23,11 @@ describe("import control room view", () => {
       "GRILL-002,Family Gas Grill,18999,4 burner\n"
     ], "golden-01.csv", { type: "text/csv" });
 
-    fireEvent.change(screen.getByLabelText("Choose file"), { target: { files: [file] } });
+    fireEvent.change(view.getByLabelText("Choose file"), { target: { files: [file] } });
 
-    expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
-    expect(screen.getByText("Header row 1")).toBeTruthy();
-    expect(screen.getByText("Data rows 2–3")).toBeTruthy();
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Header row 1")).toBeTruthy();
+    expect(view.getByText("Data rows 2–3")).toBeTruthy();
     expect(intents).toEqual([]);
   });
 
