@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
 
@@ -11,6 +11,24 @@ describe("import control room view", () => {
     expect(screen.getByRole("heading", { name: "Start with a supplier sheet" })).toBeTruthy();
     expect(screen.getByText("No local state has been inferred.")).toBeTruthy();
     expect(screen.getByRole("list", { name: "Import run progress" }).getAttribute("tabindex")).toBe("0");
+  });
+
+  it("golden 01 detects a clean CSV table before upload", async () => {
+    const intents: unknown[] = [];
+    render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+
+    const file = new File([
+      "SKU,Title,Price,Specifications\n",
+      "GRILL-001,Compact Gas Grill,12999,2 burner\n",
+      "GRILL-002,Family Gas Grill,18999,4 burner\n"
+    ], "golden-01.csv", { type: "text/csv" });
+
+    fireEvent.change(screen.getByLabelText("Choose file"), { target: { files: [file] } });
+
+    expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(screen.getByText("Header row 1")).toBeTruthy();
+    expect(screen.getByText("Data rows 2–3")).toBeTruthy();
+    expect(intents).toEqual([]);
   });
 
   it("renders repair state without revealing raw evidence", () => {
@@ -32,7 +50,7 @@ function model(projection: ImportControlRoomProjection) {
     storeLabel: "store",
     outletLabel: "outlet",
     deviceEpoch: "device",
-    actions: [],
+    actions: ["upload"] as const,
     busy: false
   };
 }
