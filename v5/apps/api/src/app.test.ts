@@ -52,6 +52,24 @@ test("customer catalog requires a server-recognized store and outlet scope", asy
     });
     assert.equal(unknown.statusCode, 404);
     assert.equal(unknown.json().error.code, "catalog_scope_not_found");
+
+    const detailWithoutScope = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products/product%3Acoca-cola-original",
+    });
+    assert.equal(detailWithoutScope.statusCode, 400);
+    assert.equal(detailWithoutScope.json().error.code, "catalog_scope_required");
+
+    const detailWithUnknownScope = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products/product%3Acoca-cola-original",
+      headers: {
+        "x-zapna-store-id": "store:not-pilot",
+        "x-zapna-outlet-id": "outlet:pilot",
+      },
+    });
+    assert.equal(detailWithUnknownScope.statusCode, 404);
+    assert.equal(detailWithUnknownScope.json().error.code, "catalog_scope_not_found");
   });
 });
 
