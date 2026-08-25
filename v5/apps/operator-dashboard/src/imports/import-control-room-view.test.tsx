@@ -22,8 +22,10 @@ describe("import control room view", () => {
       "GRILL-001,Compact Gas Grill,12999,2 burner\n",
       "GRILL-002,Family Gas Grill,18999,4 burner\n"
     ], "golden-01.csv", { type: "text/csv" });
+    const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
 
-    fireEvent.change(view.getByLabelText("Choose file"), { target: { files: [file] } });
+    fireEvent.change(fileInput!, { target: { files: [file] } });
 
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
