@@ -3,40 +3,69 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const repositoryRoot = join(import.meta.dirname, "../../../..");
+const v5Root = join(import.meta.dirname, "../../../..");
+const repositoryRoot = join(v5Root, "..");
 
-test("customer app uses development metadata and native secure randomness in Expo Go", async () => {
-  const appRoot = join(repositoryRoot, "apps", "customer-app");
-  const [config, metadata, phoneCode, phoneScreen] = await Promise.all([
-    readFile(join(appRoot, "app.config.ts"), "utf8"),
-    readFile(join(appRoot, "src/app-metadata.ts"), "utf8"),
-    readFile(join(appRoot, "src/auth/customer-phone-code.ts"), "utf8"),
-    readFile(join(appRoot, "app/onboarding/phone.tsx"), "utf8"),
-  ]);
+const mobileSurfaces = [
+  {
+    actor: "customer",
+    appRoot: join(v5Root, "apps", "customer-app"),
+    phoneCode: "customer-phone-code.ts",
+  },
+  // Picker and rider have not moved into v5 yet. Keep their existing mobile safety contracts
+  // under the v5 adoption gate until those surfaces are migrated instead of silently dropping
+  // coverage while the reboot is incomplete.
+  {
+    actor: "picker",
+    appRoot: join(repositoryRoot, "apps", "picker-app"),
+    phoneCode: "picker-phone-code.ts",
+  },
+  {
+    actor: "rider",
+    appRoot: join(repositoryRoot, "apps", "rider-app"),
+    phoneCode: "rider-phone-code.ts",
+  },
+];
 
-  assert.match(config, /EAS_BUILD_PROFILE \?\? "development"/);
-  assert.match(
-    metadata,
-    /const runningInExpoGo = Constants\.executionEnvironment === ExecutionEnvironment\.StoreClient/
-  );
-  assert.match(
-    metadata,
-    /runtime: runningInExpoGo\s*\?\s*null\s*:\s*mobileNativeRuntimeMetadataFromExpoModules/
-  );
-  assert.match(metadata, /requireComplete: true/);
-  assert.match(phoneCode, /import \* as ExpoCrypto from ['"]expo-crypto['"]/);
-  assert.match(phoneCode, /randomUUID: secureRandomUUID/);
-  assert.match(phoneCode, /randomBytes: secureRandomBytes/);
-  assert.match(phoneCode, /ExpoCrypto\.getRandomValues\(new Uint8Array\(size\)\)/);
-  assert.match(
-    phoneScreen,
-    /\{sendError \? \(\s*<Text[\s\S]*testID=\{sendErrorCode \? `golden-customer-send-error-\$\{sendErrorCode\}` : undefined\}/,
-  );
+test("mobile apps keep Expo Go metadata and native secure-randomness coverage", async () => {
+  for (const { actor, appRoot, phoneCode } of mobileSurfaces) {
+    const [config, metadata, authSource] = await Promise.all([
+      readFile(join(appRoot, "app.config.ts"), "utf8"),
+      readFile(join(appRoot, "src/app-metadata.ts"), "utf8"),
+      readFile(join(appRoot, "src/auth", phoneCode), "utf8"),
+    ]);
+
+    assert.match(config, /EAS_BUILD_PROFILE \?\? "development"/);
+    assert.match(
+      metadata,
+      /const runningInExpoGo = Constants\.executionEnvironment === ExecutionEnvironment\.StoreClient/,
+    );
+    assert.match(
+      metadata,
+      /runtime: runningInExpoGo\s*\?\s*null\s*:\s*mobileNativeRuntimeMetadataFromExpoModules/,
+    );
+    assert.match(metadata, /requireComplete: true/);
+    assert.match(authSource, /import \* as ExpoCrypto from ['"]expo-crypto['"]/);
+    assert.match(authSource, /randomUUID: secureRandomUUID/);
+    assert.match(authSource, /randomBytes: secureRandomBytes/);
+    assert.match(authSource, /ExpoCrypto\.getRandomValues\(new Uint8Array\(size\)\)/);
+
+    if (actor === "customer") {
+      const phoneScreen = await readFile(
+        join(appRoot, "app/onboarding/phone.tsx"),
+        "utf8",
+      );
+      assert.match(
+        phoneScreen,
+        /\{sendError \? \(\s*<Text[\s\S]*testID=\{sendErrorCode \? `golden-customer-send-error-\$\{sendErrorCode\}` : undefined\}/,
+      );
+    }
+  }
 });
 
 test("customer routes wait for the mobile API runtime and expose a bounded retry", async () => {
   const layout = await readFile(
-    join(repositoryRoot, "apps/customer-app/app/_layout.tsx"),
+    join(v5Root, "apps/customer-app/app/_layout.tsx"),
     "utf8",
   );
 
