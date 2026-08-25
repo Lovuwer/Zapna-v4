@@ -9,8 +9,8 @@ export type CornerBadgeVariant = 'bestseller' | 'chilled';
 /** Rating-count bar for the BESTSELLER pill (top ~14% of the baked catalog). */
 export const BESTSELLER_MIN_COUNT = 15000;
 
-/** Subcategories whose items ship refrigerated — they carry the CHILLED tag. */
-const CHILLED_SUBCATEGORIES = new Set([
+/** Taxonomy nodes whose items ship refrigerated — they carry the CHILLED tag. */
+const CHILLED_TAXONOMY_IDS = new Set([
   'cold-drinks-juices',
   'ice-creams-frozen-desserts',
   'dairy-bread-eggs',
@@ -23,7 +23,7 @@ export function isBestseller(product: Product): boolean {
 }
 
 export function isChilled(product: Product): boolean {
-  return CHILLED_SUBCATEGORIES.has(product.subcategoryId);
+  return CHILLED_TAXONOMY_IDS.has(product.subcategoryId ?? product.categoryId);
 }
 
 /** ~"12.3k" formatting for rating counts, as in the reference rating row. */
