@@ -53,6 +53,28 @@ describe("import control room view", () => {
     expect(intents).toEqual([]);
   });
 
+  it("golden 03 skips report and title rows before the detected header", async () => {
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
+    const file = new File([makeXlsx([{
+      name: "Stock Report",
+      rows: [
+        ["Kottayam Pilot Supermarket"],
+        ["Inventory closing balance report"],
+        ["Generated 25 August 2026"],
+        [],
+        ["Item Code", "Barcode", "Item Name", "MRP", "Selling Price", "Closing Stock", "Group"],
+        ["100482", "8901234567890", "Coca Cola 750ml", "45", "42", "14", "BEVERAGES"],
+        ["100483", "8901234567891", "Pepsi 1L", "80", "72", "32", "BEVERAGES"]
+      ]
+    }])], "03-junk-before-header.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+    chooseFile(view.container, file);
+
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Header row 5")).toBeTruthy();
+    expect(view.getByText("Data rows 6–7")).toBeTruthy();
+  });
+
   it("renders repair state without revealing raw evidence", () => {
     render(<ImportControlRoomView model={model({ kind: "repair_required", serverVersion: 4, importRunId: "run-123456789", applyLedgerId: "ledger-123456789", reasonCode: "apply_failed" })} onIntent={() => {}} />);
     expect(screen.getByRole("heading", { name: "Repair required" })).toBeTruthy();
@@ -84,7 +106,6 @@ function model(projection: ImportControlRoomProjection) {
 }
 
 type FixtureSheet = Readonly<{ name: string; rows: readonly (readonly string[])[] }>;
-
 type ZipEntry = Readonly<{ name: string; data: Uint8Array }>;
 
 function makeXlsx(sheets: readonly FixtureSheet[]): Uint8Array {
