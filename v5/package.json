@@ -10,7 +10,12 @@
   "scripts": {
     "dev:api": "pnpm --filter @zapna/v5-api dev",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @zapna/v5-api test",
+    "test:api": "pnpm --filter @zapna/v5-api test",
+    "test:customer": "pnpm --filter @zapna/customer-app test",
+    "test:operator": "pnpm --filter @zapna/operator-dashboard test",
+    "test": "pnpm test:api && pnpm test:customer && pnpm test:operator",
+    "test:browser": "pnpm --filter @zapna/operator-dashboard test:imports:browser",
+    "test:accessibility": "pnpm --filter @zapna/operator-dashboard test:imports:accessibility",
     "check": "pnpm typecheck && pnpm test"
   }
 }
