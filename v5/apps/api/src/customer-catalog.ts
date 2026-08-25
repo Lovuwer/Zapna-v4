@@ -20,7 +20,7 @@ interface CustomerCatalogProduct {
   name: string;
   images: string[];
   categoryId: string;
-  subcategoryId: string;
+  subcategoryId?: string;
   etaMins: number;
   brand?: string;
   isVeg?: boolean;
@@ -47,9 +47,16 @@ interface CatalogScopeRecord {
   products: readonly CatalogProductRecord[];
 }
 
+type CatalogQueryValue = string | string[] | undefined;
+
 interface CatalogListQuery {
-  limit?: string;
-  cursor?: string;
+  limit?: string | string[];
+  cursor?: string | string[];
+  category_id?: string | string[];
+  search?: string | string[];
+}
+
+interface CatalogFilterQuery {
   category_id?: string;
   search?: string;
 }
@@ -154,8 +161,8 @@ const PILOT_CATALOG: readonly CatalogProductRecord[] = [
     id: "product:orange-sorbet",
     name: "Orange Sorbet",
     images: [],
-    categoryId: "ice-creams-desserts",
-    subcategoryId: "sorbets",
+    // Root taxonomy id is canonical; no unverified subcategory is invented for this tracer record.
+    categoryId: "ice-creams-frozen-desserts",
     etaMins: 0,
     variants: [
       {
@@ -312,7 +319,7 @@ function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct
     name: record.name,
     images: [...record.images],
     categoryId: record.categoryId,
-    subcategoryId: record.subcategoryId,
+    ...(record.subcategoryId === undefined ? {} : { subcategoryId: record.subcategoryId }),
     etaMins: record.etaMins,
     ...(record.brand === undefined ? {} : { brand: record.brand }),
     ...(record.isVeg === undefined ? {} : { isVeg: record.isVeg }),
@@ -357,23 +364,30 @@ function resolveCatalogScope(headers: IncomingHttpHeaders): CatalogScopeResoluti
   return { ok: true, products: scope.products };
 }
 
-function parsePageSize(value: string | undefined): number | null {
+function parsePageSize(value: CatalogQueryValue): number | null {
   if (value === undefined) return DEFAULT_PAGE_SIZE;
+  if (typeof value !== "string") return null;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PAGE_SIZE) return null;
   return parsed;
 }
 
-function parseCursor(value: string | undefined): number | null {
+function parseCursor(value: CatalogQueryValue): number | null {
   if (value === undefined) return 0;
+  if (typeof value !== "string") return null;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
   return parsed;
 }
 
+function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === "string" ? value : null;
+}
+
 function filterProducts(
   products: CustomerCatalogProduct[],
-  query: Pick<CatalogListQuery, "category_id" | "search">,
+  query: CatalogFilterQuery,
 ): CustomerCatalogProduct[] {
   const category = query.category_id?.trim();
   const search = query.search?.trim().toLowerCase();
@@ -412,7 +426,21 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
         });
       }
 
-      const products = filterProducts(scope.products.map(toCustomerProduct), request.query);
+      const categoryId = readOptionalScalarFilter(request.query.category_id);
+      const search = readOptionalScalarFilter(request.query.search);
+      if (categoryId === null || search === null) {
+        return reply.code(400).send({
+          error: {
+            code: "invalid_catalog_query",
+            detail: "category_id and search must each be supplied at most once",
+          },
+        });
+      }
+
+      const products = filterProducts(scope.products.map(toCustomerProduct), {
+        ...(categoryId === undefined ? {} : { category_id: categoryId }),
+        ...(search === undefined ? {} : { search }),
+      });
       const pageProducts = products.slice(offset, offset + limit);
       const nextOffset = offset + pageProducts.length;
       const hasMore = nextOffset < products.length;
