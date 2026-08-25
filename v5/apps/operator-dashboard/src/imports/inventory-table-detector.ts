@@ -52,10 +52,11 @@ export async function detectInventoryTable(file: File): Promise<InventoryTableDe
   if (extension === "xlsx" || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
     const sheets = await readXlsxSheets(await readFileAsBytes(file));
     if (sheets.length === 0) throw new Error("The workbook contains no readable worksheets.");
+    const analyzedSheets = sheets.map((sheet) => analyzeSheet(sheet.name, sheet.rows));
     return {
       sourceType: "xlsx",
-      sheets: sheets.map((sheet) => analyzeSheet(sheet.name, sheet.rows)),
-      selectedSheetIndex: 0,
+      sheets: analyzedSheets,
+      selectedSheetIndex: bestSheetIndex(analyzedSheets),
       ambiguous: false
     };
   }
@@ -74,6 +75,14 @@ export function dataRowBounds(sheet: InventoryTableSheet, headerRowIndex: number
 
 export function previewRows(sheet: InventoryTableSheet): readonly (readonly string[])[] {
   return sheet.rows.slice(0, PREVIEW_ROW_LIMIT);
+}
+
+function bestSheetIndex(sheets: readonly InventoryTableSheet[]): number {
+  let bestIndex = 0;
+  for (let index = 1; index < sheets.length; index += 1) {
+    if ((sheets[index]?.score ?? 0) > (sheets[bestIndex]?.score ?? 0)) bestIndex = index;
+  }
+  return bestIndex;
 }
 
 function analyzeSheet(name: string, rows: readonly (readonly string[])[]): InventoryTableSheet {
