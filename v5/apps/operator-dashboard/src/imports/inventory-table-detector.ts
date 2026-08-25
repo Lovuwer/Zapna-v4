@@ -14,6 +14,9 @@ export type InventoryTableDetection = Readonly<{
 
 const HEADER_SCAN_LIMIT = 25;
 const PREVIEW_ROW_LIMIT = 12;
+const MIN_PRODUCT_LIKE_SHEET_SCORE = 24;
+const AMBIGUOUS_SHEET_SCORE_MARGIN = 8;
+const AMBIGUOUS_SHEET_RELATIVE_MARGIN = 0.08;
 
 const knownHeaders = new Set([
   "itemcode",
@@ -53,11 +56,12 @@ export async function detectInventoryTable(file: File): Promise<InventoryTableDe
     const sheets = await readXlsxSheets(await readFileAsBytes(file));
     if (sheets.length === 0) throw new Error("The workbook contains no readable worksheets.");
     const analyzedSheets = sheets.map((sheet) => analyzeSheet(sheet.name, sheet.rows));
+    const selection = selectBestSheet(analyzedSheets);
     return {
       sourceType: "xlsx",
       sheets: analyzedSheets,
-      selectedSheetIndex: bestSheetIndex(analyzedSheets),
-      ambiguous: false
+      selectedSheetIndex: selection.selectedSheetIndex,
+      ambiguous: selection.ambiguous
     };
   }
 
@@ -77,12 +81,22 @@ export function previewRows(sheet: InventoryTableSheet): readonly (readonly stri
   return sheet.rows.slice(0, PREVIEW_ROW_LIMIT);
 }
 
-function bestSheetIndex(sheets: readonly InventoryTableSheet[]): number {
-  let bestIndex = 0;
-  for (let index = 1; index < sheets.length; index += 1) {
-    if ((sheets[index]?.score ?? 0) > (sheets[bestIndex]?.score ?? 0)) bestIndex = index;
-  }
-  return bestIndex;
+function selectBestSheet(sheets: readonly InventoryTableSheet[]): Readonly<{ selectedSheetIndex: number | null; ambiguous: boolean }> {
+  if (sheets.length === 1) return { selectedSheetIndex: 0, ambiguous: false };
+
+  const ranked = sheets
+    .map((sheet, index) => ({ index, score: sheet.score }))
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+  const best = ranked[0];
+  if (!best) return { selectedSheetIndex: null, ambiguous: true };
+  const runnerUp = ranked[1];
+  if (!runnerUp) return { selectedSheetIndex: best.index, ambiguous: false };
+
+  const allowedMargin = Math.max(AMBIGUOUS_SHEET_SCORE_MARGIN, best.score * AMBIGUOUS_SHEET_RELATIVE_MARGIN);
+  const comparableProductSheets = runnerUp.score >= MIN_PRODUCT_LIKE_SHEET_SCORE && best.score - runnerUp.score <= allowedMargin;
+  return comparableProductSheets
+    ? { selectedSheetIndex: null, ambiguous: true }
+    : { selectedSheetIndex: best.index, ambiguous: false };
 }
 
 function analyzeSheet(name: string, rows: readonly (readonly string[])[]): InventoryTableSheet {
