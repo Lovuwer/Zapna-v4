@@ -1,0 +1,3 @@
+# Separate the global canonical catalog from store-private commerce
+
+Zapna will reuse Verified GTIN-backed product metadata across supermarkets through Canonical Products and Canonical Variants, while each supermarket owns separate Store Listings for item code, source name/category, price, MRP, stock, availability, mapping profiles, imports, and operator activity. This boundary is deliberately strict because cross-store canonical reuse is a major onboarding advantage, but allowing store-private commerce facts or provenance to leak into the shared catalog would make multi-tenant behavior unsafe and difficult to unwind later.
