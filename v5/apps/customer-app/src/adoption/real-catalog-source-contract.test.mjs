@@ -6,21 +6,45 @@ import { fileURLToPath } from 'node:url';
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-test('customer catalog uses generated APIs without fixture fallback', async () => {
+test('customer catalog consumes the native Product-family API without listing or fixture fallback', async () => {
   const source = await readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8');
 
   assert.match(source, /getCustomerAppApiClient/);
   assert.match(source, /\/v1\/catalog\/categories/);
-  assert.match(source, /\/v1\/catalog\/listings/);
+  assert.match(source, /\/v1\/catalog\/products/);
+  assert.match(source, /result\.data\.data\.products/);
+  assert.doesNotMatch(source, /\/v1\/catalog\/listings/);
+  assert.doesNotMatch(source, /adaptCatalogListing/);
   assert.doesNotMatch(source, /fixtures\/products|fixtures\/categories|fakeFetch/);
 });
 
-test('PDP refreshes the authoritative listing instead of trusting the card snapshot', async () => {
+test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {
+  const [card, sheet, stepper, cart] = await Promise.all([
+    readFile(join(appRoot, 'src', 'components', 'product', 'ProductCard.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'components', 'product', 'ProductSheet.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'components', 'ui', 'AddStepper.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'store', 'cart.ts'), 'utf8'),
+  ]);
+
+  assert.match(card, /const variant = product\.variants\[0\]/);
+  assert.match(sheet, /setVariantId\(product\?\.variants\[0\]\?\.id \?\? null\)/);
+  assert.match(stepper, /add\(product, variant\)/);
+  assert.match(
+    cart,
+    /line\.productId === product\.id\s*&&\s*line\.variantId === variant\.id/,
+  );
+  assert.match(
+    cart,
+    /productId: product\.id,\s*variantId: variant\.id/,
+  );
+});
+
+test('PDP refreshes the authoritative Product family instead of trusting the card snapshot', async () => {
   const source = await readFile(
     join(appRoot, 'src', 'components', 'product', 'useProductSheet.tsx'),
     'utf8',
   );
 
-  assert.match(source, /getProduct/);
+  assert.match(source, /getProduct\(next\.id\)/);
   assert.doesNotMatch(source, /renders it without a fetch|no fetch/);
 });
