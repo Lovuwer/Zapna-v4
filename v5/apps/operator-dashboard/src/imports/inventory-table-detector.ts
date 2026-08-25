@@ -49,7 +49,18 @@ export async function detectInventoryTable(file: File): Promise<InventoryTableDe
     };
   }
 
-  throw new Error("Only CSV table detection is available for this source.");
+  if (extension === "xlsx" || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    const sheets = await readXlsxSheets(await readFileAsBytes(file));
+    if (sheets.length === 0) throw new Error("The workbook contains no readable worksheets.");
+    return {
+      sourceType: "xlsx",
+      sheets: sheets.map((sheet) => analyzeSheet(sheet.name, sheet.rows)),
+      selectedSheetIndex: 0,
+      ambiguous: false
+    };
+  }
+
+  throw new Error("Only CSV and XLSX table exports are supported.");
 }
 
 export function dataRowBounds(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ start: number; end: number }> {
@@ -142,11 +153,161 @@ function parseCsv(source: string): string[][] {
   return rows;
 }
 
+type RawSheet = Readonly<{ name: string; rows: string[][] }>;
+type ZipDirectoryEntry = Readonly<{ method: number; compressedSize: number; localHeaderOffset: number }>;
+
+async function readXlsxSheets(bytes: Uint8Array): Promise<RawSheet[]> {
+  const zip = readZipDirectory(bytes);
+  const workbookXml = decodeXml(await readZipEntry(bytes, zip, "xl/workbook.xml"));
+  const relationshipsXml = decodeXml(await readZipEntry(bytes, zip, "xl/_rels/workbook.xml.rels"));
+  const sharedStrings = zip.has("xl/sharedStrings.xml")
+    ? readSharedStrings(decodeXml(await readZipEntry(bytes, zip, "xl/sharedStrings.xml")))
+    : [];
+
+  const relationshipTargets = new Map<string, string>();
+  for (const relationship of Array.from(relationshipsXml.getElementsByTagName("Relationship"))) {
+    const id = relationship.getAttribute("Id");
+    const target = relationship.getAttribute("Target");
+    if (id && target) relationshipTargets.set(id, normalizeWorkbookTarget(target));
+  }
+
+  const sheets: RawSheet[] = [];
+  for (const sheetNode of Array.from(workbookXml.getElementsByTagName("sheet"))) {
+    const name = sheetNode.getAttribute("name") ?? `Sheet ${sheets.length + 1}`;
+    const relationshipId = sheetNode.getAttribute("r:id") ?? sheetNode.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    const path = relationshipId ? relationshipTargets.get(relationshipId) : undefined;
+    if (!path || !zip.has(path)) continue;
+    const worksheetXml = decodeXml(await readZipEntry(bytes, zip, path));
+    sheets.push({ name, rows: readWorksheetRows(worksheetXml, sharedStrings) });
+  }
+  return sheets;
+}
+
+function readSharedStrings(document: XMLDocument): string[] {
+  return Array.from(document.getElementsByTagName("si")).map((node) => node.textContent ?? "");
+}
+
+function readWorksheetRows(document: XMLDocument, sharedStrings: readonly string[]): string[][] {
+  const rows: string[][] = [];
+  let fallbackRowIndex = 0;
+  for (const rowNode of Array.from(document.getElementsByTagName("row"))) {
+    const declaredRow = Number(rowNode.getAttribute("r"));
+    const rowIndex = Number.isFinite(declaredRow) && declaredRow > 0 ? declaredRow - 1 : fallbackRowIndex;
+    fallbackRowIndex = rowIndex + 1;
+    while (rows.length <= rowIndex) rows.push([]);
+    const row = rows[rowIndex]!;
+    let fallbackColumnIndex = 0;
+    for (const cellNode of Array.from(rowNode.getElementsByTagName("c"))) {
+      const reference = cellNode.getAttribute("r");
+      const columnIndex = reference ? columnIndexFromReference(reference) : fallbackColumnIndex;
+      fallbackColumnIndex = columnIndex + 1;
+      while (row.length <= columnIndex) row.push("");
+      row[columnIndex] = readCellValue(cellNode, sharedStrings);
+    }
+  }
+  return rows;
+}
+
+function readCellValue(cell: Element, sharedStrings: readonly string[]): string {
+  const type = cell.getAttribute("t");
+  if (type === "inlineStr") return cell.getElementsByTagName("is")[0]?.textContent ?? "";
+  const rawValue = cell.getElementsByTagName("v")[0]?.textContent ?? "";
+  if (type === "s") return sharedStrings[Number(rawValue)] ?? "";
+  if (type === "b") return rawValue === "1" ? "TRUE" : "FALSE";
+  return rawValue;
+}
+
+function columnIndexFromReference(reference: string): number {
+  const letters = reference.match(/^[A-Za-z]+/)?.[0]?.toUpperCase() ?? "A";
+  let value = 0;
+  for (const letter of letters) value = value * 26 + letter.charCodeAt(0) - 64;
+  return Math.max(0, value - 1);
+}
+
+function normalizeWorkbookTarget(target: string): string {
+  const withoutLeadingSlash = target.replace(/^\//, "");
+  if (withoutLeadingSlash.startsWith("xl/")) return withoutLeadingSlash;
+  return `xl/${withoutLeadingSlash.replace(/^\.\//, "")}`;
+}
+
+function decodeXml(bytes: Uint8Array): XMLDocument {
+  const source = new TextDecoder().decode(bytes);
+  const document = new DOMParser().parseFromString(source, "application/xml");
+  if (document.getElementsByTagName("parsererror").length > 0) throw new Error("Invalid workbook XML.");
+  return document;
+}
+
+function readZipDirectory(bytes: Uint8Array): Map<string, ZipDirectoryEntry> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const endOffset = findEndOfCentralDirectory(view);
+  const entryCount = view.getUint16(endOffset + 10, true);
+  let offset = view.getUint32(endOffset + 16, true);
+  const entries = new Map<string, ZipDirectoryEntry>();
+
+  for (let index = 0; index < entryCount; index += 1) {
+    if (view.getUint32(offset, true) !== 0x02014b50) throw new Error("Invalid XLSX ZIP directory.");
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const nameLength = view.getUint16(offset + 28, true);
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const localHeaderOffset = view.getUint32(offset + 42, true);
+    const name = new TextDecoder().decode(bytes.slice(offset + 46, offset + 46 + nameLength));
+    entries.set(name, { method, compressedSize, localHeaderOffset });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function findEndOfCentralDirectory(view: DataView): number {
+  const minimumOffset = Math.max(0, view.byteLength - 65_557);
+  for (let offset = view.byteLength - 22; offset >= minimumOffset; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) return offset;
+  }
+  throw new Error("Invalid XLSX ZIP file.");
+}
+
+async function readZipEntry(bytes: Uint8Array, directory: ReadonlyMap<string, ZipDirectoryEntry>, path: string): Promise<Uint8Array> {
+  const entry = directory.get(path);
+  if (!entry) throw new Error(`Missing workbook entry: ${path}`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const localOffset = entry.localHeaderOffset;
+  if (view.getUint32(localOffset, true) !== 0x04034b50) throw new Error("Invalid XLSX ZIP entry.");
+  const nameLength = view.getUint16(localOffset + 26, true);
+  const extraLength = view.getUint16(localOffset + 28, true);
+  const dataStart = localOffset + 30 + nameLength + extraLength;
+  const compressed = bytes.slice(dataStart, dataStart + entry.compressedSize);
+  if (entry.method === 0) return compressed;
+  if (entry.method === 8) return inflateRaw(compressed);
+  throw new Error("Unsupported XLSX ZIP compression.");
+}
+
+async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") throw new Error("XLSX decompression is not available in this browser.");
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 function readFileAsText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("The selected file could not be read."));
     reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
     reader.readAsText(file);
+  });
+}
+
+function readFileAsBytes(file: File): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("The selected file could not be read."));
+    reader.onload = () => {
+      if (!(reader.result instanceof ArrayBuffer)) {
+        reject(new Error("The selected file could not be read as bytes."));
+        return;
+      }
+      resolve(new Uint8Array(reader.result));
+    };
+    reader.readAsArrayBuffer(file);
   });
 }
