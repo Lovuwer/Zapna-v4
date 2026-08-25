@@ -5,19 +5,19 @@ Zapna Phase 1 is a one-outlet supermarket ordering system. The supermarket owns 
 ## Language
 
 **Supermarket**:
-The legal seller, inventory owner, invoice issuer, refund-liability owner, and direct recipient of Razorpay or in-person customer funds.
+The legal seller, inventory owner, invoice issuer, refund-liability owner, and direct recipient of customer funds.
 _Avoid_: Marketplace seller, Zapna merchant
 
 **Zapna**:
-The software orchestrator. Zapna never receives, holds, splits, settles, or pays out customer money in Phase 1.
-_Avoid_: Seller of record, payment aggregator
+The software orchestrator. Zapna does not become the seller of record merely because it presents a catalog or coordinates ordering.
+_Avoid_: Seller of record
 
 **Owner**:
 The supermarket actor who controls store configuration and workforce membership.
 _Avoid_: Platform admin
 
 **Operator**:
-The supermarket actor who manages imports, stock corrections, orders, windows, COD records, and operational exceptions.
+The supermarket actor who manages imports, catalog corrections, stock corrections, orders, windows, COD records, and operational exceptions.
 _Avoid_: Support agent, finance admin
 
 **Picker**:
@@ -28,12 +28,72 @@ _Avoid_: Warehouse operator
 The supermarket worker who self-claims packed delivery tasks and records pickup, collection, delivery, or failure.
 _Avoid_: Third-party logistics provider
 
-**Storefront listing**:
-The canonical sellable identity for one fixed unit or fixed pack, with its own price and stock.
-_Avoid_: Product variant as checkout identity
+**Source SKU**:
+One stable sellable item identity from a supermarket's POS, ERP, or inventory export. A source SKU preserves the supermarket's own item code, barcode when present, source name, price, stock, and other source facts.
+_Avoid_: Canonical product, customer product
+
+**Source product identity**:
+The store-scoped identifier Zapna uses to recognize the same Source SKU across recurring imports. Item Code is preferred when stable; a barcode or another explicitly chosen stable source field may be used instead.
+_Avoid_: Zapna product ID
+
+**GTIN**:
+A globally scoped trade-item identifier when the source barcode is validated as a GTIN. A GTIN may connect equivalent sellable packs across supermarkets; a store-local barcode or PLU does not.
+_Avoid_: Any numeric barcode
+
+**Canonical Product**:
+Zapna's customer-facing product family: the substantially same consumer product independent of pack size. Example: "Coca-Cola Original Taste".
+_Avoid_: Source row, store listing, pack size
+
+**Canonical Variant**:
+One globally reusable pack or quantity of a Canonical Product, usually identified by a GTIN when one exists. Example: the 750 ml pack of Coca-Cola Original Taste.
+_Avoid_: Store price, store stock
+
+**Store Listing**:
+One supermarket's sellable offer for a Canonical Variant or store-local variant. It owns the supermarket-specific source identity, selling price, MRP, stock, availability, and optional presentation overrides.
+_Avoid_: Canonical Variant, global product
+
+**Store-local variant**:
+A sellable pack that has no trustworthy global identifier and therefore remains scoped to one supermarket. It may later be linked to a Canonical Variant if a trustworthy GTIN or catalog match is established.
+_Avoid_: Unverified global product
+
+**Mapping Profile**:
+A supermarket-scoped remembered interpretation of one stable export shape: selected sheet/header strategy, source identity field, source-column mappings, and source-category mappings.
+_Avoid_: One import run
+
+**Import Snapshot**:
+One submitted inventory export interpreted as a complete inventory snapshot for the selected supermarket scope. It produces a reviewable set of proposed catalog, price, stock, and availability changes before application.
+_Avoid_: Incremental event stream
+
+**Parsing**:
+Turning CSV/XLSX bytes into sheets, rows, headers, and cell values without deciding what those values mean.
+_Avoid_: Mapping, enrichment
+
+**Mapping**:
+Relating source columns to Zapna commerce fields such as item code, barcode, display-name source, selling price, MRP, and stock.
+_Avoid_: Product naming, category classification
+
+**Normalization**:
+Converting source values into canonical syntactic forms without inventing meaning, such as money to integer paise or pack text into normalized quantity/unit values when the source supports it.
+_Avoid_: Enrichment
+
+**Enrichment**:
+Producing customer-presentation metadata from trusted source facts or approved external catalog evidence, such as cleaned display names, category suggestions, pack labels, product-family grouping, and imagery. Enrichment never changes source price, stock, item code, or GTIN.
+_Avoid_: Source-of-truth commerce data
+
+**Canonical taxonomy**:
+Zapna's customer-facing department and subcategory tree shared by Phase 1 supermarkets. Store source categories map into this taxonomy; store-specific campaigns remain merchandising collections rather than new taxonomies.
+_Avoid_: Raw POS category tree
+
+**Catalog verification state**:
+The trust state of shared canonical metadata: Candidate, Verified, or Quarantined. Only Verified metadata may be reused automatically across supermarkets.
+_Avoid_: Store listing availability
+
+**Store presentation override**:
+A supermarket-scoped override to canonical presentation such as display name, category, or image. It never changes the canonical GTIN and never turns store price or stock into global metadata.
+_Avoid_: Canonical correction
 
 **Fresh-produce import**:
-A separate operator upload template for store-defined produce SKUs and fixed-pack stock that publishes through the same canonical catalog and stock workflow as packaged goods.
+A separate operator workflow for store-defined produce and fixed-pack items that can publish through the same customer catalog while remaining store-local when no trustworthy global identity exists.
 _Avoid_: Separate produce inventory system
 
 **Order-bound stock commitment**:
@@ -41,11 +101,11 @@ Stock deducted atomically when an order is created in Awaiting payment or COD/pa
 _Avoid_: Cart reservation
 
 **Delivery window**:
-An operator-configured two-hour scheduled-delivery interval with its own order-count capacity.
+An operator-configured scheduled-delivery interval with its own order-count capacity.
 _Avoid_: Instant-delivery promise
 
 **Pickup window**:
-An operator-configured two-hour store-pickup interval with capacity independent from delivery capacity.
+An operator-configured store-pickup interval with capacity independent from delivery capacity.
 _Avoid_: Delivery slot
 
 **Customer-visible status**:
