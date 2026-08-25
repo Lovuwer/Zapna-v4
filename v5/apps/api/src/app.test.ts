@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp } from "./app.js";
 
+const PILOT_SCOPE_HEADERS = {
+  "x-zapna-store-id": "store:pilot",
+  "x-zapna-outlet-id": "outlet:pilot",
+};
+
+const SECONDARY_SCOPE_HEADERS = {
+  "x-zapna-store-id": "store:secondary",
+  "x-zapna-outlet-id": "outlet:secondary",
+};
+
 async function withApp<T>(run: (app: ReturnType<typeof buildApp>) => Promise<T>): Promise<T> {
   const app = buildApp();
   try {
@@ -23,11 +33,34 @@ test("health reports the v5 API as ready", async () => {
   });
 });
 
+test("customer catalog requires a server-recognized store and outlet scope", async () => {
+  await withApp(async (app) => {
+    const missing = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+    });
+    assert.equal(missing.statusCode, 400);
+    assert.equal(missing.json().error.code, "catalog_scope_required");
+
+    const unknown = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: {
+        "x-zapna-store-id": "store:pilot",
+        "x-zapna-outlet-id": "outlet:not-pilot",
+      },
+    });
+    assert.equal(unknown.statusCode, 404);
+    assert.equal(unknown.json().error.code, "catalog_scope_not_found");
+  });
+});
+
 test("customer catalog serves one Product family with multiple exact sellable Variants", async () => {
   await withApp(async (app) => {
     const response = await app.inject({
       method: "GET",
       url: "/v1/catalog/products?category_id=cold-drinks-juices",
+      headers: PILOT_SCOPE_HEADERS,
     });
 
     assert.equal(response.statusCode, 200);
@@ -51,9 +84,44 @@ test("customer catalog serves one Product family with multiple exact sellable Va
   });
 });
 
+test("customer catalog isolates exact listing identity, price, and stock by store scope", async () => {
+  await withApp(async (app) => {
+    const [pilotResponse, secondaryResponse] = await Promise.all([
+      app.inject({
+        method: "GET",
+        url: "/v1/catalog/products?category_id=cold-drinks-juices",
+        headers: PILOT_SCOPE_HEADERS,
+      }),
+      app.inject({
+        method: "GET",
+        url: "/v1/catalog/products?category_id=cold-drinks-juices",
+        headers: SECONDARY_SCOPE_HEADERS,
+      }),
+    ]);
+
+    assert.equal(pilotResponse.statusCode, 200);
+    assert.equal(secondaryResponse.statusCode, 200);
+
+    const pilot = pilotResponse.json().data.products[0];
+    const secondary = secondaryResponse.json().data.products[0];
+    assert.equal(pilot.id, secondary.id);
+    assert.equal(pilot.variants[0].id, "listing:coca-cola-original:250ml");
+    assert.equal(pilot.variants[0].price, 2000);
+    assert.equal(pilot.variants[0].inStock, true);
+    assert.equal(secondary.variants[0].id, "listing:secondary:coca-cola-original:250ml");
+    assert.equal(secondary.variants[0].price, 2300);
+    assert.equal(secondary.variants[0].inStock, false);
+    assert.notDeepEqual(pilot.variants, secondary.variants);
+  });
+});
+
 test("customer catalog applies every deterministic default-variant fallback through HTTP", async () => {
   await withApp(async (app) => {
-    const response = await app.inject({ method: "GET", url: "/v1/catalog/products" });
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: PILOT_SCOPE_HEADERS,
+    });
 
     assert.equal(response.statusCode, 200);
     const products = response.json().data.products;
@@ -78,11 +146,12 @@ test("customer catalog applies every deterministic default-variant fallback thro
   });
 });
 
-test("product detail is addressed by Product identity while Variants retain listing identity", async () => {
+test("product detail is addressed by Product identity and scoped to the requested store", async () => {
   await withApp(async (app) => {
     const productResponse = await app.inject({
       method: "GET",
       url: "/v1/catalog/products/product%3Acoca-cola-original",
+      headers: PILOT_SCOPE_HEADERS,
     });
     assert.equal(productResponse.statusCode, 200);
     assert.equal(productResponse.json().data.product.id, "product:coca-cola-original");
@@ -91,9 +160,21 @@ test("product detail is addressed by Product identity while Variants retain list
       "listing:coca-cola-original:250ml",
     );
 
+    const secondaryResponse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products/product%3Acoca-cola-original",
+      headers: SECONDARY_SCOPE_HEADERS,
+    });
+    assert.equal(secondaryResponse.statusCode, 200);
+    assert.equal(
+      secondaryResponse.json().data.product.variants[0].id,
+      "listing:secondary:coca-cola-original:250ml",
+    );
+
     const listingAsProduct = await app.inject({
       method: "GET",
       url: "/v1/catalog/products/listing%3Acoca-cola-original%3A250ml",
+      headers: PILOT_SCOPE_HEADERS,
     });
     assert.equal(listingAsProduct.statusCode, 404);
   });
@@ -104,6 +185,7 @@ test("catalog pagination rejects an invalid cursor at the public HTTP seam", asy
     const response = await app.inject({
       method: "GET",
       url: "/v1/catalog/products?cursor=not-a-cursor",
+      headers: PILOT_SCOPE_HEADERS,
     });
 
     assert.equal(response.statusCode, 400);
