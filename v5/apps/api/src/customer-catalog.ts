@@ -338,7 +338,7 @@ function resolveCatalogScope(headers: IncomingHttpHeaders): CatalogScopeResoluti
       ok: false,
       status: 400,
       code: "catalog_scope_required",
-      detail: "X-Zapna-Store-ID and X-Zapna-Outlet-ID are required",
+      detail: "X-Zapna-Store-ID and X-Zapna-Outlet-ID are required exactly once",
     };
   }
 
