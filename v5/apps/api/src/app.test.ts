@@ -113,6 +113,43 @@ test("customer catalog serves one Product family with multiple exact sellable Va
   });
 });
 
+test("customer catalog uses the canonical Ice Creams taxonomy at the public HTTP seam", async () => {
+  await withApp(async (app) => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?category_id=ice-creams-frozen-desserts",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+
+    assert.equal(response.statusCode, 200);
+    const products = response.json().data.products;
+    assert.equal(products.length, 1);
+    assert.equal(products[0].id, "product:orange-sorbet");
+    assert.equal(products[0].categoryId, "ice-creams-frozen-desserts");
+    assert.equal(products[0].subcategoryId, undefined);
+  });
+});
+
+test("customer catalog rejects repeated scalar filters instead of throwing", async () => {
+  await withApp(async (app) => {
+    const repeatedCategory = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?category_id=cold-drinks-juices&category_id=sweet-corner",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+    assert.equal(repeatedCategory.statusCode, 400);
+    assert.equal(repeatedCategory.json().error.code, "invalid_catalog_query");
+
+    const repeatedSearch = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=coke&search=sorbet",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+    assert.equal(repeatedSearch.statusCode, 400);
+    assert.equal(repeatedSearch.json().error.code, "invalid_catalog_query");
+  });
+});
+
 test("customer catalog isolates exact listing identity, price, and stock by store scope", async () => {
   await withApp(async (app) => {
     const [pilotResponse, secondaryResponse] = await Promise.all([
