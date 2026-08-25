@@ -135,20 +135,34 @@ function DetectedTableReview({ review, setReview, confirm }: {
   confirm: () => Promise<void>;
 }) {
   const sheet = review.selectedSheetIndex === null ? null : review.detection.sheets[review.selectedSheetIndex];
-  if (!sheet) return null;
-  const bounds = dataRowBounds(sheet, review.headerRowIndex);
-  const rows = previewRows(sheet);
+  const bounds = sheet ? dataRowBounds(sheet, review.headerRowIndex) : null;
+  const rows = sheet ? previewRows(sheet) : [];
   const maxColumns = Math.max(0, ...rows.map((row) => row.length));
+  const showSheetSelector = review.detection.sourceType === "xlsx" && review.detection.sheets.length > 1;
 
   return <section aria-labelledby="detected-table-title">
     <p className="section-label">Review before upload</p>
     <h3 id="detected-table-title">Detected inventory table</h3>
-    <p>{review.detection.sourceType === "csv" ? "CSV table" : `Sheet ${sheet.name}`}</p>
-    <p>Header row {review.headerRowIndex + 1}</p>
-    <p>Data rows {bounds.start + 1}–{bounds.end + 1}</p>
-    <label>Header row <select aria-label="Header row" value={review.headerRowIndex} onChange={(event) => setReview((current) => current ? { ...current, headerRowIndex: Number(event.target.value) } : current)}>{sheet.rows.slice(0, 25).map((row, index) => <option key={index} value={index}>Row {index + 1}{row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}</option>)}</select></label>
-    <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex} data-header-row={rowIndex === review.headerRowIndex}><th scope="row" className="mono">{rowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>)}</tbody></table></div>
-    <div className="action-row"><button type="button" className="action-button" onClick={() => void confirm()}>Use this table and upload</button></div>
+    {showSheetSelector ? <label>Product sheet <select aria-label="Product sheet" value={review.selectedSheetIndex ?? ""} onChange={(event) => {
+      const selectedSheetIndex = event.target.value === "" ? null : Number(event.target.value);
+      setReview((current) => {
+        if (!current) return current;
+        const selectedSheet = selectedSheetIndex === null ? null : current.detection.sheets[selectedSheetIndex];
+        return {
+          ...current,
+          selectedSheetIndex,
+          headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0
+        };
+      });
+    }}><option value="">Choose a product sheet</option>{review.detection.sheets.map((candidate, index) => <option key={index} value={index}>{candidate.name}</option>)}</select></label> : null}
+    {!sheet ? <p>Choose which sheet contains products before continuing.</p> : <>
+      <p>{review.detection.sourceType === "csv" ? "CSV table" : `Sheet ${sheet.name}`}</p>
+      <p>Header row {review.headerRowIndex + 1}</p>
+      <p>Data rows {bounds!.start + 1}–{bounds!.end + 1}</p>
+      <label>Header row <select aria-label="Header row" value={review.headerRowIndex} onChange={(event) => setReview((current) => current ? { ...current, headerRowIndex: Number(event.target.value) } : current)}>{sheet.rows.slice(0, 25).map((row, index) => <option key={index} value={index}>Row {index + 1}{row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}</option>)}</select></label>
+      <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex} data-header-row={rowIndex === review.headerRowIndex}><th scope="row" className="mono">{rowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>)}</tbody></table></div>
+    </>}
+    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => void confirm()}>Use this table and upload</button></div>
   </section>;
 }
 
