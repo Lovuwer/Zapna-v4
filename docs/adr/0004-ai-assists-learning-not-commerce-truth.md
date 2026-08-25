@@ -1,0 +1,3 @@
+# Use AI to learn unknown catalog structure without making it commerce authority
+
+Gemini is required when Zapna must learn a new/changed export shape or enrich unknown products beyond deterministic/global-catalog evidence, but confirmed Mapping Profiles, known Source SKUs, and Verified GTIN-backed products must continue operating without AI on later snapshots. AI may verify mappings and propose names, categories, pack extraction, family grouping, and image presentation work; it may never invent or silently alter item code, GTIN, price, MRP, stock, regulatory attributes, or previously confirmed identity relationships. This keeps AI useful for messy supermarket data without turning daily stock correctness into a model-availability or hallucination risk.
