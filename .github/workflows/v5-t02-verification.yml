@@ -1,0 +1,29 @@
+name: v5-t02-verification
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  v5-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install v5 workspace
+        working-directory: v5
+        run: corepack pnpm install --no-frozen-lockfile
+      - name: Focused operator behavior
+        working-directory: v5
+        run: corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-view.test.tsx
+      - name: Run exact v5 gate
+        working-directory: v5
+        run: corepack pnpm check
