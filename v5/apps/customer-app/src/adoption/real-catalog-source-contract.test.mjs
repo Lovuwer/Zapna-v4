@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const adoptionRoot = dirname(fileURLToPath(import.meta.url));
+const appRoot = join(adoptionRoot, '..', '..');
+const repoRoot = join(adoptionRoot, '..', '..', '..', '..', '..');
 
 test('customer catalog consumes the native Product-family API without listing or fixture fallback', async () => {
   const source = await readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8');
@@ -16,6 +18,22 @@ test('customer catalog consumes the native Product-family API without listing or
   assert.doesNotMatch(source, /\/v1\/catalog\/listings/);
   assert.doesNotMatch(source, /adaptCatalogListing/);
   assert.doesNotMatch(source, /fixtures\/products|fixtures\/categories|fakeFetch/);
+});
+
+test('temporary native Product client bridge expires when generated contract catches up', async () => {
+  const [generated, catalog] = await Promise.all([
+    readFile(join(repoRoot, 'packages', 'api-client-ts', 'src', 'generated', 'core.ts'), 'utf8'),
+    readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8'),
+  ]);
+
+  const generatedContractCaughtUp =
+    generated.includes('/v1/catalog/products') &&
+    generated.includes('/v1/catalog/products/{product_id}');
+
+  if (generatedContractCaughtUp) {
+    assert.doesNotMatch(catalog, /as unknown as NativeProductCatalogClient/);
+    assert.doesNotMatch(catalog, /nativeProductCatalogClient/);
+  }
 });
 
 test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {
