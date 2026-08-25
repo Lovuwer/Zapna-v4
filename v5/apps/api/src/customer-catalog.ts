@@ -64,7 +64,8 @@ const CATALOG: readonly CatalogProductRecord[] = [
     id: "product:coca-cola-original",
     name: "Coca-Cola Original Taste",
     brand: "Coca-Cola",
-    images: ["/media/catalog/coca-cola-original.webp"],
+    // No fake media URL: missing imagery deliberately exercises ProductArtwork's safe fallback.
+    images: [],
     categoryId: "snacks-drinks",
     subcategoryId: "cold-drinks-juices",
     etaMins: 0,
@@ -108,7 +109,7 @@ const CATALOG: readonly CatalogProductRecord[] = [
   {
     id: "product:festival-sweets",
     name: "Assorted Festival Sweets",
-    images: ["/media/catalog/festival-sweets.webp"],
+    images: [],
     categoryId: "snacks-drinks",
     subcategoryId: "sweet-corner",
     etaMins: 0,
@@ -136,7 +137,7 @@ const CATALOG: readonly CatalogProductRecord[] = [
   {
     id: "product:orange-sorbet",
     name: "Orange Sorbet",
-    images: ["/media/catalog/orange-sorbet.webp"],
+    images: [],
     categoryId: "ice-creams-desserts",
     subcategoryId: "sorbets",
     etaMins: 0,
@@ -176,7 +177,7 @@ function hasUnderstoodInStockPack(variant: CatalogVariantRecord): boolean {
     variant.inStock &&
     typeof variant.packBaseQuantity === "number" &&
     Number.isFinite(variant.packBaseQuantity) &&
-    variant.packBaseQuantity >= 0
+    variant.packBaseQuantity > 0
   );
 }
 
