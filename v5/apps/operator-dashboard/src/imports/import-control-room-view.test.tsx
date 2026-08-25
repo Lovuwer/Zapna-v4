@@ -1,8 +1,10 @@
 import React from "react";
-import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
+
+afterEach(cleanup);
 
 describe("import control room view", () => {
   it("renders a backend-owned empty state without fake progress", () => {
@@ -13,21 +15,39 @@ describe("import control room view", () => {
     expect(screen.getByRole("list", { name: "Import run progress" }).getAttribute("tabindex")).toBe("0");
   });
 
-  it("golden 01 detects a clean CSV table before upload", async () => {
+  it("golden 02 detects a clean CSV table before upload", async () => {
     const intents: unknown[] = [];
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
-
     const file = new File([
-      "SKU,Title,Price,Specifications\n",
-      "GRILL-001,Compact Gas Grill,12999,2 burner\n",
-      "GRILL-002,Family Gas Grill,18999,4 burner\n"
-    ], "golden-01.csv", { type: "text/csv" });
-    const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]');
-    expect(fileInput).not.toBeNull();
+      "Item Code,Barcode,Item Name,MRP,Selling Price,Closing Stock,Group\n",
+      "100482,8901234567890,Coca Cola 750ml,45,42,14,BEVERAGES\n",
+      "100483,8901234567891,Pepsi 1L,80,72,32,BEVERAGES\n"
+    ], "02-clean-standard.csv", { type: "text/csv" });
 
-    fireEvent.change(fileInput!, { target: { files: [file] } });
+    chooseFile(view.container, file);
 
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Header row 1")).toBeTruthy();
+    expect(view.getByText("Data rows 2–3")).toBeTruthy();
+    expect(intents).toEqual([]);
+  });
+
+  it("golden 01 accepts a clean standard XLSX before upload", async () => {
+    const intents: unknown[] = [];
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+    const file = new File([makeXlsx([{
+      name: "Inventory",
+      rows: [
+        ["Item Code", "Barcode", "Item Name", "MRP", "Selling Price", "Closing Stock", "Group"],
+        ["100482", "8901234567890", "Coca Cola 750ml", "45", "42", "14", "BEVERAGES"],
+        ["100483", "8901234567891", "Pepsi 1L", "80", "72", "32", "BEVERAGES"]
+      ]
+    }])], "01-clean-standard.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+    chooseFile(view.container, file);
+
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Sheet Inventory")).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
     expect(view.getByText("Data rows 2–3")).toBeTruthy();
     expect(intents).toEqual([]);
@@ -45,6 +65,12 @@ describe("import control room view", () => {
   });
 });
 
+function chooseFile(container: HTMLElement, file: File) {
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+  expect(fileInput).not.toBeNull();
+  fireEvent.change(fileInput!, { target: { files: [file] } });
+}
+
 function model(projection: ImportControlRoomProjection) {
   return {
     projection,
@@ -55,4 +81,99 @@ function model(projection: ImportControlRoomProjection) {
     actions: ["upload"] as const,
     busy: false
   };
+}
+
+type FixtureSheet = Readonly<{ name: string; rows: readonly (readonly string[])[] }>;
+
+type ZipEntry = Readonly<{ name: string; data: Uint8Array }>;
+
+function makeXlsx(sheets: readonly FixtureSheet[]): Uint8Array {
+  const workbookSheets = sheets.map((sheet, index) => `<sheet name="${xmlEscape(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join("");
+  const workbookRels = sheets.map((_, index) => `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join("");
+  const entries: ZipEntry[] = [
+    textEntry("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${workbookSheets}</sheets></workbook>`),
+    textEntry("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRels}</Relationships>`)
+  ];
+  sheets.forEach((sheet, index) => entries.push(textEntry(`xl/worksheets/sheet${index + 1}.xml`, worksheetXml(sheet.rows))));
+  return storedZip(entries);
+}
+
+function worksheetXml(rows: readonly (readonly string[])[]): string {
+  const body = rows.map((row, rowIndex) => `<row r="${rowIndex + 1}">${row.map((value, columnIndex) => `<c r="${columnLetters(columnIndex)}${rowIndex + 1}" t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`).join("")}</row>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
+}
+
+function columnLetters(index: number): string {
+  let value = index + 1;
+  let result = "";
+  while (value > 0) {
+    value -= 1;
+    result = String.fromCharCode(65 + (value % 26)) + result;
+    value = Math.floor(value / 26);
+  }
+  return result;
+}
+
+function textEntry(name: string, value: string): ZipEntry {
+  return { name, data: new TextEncoder().encode(value) };
+}
+
+function storedZip(entries: readonly ZipEntry[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const name = encoder.encode(entry.name);
+    const local = new Uint8Array(30 + name.length + entry.data.length);
+    const localView = new DataView(local.buffer);
+    localView.setUint32(0, 0x04034b50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(8, 0, true);
+    localView.setUint32(18, entry.data.length, true);
+    localView.setUint32(22, entry.data.length, true);
+    localView.setUint16(26, name.length, true);
+    local.set(name, 30);
+    local.set(entry.data, 30 + name.length);
+    localParts.push(local);
+
+    const central = new Uint8Array(46 + name.length);
+    const centralView = new DataView(central.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint32(20, entry.data.length, true);
+    centralView.setUint32(24, entry.data.length, true);
+    centralView.setUint16(28, name.length, true);
+    centralView.setUint32(42, offset, true);
+    central.set(name, 46);
+    centralParts.push(central);
+    offset += local.length;
+  }
+
+  const centralSize = centralParts.reduce((total, part) => total + part.length, 0);
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, entries.length, true);
+  endView.setUint16(10, entries.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, offset, true);
+  return concatBytes([...localParts, ...centralParts, end]);
+}
+
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const output = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+
+function xmlEscape(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
