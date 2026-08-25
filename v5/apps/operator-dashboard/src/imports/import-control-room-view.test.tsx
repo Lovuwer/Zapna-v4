@@ -23,9 +23,7 @@ describe("import control room view", () => {
       "100482,8901234567890,Coca Cola 750ml,45,42,14,BEVERAGES\n",
       "100483,8901234567891,Pepsi 1L,80,72,32,BEVERAGES\n"
     ], "02-clean-standard.csv", { type: "text/csv" });
-
     chooseFile(view.container, file);
-
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
     expect(view.getByText("Data rows 2–3")).toBeTruthy();
@@ -43,9 +41,7 @@ describe("import control room view", () => {
         ["100483", "8901234567891", "Pepsi 1L", "80", "72", "32", "BEVERAGES"]
       ]
     }])], "01-clean-standard.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-
     chooseFile(view.container, file);
-
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Sheet Inventory")).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
@@ -67,12 +63,25 @@ describe("import control room view", () => {
         ["100483", "8901234567891", "Pepsi 1L", "80", "72", "32", "BEVERAGES"]
       ]
     }])], "03-junk-before-header.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-
     chooseFile(view.container, file);
-
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Header row 5")).toBeTruthy();
     expect(view.getByText("Data rows 6–7")).toBeTruthy();
+  });
+
+  it("golden 04 preselects the clearly product-like Stock sheet without joining sheets", async () => {
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
+    const file = new File([makeXlsx([
+      { name: "Summary", rows: [["Metric", "Value"], ["Total Items", "2"], ["Stock Value", "500"]] },
+      { name: "Stock", rows: [["Item Code", "Barcode", "Item Name", "MRP", "Selling Price", "Closing Stock", "Group"], ["100482", "8901234567890", "Coca Cola 750ml", "45", "42", "14", "BEVERAGES"], ["100483", "8901234567891", "Pepsi 1L", "80", "72", "32", "BEVERAGES"]] },
+      { name: "Sales", rows: [["Date", "Invoice", "Total"], ["25-08-2026", "S-1", "114"]] },
+      { name: "Purchase", rows: [["Date", "Supplier", "Total"], ["24-08-2026", "Vendor", "250"]] }
+    ])], "04-multi-sheet-clear.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    chooseFile(view.container, file);
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Sheet Stock")).toBeTruthy();
+    expect(view.getByText("Coca Cola 750ml")).toBeTruthy();
+    expect(view.queryByText("Total Items")).toBeNull();
   });
 
   it("renders repair state without revealing raw evidence", () => {
@@ -94,15 +103,7 @@ function chooseFile(container: HTMLElement, file: File) {
 }
 
 function model(projection: ImportControlRoomProjection) {
-  return {
-    projection,
-    tenantLabel: "tenant",
-    storeLabel: "store",
-    outletLabel: "outlet",
-    deviceEpoch: "device",
-    actions: ["upload"] as const,
-    busy: false
-  };
+  return { projection, tenantLabel: "tenant", storeLabel: "store", outletLabel: "outlet", deviceEpoch: "device", actions: ["upload"] as const, busy: false };
 }
 
 type FixtureSheet = Readonly<{ name: string; rows: readonly (readonly string[])[] }>;
@@ -127,74 +128,40 @@ function worksheetXml(rows: readonly (readonly string[])[]): string {
 function columnLetters(index: number): string {
   let value = index + 1;
   let result = "";
-  while (value > 0) {
-    value -= 1;
-    result = String.fromCharCode(65 + (value % 26)) + result;
-    value = Math.floor(value / 26);
-  }
+  while (value > 0) { value -= 1; result = String.fromCharCode(65 + (value % 26)) + result; value = Math.floor(value / 26); }
   return result;
 }
 
-function textEntry(name: string, value: string): ZipEntry {
-  return { name, data: new TextEncoder().encode(value) };
-}
+function textEntry(name: string, value: string): ZipEntry { return { name, data: new TextEncoder().encode(value) }; }
 
 function storedZip(entries: readonly ZipEntry[]): Uint8Array {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
-
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
     const local = new Uint8Array(30 + name.length + entry.data.length);
     const localView = new DataView(local.buffer);
-    localView.setUint32(0, 0x04034b50, true);
-    localView.setUint16(4, 20, true);
-    localView.setUint16(8, 0, true);
-    localView.setUint32(18, entry.data.length, true);
-    localView.setUint32(22, entry.data.length, true);
-    localView.setUint16(26, name.length, true);
-    local.set(name, 30);
-    local.set(entry.data, 30 + name.length);
-    localParts.push(local);
-
+    localView.setUint32(0, 0x04034b50, true); localView.setUint16(4, 20, true); localView.setUint16(8, 0, true); localView.setUint32(18, entry.data.length, true); localView.setUint32(22, entry.data.length, true); localView.setUint16(26, name.length, true);
+    local.set(name, 30); local.set(entry.data, 30 + name.length); localParts.push(local);
     const central = new Uint8Array(46 + name.length);
     const centralView = new DataView(central.buffer);
-    centralView.setUint32(0, 0x02014b50, true);
-    centralView.setUint16(4, 20, true);
-    centralView.setUint16(6, 20, true);
-    centralView.setUint16(10, 0, true);
-    centralView.setUint32(20, entry.data.length, true);
-    centralView.setUint32(24, entry.data.length, true);
-    centralView.setUint16(28, name.length, true);
-    centralView.setUint32(42, offset, true);
-    central.set(name, 46);
-    centralParts.push(central);
-    offset += local.length;
+    centralView.setUint32(0, 0x02014b50, true); centralView.setUint16(4, 20, true); centralView.setUint16(6, 20, true); centralView.setUint16(10, 0, true); centralView.setUint32(20, entry.data.length, true); centralView.setUint32(24, entry.data.length, true); centralView.setUint16(28, name.length, true); centralView.setUint32(42, offset, true);
+    central.set(name, 46); centralParts.push(central); offset += local.length;
   }
-
   const centralSize = centralParts.reduce((total, part) => total + part.length, 0);
   const end = new Uint8Array(22);
   const endView = new DataView(end.buffer);
-  endView.setUint32(0, 0x06054b50, true);
-  endView.setUint16(8, entries.length, true);
-  endView.setUint16(10, entries.length, true);
-  endView.setUint32(12, centralSize, true);
-  endView.setUint32(16, offset, true);
+  endView.setUint32(0, 0x06054b50, true); endView.setUint16(8, entries.length, true); endView.setUint16(10, entries.length, true); endView.setUint32(12, centralSize, true); endView.setUint32(16, offset, true);
   return concatBytes([...localParts, ...centralParts, end]);
 }
 
 function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
   const output = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.length;
-  }
+  for (const part of parts) { output.set(part, offset); offset += part.length; }
   return output;
 }
 
-function xmlEscape(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
+function xmlEscape(value: string): string { return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"); }
