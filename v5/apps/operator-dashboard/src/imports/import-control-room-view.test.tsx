@@ -49,7 +49,7 @@ describe("import control room view", () => {
     expect(intents).toEqual([]);
   });
 
-  it("golden 03 skips report and title rows before the detected header", async () => {
+  it("golden 03 skips report rows and lets the operator correct the header", async () => {
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
     const file = new File([makeXlsx([{
       name: "Stock Report",
@@ -67,9 +67,19 @@ describe("import control room view", () => {
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Header row 5")).toBeTruthy();
     expect(view.getByText("Data rows 6–7")).toBeTruthy();
+
+    const headerSelector = view.getByRole("combobox", { name: "Header row" });
+    fireEvent.change(headerSelector, { target: { value: "0" } });
+    expect(headerSelector).toHaveValue("0");
+    expect(view.getByText("Header row 1")).toBeTruthy();
+    expect(view.getByText("Data rows 2–7")).toBeTruthy();
+
+    fireEvent.change(headerSelector, { target: { value: "4" } });
+    expect(headerSelector).toHaveValue("4");
+    expect(view.getByText("Header row 5")).toBeTruthy();
   });
 
-  it("golden 04 preselects the clearly product-like Stock sheet without joining sheets", async () => {
+  it("golden 04 preselects Stock and never joins worksheet previews", async () => {
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
     const file = new File([makeXlsx([
       { name: "Summary", rows: [["Metric", "Value"], ["Total Items", "2"], ["Stock Value", "500"]] },
@@ -79,12 +89,26 @@ describe("import control room view", () => {
     ])], "04-multi-sheet-clear.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     chooseFile(view.container, file);
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+
+    const sheetSelector = view.getByRole("combobox", { name: "Product sheet" });
+    expect(sheetSelector).toHaveValue("1");
     expect(view.getByText("Sheet Stock")).toBeTruthy();
+    expect(view.getByText("Coca Cola 750ml")).toBeTruthy();
+    expect(view.queryByText("Total Items")).toBeNull();
+
+    fireEvent.change(sheetSelector, { target: { value: "0" } });
+    expect(sheetSelector).toHaveValue("0");
+    expect(view.getByText("Sheet Summary")).toBeTruthy();
+    expect(view.getByText("Total Items")).toBeTruthy();
+    expect(view.queryByText("Coca Cola 750ml")).toBeNull();
+
+    fireEvent.change(sheetSelector, { target: { value: "1" } });
+    expect(sheetSelector).toHaveValue("1");
     expect(view.getByText("Coca Cola 750ml")).toBeTruthy();
     expect(view.queryByText("Total Items")).toBeNull();
   });
 
-  it("golden 05 requires an operator sheet choice when product candidates are comparable", async () => {
+  it("golden 05 blocks ambiguous workbooks until the operator chooses one sheet", async () => {
     const intents: unknown[] = [];
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
     const headers = ["Item Code", "Barcode", "Item Name", "MRP", "Selling Price", "Closing Stock", "Group"];
@@ -96,11 +120,24 @@ describe("import control room view", () => {
 
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
     expect(view.getByText("Choose which sheet contains products before continuing.")).toBeTruthy();
-    expect(view.getByRole("combobox", { name: "Product sheet" })).toHaveValue("");
+    const sheetSelector = view.getByRole("combobox", { name: "Product sheet" });
+    const confirmButton = view.getByRole("button", { name: "Use this table and upload" });
+    expect(sheetSelector).toHaveValue("");
     expect(view.queryByText("North Cola")).toBeNull();
     expect(view.queryByText("South Cola")).toBeNull();
-    expect(view.getByRole("button", { name: "Use this table and upload" })).toBeDisabled();
+    expect(confirmButton).toBeDisabled();
     expect(intents).toEqual([]);
+
+    fireEvent.change(sheetSelector, { target: { value: "1" } });
+    expect(sheetSelector).toHaveValue("1");
+    expect(view.getByText("Sheet Stock South")).toBeTruthy();
+    expect(view.getByText("South Cola")).toBeTruthy();
+    expect(view.queryByText("North Cola")).toBeNull();
+    expect(confirmButton).not.toBeDisabled();
+    expect(intents).toEqual([]);
+
+    fireEvent.click(confirmButton);
+    expect(intents).toEqual([{ type: "upload", file, importKind: "fresh_produce_sheet" }]);
   });
 
   it("renders repair state without revealing raw evidence", () => {
