@@ -3,15 +3,13 @@ import { useAddresses } from '../store/addresses';
 import { useSession } from '../store/session';
 import {
   adaptCatalogCategories,
-  adaptCatalogListing,
   type CatalogCategoryWire,
-  type CatalogListingWire,
 } from './catalog-adapter';
 import { ApiError } from './client';
 import type { Category, Product } from './types';
 
 const CATEGORY_PAGE_SIZE = 200;
-const LISTING_PAGE_SIZE = 100;
+const PRODUCT_PAGE_SIZE = 100;
 const MAX_CATALOG_PAGES = 100;
 
 export type ProductSort = 'price_asc' | 'price_desc' | 'discount';
@@ -35,6 +33,74 @@ interface CatalogScope {
   outletId: string;
 }
 
+type CatalogScopeHeaders = {
+  'X-Zapna-Store-ID': string;
+  'X-Zapna-Outlet-ID': string;
+};
+
+interface NativeProductPageResponse {
+  data: {
+    products: Product[];
+    page: {
+      has_more: boolean;
+      next_cursor: string | null;
+    };
+  };
+}
+
+interface NativeProductDetailResponse {
+  data: {
+    product: Product;
+  };
+}
+
+type NativeCatalogResult<T> = {
+  data?: T;
+  error?: unknown;
+  response: { status: number };
+};
+
+interface NativeProductCatalogClient {
+  GET(
+    path: '/v1/catalog/products',
+    options: {
+      params: {
+        header: CatalogScopeHeaders;
+        query: {
+          limit: number;
+          cursor?: string;
+          category_id?: string;
+          search?: string;
+        };
+      };
+    },
+  ): Promise<NativeCatalogResult<NativeProductPageResponse>>;
+  GET(
+    path: '/v1/catalog/products/{product_id}',
+    options: {
+      params: {
+        path: { product_id: string };
+        header: CatalogScopeHeaders;
+      };
+    },
+  ): Promise<NativeCatalogResult<NativeProductDetailResponse>>;
+}
+
+/**
+ * TEMPORARY V5 CONTRACT BRIDGE.
+ *
+ * Remove when the generated @zapna/api-client-ts contract contains BOTH:
+ * - GET /v1/catalog/products
+ * - GET /v1/catalog/products/{product_id}
+ *
+ * Guarded by real-catalog-source-contract.test.mjs, which makes CI reject this bridge as soon as
+ * both generated operations exist. Until then, this preserves the shared client's base URL, auth,
+ * compatibility headers, and cancellation behavior without weakening its app-wide generated type.
+ */
+function nativeProductCatalogClient(): NativeProductCatalogClient {
+  return getCustomerAppApiClient() as unknown as NativeProductCatalogClient;
+}
+
 function currentCatalogScope(): CatalogScope {
   const addressState = useAddresses.getState();
   const selected =
@@ -55,10 +121,7 @@ function currentCatalogScope(): CatalogScope {
   throw new CatalogApiError('scope_unavailable');
 }
 
-function scopeHeaders(scope: CatalogScope): {
-  'X-Zapna-Store-ID': string;
-  'X-Zapna-Outlet-ID': string;
-} {
+function scopeHeaders(scope: CatalogScope): CatalogScopeHeaders {
   return {
     'X-Zapna-Store-ID': scope.storeId,
     'X-Zapna-Outlet-ID': scope.outletId,
@@ -158,14 +221,14 @@ async function listProducts(options: {
   search?: string;
 } = {}): Promise<Product[]> {
   const scope = currentCatalogScope();
-  const rows: CatalogListingWire[] = [];
+  const rows: Product[] = [];
   let cursor: string | undefined;
   for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
-    const result = await getCustomerAppApiClient().GET('/v1/catalog/listings', {
+    const result = await nativeProductCatalogClient().GET('/v1/catalog/products', {
       params: {
         header: scopeHeaders(scope),
         query: {
-          limit: LISTING_PAGE_SIZE,
+          limit: PRODUCT_PAGE_SIZE,
           ...(cursor ? { cursor } : {}),
           ...(options.categoryId ? { category_id: options.categoryId } : {}),
           ...(options.search ? { search: options.search } : {}),
@@ -175,12 +238,13 @@ async function listProducts(options: {
     if (result.error !== undefined || result.data === undefined) {
       throw new CatalogApiError('request_failed', result.response.status);
     }
-    rows.push(...result.data.data.listings);
+    rows.push(...result.data.data.products);
     if (!result.data.data.page.has_more) {
-      return rows.map(adaptCatalogListing);
+      return rows;
     }
-    cursor = result.data.data.page.next_cursor;
-    if (!cursor) throw new CatalogApiError('request_failed', result.response.status);
+    const nextCursor = result.data.data.page.next_cursor;
+    if (!nextCursor) throw new CatalogApiError('request_failed', result.response.status);
+    cursor = nextCursor;
   }
   throw new CatalogApiError('pagination_limit');
 }
@@ -207,17 +271,20 @@ export function searchProducts(query: string): Promise<Product[]> {
 
 export async function getProduct(id: string): Promise<Product> {
   const scope = currentCatalogScope();
-  const result = await getCustomerAppApiClient().GET('/v1/catalog/listings/{listing_id}', {
-    params: {
-      path: { listing_id: id },
-      header: scopeHeaders(scope),
+  const result = await nativeProductCatalogClient().GET(
+    '/v1/catalog/products/{product_id}',
+    {
+      params: {
+        path: { product_id: id },
+        header: scopeHeaders(scope),
+      },
     },
-  });
+  );
   if (result.error !== undefined || result.data === undefined) {
     if (result.response.status === 404) throw new ApiError('not_found');
     throw new CatalogApiError('request_failed', result.response.status);
   }
-  return adaptCatalogListing(result.data.data.listing);
+  return result.data.data.product;
 }
 
 export async function getProductsByIds(ids: string[]): Promise<Product[]> {

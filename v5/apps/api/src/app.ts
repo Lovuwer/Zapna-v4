@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 
 export function buildApp() {
   const app = Fastify({ logger: false });
@@ -7,6 +8,8 @@ export function buildApp() {
     status: "ok",
     service: "zapna-v5-api",
   }));
+
+  registerCustomerCatalogRoutes(app);
 
   return app;
 }
