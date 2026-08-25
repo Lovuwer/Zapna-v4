@@ -65,6 +65,9 @@ export function searchCatalog(
 
   return products
     .map((product, index) => {
+      const subcategoryName = product.subcategoryId
+        ? subcategoriesById.get(product.subcategoryId)
+        : undefined;
       const score = Math.max(
         ...terms.map((term, termIndex) => {
           const aliasPenalty = termIndex === 0 ? 0 : 100;
@@ -74,7 +77,7 @@ export function searchCatalog(
               phraseScore(product.name, term, 800),
               phraseScore(product.brand, term, 700),
               phraseScore(product.tagline, term, 500),
-              phraseScore(subcategoriesById.get(product.subcategoryId), term, 350),
+              phraseScore(subcategoryName, term, 350),
               phraseScore(categoriesById.get(product.categoryId), term, 300)
             ) - aliasPenalty
           );
