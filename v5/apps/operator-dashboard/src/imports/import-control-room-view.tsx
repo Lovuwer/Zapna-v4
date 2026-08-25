@@ -9,8 +9,8 @@ import type {
 import {
   dataRowBounds,
   detectInventoryTable,
-  previewRows,
-  type InventoryTableDetection
+  type InventoryTableDetection,
+  type InventoryTableSheet
 } from "./inventory-table-detector";
 
 export type ImportControlRoomViewProps = Readonly<{
@@ -24,6 +24,9 @@ type TableReviewState = Readonly<{
   selectedSheetIndex: number | null;
   headerRowIndex: number;
 }>;
+
+const TABLE_PREVIEW_ROW_LIMIT = 12;
+const TABLE_PREVIEW_COLUMN_LIMIT = 20;
 
 const stages = [
   ["01", "Upload", "upload"],
@@ -40,13 +43,18 @@ export function ImportControlRoomView({ model, onIntent }: ImportControlRoomView
   const [transferError, setTransferError] = useState<string | null>(null);
   const [tableReview, setTableReview] = useState<TableReviewState | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inspectionSequenceRef = useRef(0);
   const activeStage = stageForProjection(projection.kind);
   const canUpload = model.actions.includes("upload");
 
   async function inspectSelected(file: File) {
+    const inspectionSequence = inspectionSequenceRef.current + 1;
+    inspectionSequenceRef.current = inspectionSequence;
     setTransferError(null);
+    setTableReview(null);
     try {
       const detection = await detectInventoryTable(file);
+      if (inspectionSequence !== inspectionSequenceRef.current) return;
       const selectedSheetIndex = detection.selectedSheetIndex;
       const selectedSheet = selectedSheetIndex === null ? null : detection.sheets[selectedSheetIndex];
       setTableReview({
@@ -56,6 +64,7 @@ export function ImportControlRoomView({ model, onIntent }: ImportControlRoomView
         headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0
       });
     } catch {
+      if (inspectionSequence !== inspectionSequenceRef.current) return;
       setTableReview(null);
       setTransferError("Zapna could not inspect this CSV/XLSX table. Choose another export.");
     }
@@ -136,8 +145,8 @@ function DetectedTableReview({ review, setReview, confirm }: {
 }) {
   const sheet = review.selectedSheetIndex === null ? null : review.detection.sheets[review.selectedSheetIndex];
   const bounds = sheet ? dataRowBounds(sheet, review.headerRowIndex) : null;
-  const rows = sheet ? previewRows(sheet) : [];
-  const maxColumns = Math.max(0, ...rows.map((row) => row.length));
+  const preview = sheet ? boundedPreviewWindow(sheet, review.headerRowIndex) : { startIndex: 0, rows: [] };
+  const maxColumns = Math.max(0, ...preview.rows.map((row) => row.length));
   const showSheetSelector = review.detection.sourceType === "xlsx" && review.detection.sheets.length > 1;
 
   return <section aria-labelledby="detected-table-title">
@@ -160,10 +169,24 @@ function DetectedTableReview({ review, setReview, confirm }: {
       <p>Header row {review.headerRowIndex + 1}</p>
       <p>Data rows {bounds!.start + 1}–{bounds!.end + 1}</p>
       <label>Header row <select aria-label="Header row" value={review.headerRowIndex} onChange={(event) => setReview((current) => current ? { ...current, headerRowIndex: Number(event.target.value) } : current)}>{sheet.rows.slice(0, 25).map((row, index) => <option key={index} value={index}>Row {index + 1}{row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}</option>)}</select></label>
-      <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex} data-header-row={rowIndex === review.headerRowIndex}><th scope="row" className="mono">{rowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>)}</tbody></table></div>
+      <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{preview.rows.map((row, rowIndex) => {
+        const sourceRowIndex = preview.startIndex + rowIndex;
+        return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
+      })}</tbody></table></div>
     </>}
     <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => void confirm()}>Use this table and upload</button></div>
   </section>;
+}
+
+function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ startIndex: number; rows: readonly (readonly string[])[] }> {
+  const maximumStartIndex = Math.max(0, sheet.rows.length - TABLE_PREVIEW_ROW_LIMIT);
+  const startIndex = Math.min(Math.max(0, headerRowIndex - 2), maximumStartIndex);
+  return {
+    startIndex,
+    rows: sheet.rows
+      .slice(startIndex, startIndex + TABLE_PREVIEW_ROW_LIMIT)
+      .map((row) => row.slice(0, TABLE_PREVIEW_COLUMN_LIMIT))
+  };
 }
 
 function ProjectionDetails({ projection, model, onIntent }: { projection: ImportControlRoomProjection; model: SafeImportControlRoomModel; onIntent(intent: ImportControlRoomIntent): void }) {
