@@ -19,7 +19,8 @@ export interface Product {
   name: string;
   images: string[];
   categoryId: string;
-  subcategoryId: string;
+  /** Optional when the Product is assigned only to a canonical root taxonomy node. */
+  subcategoryId?: string;
   etaMins: number; // vestigial - removed when the cart header adopts delivery slots (step 4)
   /** FSSAI veg/non-veg mark (#27). Required on every SKU. */
   isVeg?: boolean;
