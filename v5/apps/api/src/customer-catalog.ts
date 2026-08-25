@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 
 interface CustomerCatalogVariant {
@@ -40,6 +41,12 @@ type CatalogProductRecord = Omit<CustomerCatalogProduct, "soldOut" | "variants">
   variants: readonly CatalogVariantRecord[];
 };
 
+interface CatalogScopeRecord {
+  storeId: string;
+  outletId: string;
+  products: readonly CatalogProductRecord[];
+}
+
 interface CatalogListQuery {
   limit?: string;
   cursor?: string;
@@ -51,15 +58,24 @@ interface CatalogProductParams {
   product_id: string;
 }
 
+type CatalogScopeResolution =
+  | { ok: true; products: readonly CatalogProductRecord[] }
+  | {
+      ok: false;
+      status: 400 | 404;
+      code: "catalog_scope_required" | "catalog_scope_not_found";
+      detail: string;
+    };
+
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
 
 /**
  * T01 deliberately starts with native Product-family records rather than adapting v4 listings.
- * Later import tracer bullets replace this in-memory source with persisted canonical Products and
- * Store Listings without changing the customer HTTP contract established here.
+ * Later import tracer bullets replace these server-owned scope records with persisted store/outlet
+ * context, canonical Products and Store Listings without changing the customer HTTP contract.
  */
-const CATALOG: readonly CatalogProductRecord[] = [
+const PILOT_CATALOG: readonly CatalogProductRecord[] = [
   {
     id: "product:coca-cola-original",
     name: "Coca-Cola Original Taste",
@@ -166,6 +182,63 @@ const CATALOG: readonly CatalogProductRecord[] = [
   },
 ];
 
+/**
+ * Second server-recognized scope exists specifically to prove that a shared Product family does
+ * not imply shared Store Listing identity or commerce facts. The Product id is canonical; the
+ * listing ids, prices and availability belong only to this store/outlet scope.
+ */
+const SECONDARY_CATALOG: readonly CatalogProductRecord[] = [
+  {
+    id: "product:coca-cola-original",
+    name: "Coca-Cola Original Taste",
+    brand: "Coca-Cola",
+    images: [],
+    categoryId: "snacks-drinks",
+    subcategoryId: "cold-drinks-juices",
+    etaMins: 0,
+    variants: [
+      {
+        id: "listing:secondary:coca-cola-original:250ml",
+        label: "250 ml",
+        price: 2300,
+        mrp: 2500,
+        displayPrice: "₹23",
+        displayOriginalPrice: "₹25",
+        displayDiscount: "8% OFF",
+        unitLabel: "250 ml",
+        inStock: false,
+        packBaseQuantity: 250,
+      },
+      {
+        id: "listing:secondary:coca-cola-original:750ml",
+        label: "750 ml",
+        price: 4300,
+        mrp: 4500,
+        displayPrice: "₹43",
+        displayOriginalPrice: "₹45",
+        displayDiscount: "4% OFF",
+        unitLabel: "750 ml",
+        inStock: false,
+        packBaseQuantity: 750,
+      },
+    ],
+  },
+];
+
+/**
+ * This is the server-authoritative scope registry for the T01 in-memory seam. A request can select
+ * only an exact recognized store/outlet pair; arbitrary or mismatched headers never select a
+ * fallback catalog. Persistence later replaces this registry, not the validation behavior.
+ */
+const CATALOG_SCOPES: readonly CatalogScopeRecord[] = [
+  { storeId: "store:pilot", outletId: "outlet:pilot", products: PILOT_CATALOG },
+  {
+    storeId: "store:secondary",
+    outletId: "outlet:secondary",
+    products: SECONDARY_CATALOG,
+  },
+];
+
 function compareStableId(left: CatalogVariantRecord, right: CatalogVariantRecord): number {
   if (left.id < right.id) return -1;
   if (left.id > right.id) return 1;
@@ -247,8 +320,41 @@ function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct
   };
 }
 
-function allCustomerProducts(): CustomerCatalogProduct[] {
-  return CATALOG.map(toCustomerProduct);
+function allCustomerProducts(records: readonly CatalogProductRecord[]): CustomerCatalogProduct[] {
+  return records.map(toCustomerProduct);
+}
+
+function exactHeader(value: string | string[] | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function resolveCatalogScope(headers: IncomingHttpHeaders): CatalogScopeResolution {
+  const storeId = exactHeader(headers["x-zapna-store-id"]);
+  const outletId = exactHeader(headers["x-zapna-outlet-id"]);
+  if (!storeId || !outletId) {
+    return {
+      ok: false,
+      status: 400,
+      code: "catalog_scope_required",
+      detail: "X-Zapna-Store-ID and X-Zapna-Outlet-ID are required",
+    };
+  }
+
+  const scope = CATALOG_SCOPES.find(
+    (candidate) => candidate.storeId === storeId && candidate.outletId === outletId,
+  );
+  if (!scope) {
+    return {
+      ok: false,
+      status: 404,
+      code: "catalog_scope_not_found",
+      detail: "No catalog is available for this store and outlet scope",
+    };
+  }
+
+  return { ok: true, products: scope.products };
 }
 
 function parsePageSize(value: string | undefined): number | null {
@@ -288,10 +394,26 @@ function filterProducts(
   });
 }
 
+function sendScopeError(
+  reply: Parameters<Parameters<FastifyInstance["get"]>[1]>[1],
+  scope: Extract<CatalogScopeResolution, { ok: false }>,
+) {
+  return reply.code(scope.status).send({
+    error: { code: scope.code, detail: scope.detail },
+  });
+}
+
 export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: CatalogListQuery }>(
     "/v1/catalog/products",
     async (request, reply) => {
+      const scope = resolveCatalogScope(request.headers);
+      if (!scope.ok) {
+        return reply.code(scope.status).send({
+          error: { code: scope.code, detail: scope.detail },
+        });
+      }
+
       const limit = parsePageSize(request.query.limit);
       const offset = parseCursor(request.query.cursor);
       if (limit === null || offset === null) {
@@ -303,7 +425,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
         });
       }
 
-      const products = filterProducts(allCustomerProducts(), request.query);
+      const products = filterProducts(allCustomerProducts(scope.products), request.query);
       const pageProducts = products.slice(offset, offset + limit);
       const nextOffset = offset + pageProducts.length;
       const hasMore = nextOffset < products.length;
@@ -322,14 +444,21 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
   app.get<{ Params: CatalogProductParams }>(
     "/v1/catalog/products/:product_id",
     async (request, reply) => {
-      const product = allCustomerProducts().find(
+      const scope = resolveCatalogScope(request.headers);
+      if (!scope.ok) {
+        return reply.code(scope.status).send({
+          error: { code: scope.code, detail: scope.detail },
+        });
+      }
+
+      const product = allCustomerProducts(scope.products).find(
         (candidate) => candidate.id === request.params.product_id,
       );
       if (!product) {
         return reply.code(404).send({
           error: {
             code: "catalog_product_not_found",
-            detail: "No customer Product exists for this Product identity",
+            detail: "No customer Product exists for this Product identity in this store scope",
           },
         });
       }
