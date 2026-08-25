@@ -84,6 +84,25 @@ describe("import control room view", () => {
     expect(view.queryByText("Total Items")).toBeNull();
   });
 
+  it("golden 05 requires an operator sheet choice when product candidates are comparable", async () => {
+    const intents: unknown[] = [];
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+    const headers = ["Item Code", "Barcode", "Item Name", "MRP", "Selling Price", "Closing Stock", "Group"];
+    const file = new File([makeXlsx([
+      { name: "Stock North", rows: [headers, ["N-1", "8901000000001", "North Cola", "45", "42", "9", "BEVERAGES"]] },
+      { name: "Stock South", rows: [headers, ["S-1", "8901000000002", "South Cola", "45", "42", "11", "BEVERAGES"]] }
+    ])], "05-multi-sheet-ambiguous.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    chooseFile(view.container, file);
+
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Choose which sheet contains products before continuing.")).toBeTruthy();
+    expect(view.getByRole("combobox", { name: "Product sheet" })).toHaveValue("");
+    expect(view.queryByText("North Cola")).toBeNull();
+    expect(view.queryByText("South Cola")).toBeNull();
+    expect(view.getByRole("button", { name: "Use this table and upload" })).toBeDisabled();
+    expect(intents).toEqual([]);
+  });
+
   it("renders repair state without revealing raw evidence", () => {
     render(<ImportControlRoomView model={model({ kind: "repair_required", serverVersion: 4, importRunId: "run-123456789", applyLedgerId: "ledger-123456789", reasonCode: "apply_failed" })} onIntent={() => {}} />);
     expect(screen.getByRole("heading", { name: "Repair required" })).toBeTruthy();
