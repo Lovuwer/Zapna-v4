@@ -87,10 +87,15 @@ interface NativeProductCatalogClient {
 }
 
 /**
- * The shared OpenAPI client already owns base URL, auth, compatibility headers, and request
- * cancellation. T01 adds the native v5 Product route before the copied v4 generated schema is
- * regenerated, so this narrow structural view exposes only the two new calls instead of weakening
- * the app-wide client type.
+ * TEMPORARY V5 CONTRACT BRIDGE.
+ *
+ * Remove when the generated @zapna/api-client-ts contract contains BOTH:
+ * - GET /v1/catalog/products
+ * - GET /v1/catalog/products/{product_id}
+ *
+ * Guarded by real-catalog-source-contract.test.mjs, which makes CI reject this bridge as soon as
+ * both generated operations exist. Until then, this preserves the shared client's base URL, auth,
+ * compatibility headers, and cancellation behavior without weakening its app-wide generated type.
  */
 function nativeProductCatalogClient(): NativeProductCatalogClient {
   return getCustomerAppApiClient() as unknown as NativeProductCatalogClient;
