@@ -34,3 +34,6 @@ jobs:
       - name: Typecheck operator dashboard
         working-directory: v5
         run: pnpm --filter @zapna/operator-dashboard typecheck
+      - name: Run full v5 check
+        working-directory: v5
+        run: pnpm check
