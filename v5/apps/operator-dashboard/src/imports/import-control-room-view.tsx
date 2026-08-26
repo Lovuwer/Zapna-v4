@@ -6,11 +6,27 @@ import type {
   ImportControlRoomIntent,
   SafeImportControlRoomModel
 } from "./import-control-room-controller";
+import {
+  dataRowBounds,
+  detectInventoryTable,
+  type InventoryTableDetection,
+  type InventoryTableSheet
+} from "./inventory-table-detector";
 
 export type ImportControlRoomViewProps = Readonly<{
   model: SafeImportControlRoomModel;
   onIntent(intent: ImportControlRoomIntent): void;
 }>;
+
+type TableReviewState = Readonly<{
+  file: File;
+  detection: InventoryTableDetection;
+  selectedSheetIndex: number | null;
+  headerRowIndex: number;
+}>;
+
+const TABLE_PREVIEW_ROW_LIMIT = 12;
+const TABLE_PREVIEW_COLUMN_LIMIT = 20;
 
 const stages = [
   ["01", "Upload", "upload"],
@@ -25,14 +41,40 @@ export function ImportControlRoomView({ model, onIntent }: ImportControlRoomView
   const { projection } = model;
   const [importKind, setImportKind] = useState<"stock_sheet" | "fresh_produce_sheet">("fresh_produce_sheet");
   const [transferError, setTransferError] = useState<string | null>(null);
+  const [tableReview, setTableReview] = useState<TableReviewState | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inspectionSequenceRef = useRef(0);
   const activeStage = stageForProjection(projection.kind);
   const canUpload = model.actions.includes("upload");
+
+  async function inspectSelected(file: File) {
+    const inspectionSequence = inspectionSequenceRef.current + 1;
+    inspectionSequenceRef.current = inspectionSequence;
+    setTransferError(null);
+    setTableReview(null);
+    try {
+      const detection = await detectInventoryTable(file);
+      if (inspectionSequence !== inspectionSequenceRef.current) return;
+      const selectedSheetIndex = detection.selectedSheetIndex;
+      const selectedSheet = selectedSheetIndex === null ? null : detection.sheets[selectedSheetIndex];
+      setTableReview({
+        file,
+        detection,
+        selectedSheetIndex,
+        headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0
+      });
+    } catch {
+      if (inspectionSequence !== inspectionSequenceRef.current) return;
+      setTableReview(null);
+      setTransferError("Zapna could not inspect this CSV/XLSX table. Choose another export.");
+    }
+  }
 
   async function uploadSelected(file: File) {
     setTransferError(null);
     try {
       onIntent({ type: "upload", file, importKind });
+      setTableReview(null);
     } catch {
       setTransferError("The file could not be prepared for secure transfer.");
     } finally {
@@ -47,8 +89,14 @@ export function ImportControlRoomView({ model, onIntent }: ImportControlRoomView
     </header>
     <div className="control-room">
       <aside className="rail" aria-label="Import stages"><div className="rail-heading"><h2>Run stages</h2><span className="mono">{activeStage}/06</span></div><ol className="stage-list" aria-label="Import run progress" tabIndex={0}>{stages.map(([index, label, key]) => <li key={key} data-active={key === activeStage}><span className="stage-index">{index}</span><span>{label}</span><span className="stage-state">{key === activeStage ? "current" : "—"}</span></li>)}</ol></aside>
-      <section className="workspace" aria-labelledby="workspace-title"><div className="workspace-top"><div><div className="eyebrow">Backend-owned state</div><h2 id="workspace-title">{projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{projection.kind.replaceAll("_", " ")}</span></div><div className="workspace-body"><ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} />{projection.kind === "empty" ? <EmptyImportWorkspace canUpload={canUpload} importKind={importKind} setImportKind={setImportKind} fileRef={fileRef} uploading={model.busy} uploadSelected={uploadSelected} transferError={transferError} /> : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} />}</div></section>
-      <aside className="audit-rail" aria-label="Provenance and audit"><div className="rail-heading"><h2>Evidence</h2><span className="mono">safe view</span></div><dl className="evidence-list"><div><dt>Import run</dt><dd>{"importRunId" in projection && projection.importRunId ? shortId(projection.importRunId) : "not started"}</dd></div>{"previewHash" in projection && projection.previewHash ? <div><dt>Preview hash</dt><dd>{shortId(projection.previewHash)}</dd></div> : null}{"approvedDecisionSetHash" in projection && projection.approvedDecisionSetHash ? <div><dt>Decision set</dt><dd>{shortId(projection.approvedDecisionSetHash)}</dd></div> : null}<div><dt>Authority</dt><dd>V2-004 / V2-026 / V2-025</dd></div><div><dt>Raw source</dt><dd>never rendered</dd></div><div><dt>Provider material</dt><dd>metadata only</dd></div></dl></aside>
+      <section className="workspace" aria-labelledby="workspace-title">
+        <div className="workspace-top"><div><div className="eyebrow">Backend-owned state</div><h2 id="workspace-title">{projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{projection.kind.replaceAll("_", " ")}</span></div>
+        <div className="workspace-body">
+          <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} />
+          {projection.kind === "empty" ? <EmptyImportWorkspace canUpload={canUpload} importKind={importKind} setImportKind={setImportKind} fileRef={fileRef} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} /> : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} />}
+        </div>
+      </section>
+      <aside className="audit-rail" aria-label="Provenance and audit"><div className="rail-heading"><h2>Evidence</h2><span className="mono">safe view</span></div><dl className="evidence-list"><div><dt>Import run</dt><dd>{"importRunId" in projection && projection.importRunId ? shortId(projection.importRunId) : "not started"}</dd></div>{"previewHash" in projection && projection.previewHash ? <div><dt>Preview hash</dt><dd>{shortId(projection.previewHash)}</dd></div> : null}{"approvedDecisionSetHash" in projection && projection.approvedDecisionSetHash ? <div><dt>Decision set</dt><dd>{shortId(projection.approvedDecisionSetHash)}</dd></div> : null}<div><dt>Authority</dt><dd>V2-004 / V2-026 / V2-025</dd></div><div><dt>Raw source</dt><dd>{tableReview ? "bounded local preview" : "never rendered"}</dd></div><div><dt>Provider material</dt><dd>metadata only</dd></div></dl></aside>
     </div>
   </div>;
 }
@@ -63,8 +111,82 @@ function ProjectionBanner({ projection, protectedHandoff, onRetry }: { projectio
   return <div className="state-banner" role="status"><div><strong>{projection.kind === "empty" ? "Ready for a new import" : projectionTitle(projection)}</strong><span>{projectionMessage(projection)}</span></div></div>;
 }
 
-function EmptyImportWorkspace(props: { canUpload: boolean; importKind: "stock_sheet" | "fresh_produce_sheet"; setImportKind: (value: "stock_sheet" | "fresh_produce_sheet") => void; fileRef: RefObject<HTMLInputElement | null>; uploading: boolean; uploadSelected: (file: File) => Promise<void>; transferError: string | null }) {
-  return <div className="empty-workspace"><div><div className="eyebrow">No active import run</div><h3>Start with a supplier sheet</h3><p>Choose the server-recognized import kind, then upload a CSV or XLSX. Scan and parse state will appear here after the API confirms each transition.</p><div className="upload-controls"><label><span>Choose file</span><input ref={props.fileRef} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!props.canUpload || props.uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void props.uploadSelected(file); }} /></label><label><span><input type="radio" name="import-kind" checked={props.importKind === "fresh_produce_sheet"} onChange={() => props.setImportKind("fresh_produce_sheet")} /> Fresh produce</span></label><label><span><input type="radio" name="import-kind" checked={props.importKind === "stock_sheet"} onChange={() => props.setImportKind("stock_sheet")} /> Ordinary stock</span></label></div>{props.uploading ? <p className="eyebrow" aria-live="polite">Preparing secure transfer…</p> : null}{props.transferError ? <p className="error-note" role="alert">{props.transferError}</p> : null}</div></div>;
+function EmptyImportWorkspace(props: {
+  canUpload: boolean;
+  importKind: "stock_sheet" | "fresh_produce_sheet";
+  setImportKind: (value: "stock_sheet" | "fresh_produce_sheet") => void;
+  fileRef: RefObject<HTMLInputElement | null>;
+  uploading: boolean;
+  inspectSelected: (file: File) => Promise<void>;
+  uploadSelected: (file: File) => Promise<void>;
+  tableReview: TableReviewState | null;
+  setTableReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
+  transferError: string | null;
+}) {
+  return <div className="empty-workspace"><div>
+    <div className="eyebrow">No active import run</div>
+    <h3>Start with a supplier sheet</h3>
+    <p>Choose the server-recognized import kind, then upload a CSV or XLSX. Zapna will show the detected table before the upload continues.</p>
+    <div className="upload-controls">
+      <label><span>Choose file</span><input ref={props.fileRef} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!props.canUpload || props.uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void props.inspectSelected(file); }} /></label>
+      <label><span><input type="radio" name="import-kind" checked={props.importKind === "fresh_produce_sheet"} onChange={() => props.setImportKind("fresh_produce_sheet")} /> Fresh produce</span></label>
+      <label><span><input type="radio" name="import-kind" checked={props.importKind === "stock_sheet"} onChange={() => props.setImportKind("stock_sheet")} /> Ordinary stock</span></label>
+    </div>
+    {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={() => props.uploadSelected(props.tableReview!.file)} /> : null}
+    {props.uploading ? <p className="eyebrow" aria-live="polite">Preparing secure transfer…</p> : null}
+    {props.transferError ? <p className="error-note" role="alert">{props.transferError}</p> : null}
+  </div></div>;
+}
+
+function DetectedTableReview({ review, setReview, confirm }: {
+  review: TableReviewState;
+  setReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
+  confirm: () => Promise<void>;
+}) {
+  const sheet = review.selectedSheetIndex === null ? null : review.detection.sheets[review.selectedSheetIndex];
+  const bounds = sheet ? dataRowBounds(sheet, review.headerRowIndex) : null;
+  const preview = sheet ? boundedPreviewWindow(sheet, review.headerRowIndex) : { startIndex: 0, rows: [] };
+  const maxColumns = Math.max(0, ...preview.rows.map((row) => row.length));
+  const showSheetSelector = review.detection.sourceType === "xlsx" && review.detection.sheets.length > 1;
+
+  return <section aria-labelledby="detected-table-title">
+    <p className="section-label">Review before upload</p>
+    <h3 id="detected-table-title">Detected inventory table</h3>
+    {showSheetSelector ? <label>Product sheet <select aria-label="Product sheet" value={review.selectedSheetIndex ?? ""} onChange={(event) => {
+      const selectedSheetIndex = event.target.value === "" ? null : Number(event.target.value);
+      setReview((current) => {
+        if (!current) return current;
+        const selectedSheet = selectedSheetIndex === null ? null : current.detection.sheets[selectedSheetIndex];
+        return {
+          ...current,
+          selectedSheetIndex,
+          headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0
+        };
+      });
+    }}><option value="">Choose a product sheet</option>{review.detection.sheets.map((candidate, index) => <option key={index} value={index}>{candidate.name}</option>)}</select></label> : null}
+    {!sheet ? <p>Choose which sheet contains products before continuing.</p> : <>
+      <p>{review.detection.sourceType === "csv" ? "CSV table" : `Sheet ${sheet.name}`}</p>
+      <p>Header row {review.headerRowIndex + 1}</p>
+      <p>Data rows {bounds!.start + 1}–{bounds!.end + 1}</p>
+      <label>Header row <select aria-label="Header row" value={review.headerRowIndex} onChange={(event) => setReview((current) => current ? { ...current, headerRowIndex: Number(event.target.value) } : current)}>{sheet.rows.slice(0, 25).map((row, index) => <option key={index} value={index}>Row {index + 1}{row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}</option>)}</select></label>
+      <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{preview.rows.map((row, rowIndex) => {
+        const sourceRowIndex = preview.startIndex + rowIndex;
+        return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
+      })}</tbody></table></div>
+    </>}
+    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => void confirm()}>Use this table and upload</button></div>
+  </section>;
+}
+
+function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ startIndex: number; rows: readonly (readonly string[])[] }> {
+  const maximumStartIndex = Math.max(0, sheet.rows.length - TABLE_PREVIEW_ROW_LIMIT);
+  const startIndex = Math.min(Math.max(0, headerRowIndex - 2), maximumStartIndex);
+  return {
+    startIndex,
+    rows: sheet.rows
+      .slice(startIndex, startIndex + TABLE_PREVIEW_ROW_LIMIT)
+      .map((row) => row.slice(0, TABLE_PREVIEW_COLUMN_LIMIT))
+  };
 }
 
 function ProjectionDetails({ projection, model, onIntent }: { projection: ImportControlRoomProjection; model: SafeImportControlRoomModel; onIntent(intent: ImportControlRoomIntent): void }) {
