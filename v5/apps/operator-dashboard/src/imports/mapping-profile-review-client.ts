@@ -1,0 +1,167 @@
+import type { OperatorAuthMode } from "../config/operator-runtime-config";
+import {
+  MAPPING_TARGET_FIELDS,
+  type HumanConfirmedMappingProfile,
+  type MappingDecision,
+  type MappingProfileProposal,
+  type MappingProfileReviewPort,
+  type MappingProfileReviewResult,
+  type MappingReviewRow,
+  type MappingTargetField
+} from "./mapping-profile-review";
+
+export function createMappingProfileReviewClient(options: Readonly<{
+  authMode: OperatorAuthMode;
+  authToken?: () => Promise<string | null>;
+  deviceBindingProof: (signal?: AbortSignal) => Promise<string>;
+  fetch?: typeof globalThis.fetch;
+}>): MappingProfileReviewPort {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+
+  async function request<T>(path: string, body: unknown, parse: (value: unknown) => T | null, signal?: AbortSignal): Promise<MappingProfileReviewResult<T>> {
+    try {
+      const proof = await options.deviceBindingProof(signal);
+      if (typeof proof !== "string" || proof.trim() === "") {
+        return { ok: false, problem: { code: "auth.device_binding_failed", title: "Device verification is unavailable.", retryable: true } };
+      }
+      const headers = new Headers({
+        "content-type": "application/json",
+        "X-Zapna-Client-Surface": "operator_web",
+        "X-Device-Binding-Proof": proof.trim()
+      });
+      if (options.authMode === "bearer") {
+        if (!options.authToken) throw new Error("bearer_auth_token_provider_required");
+        const token = await options.authToken();
+        if (!token) return { ok: false, problem: { code: "auth.session_required", title: "The operator session is unavailable.", retryable: false } };
+        headers.set("authorization", `Bearer ${token}`);
+      }
+      const response = await fetchImpl(path, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        credentials: options.authMode === "cookie" ? "include" : "omit",
+        signal
+      });
+      const payload = await response.json().catch(() => null) as unknown;
+      if (!response.ok) return problem(payload, response.status);
+      const parsed = parse(payload);
+      if (!parsed) return { ok: false, problem: { code: "contract.incompatible", title: "The mapping review response is not usable.", retryable: false } };
+      return { ok: true, data: parsed };
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return { ok: false, problem: { code: "system.dependency_unready", title: "The mapping review service is unavailable.", retryable: true } };
+    }
+  }
+
+  return {
+    propose: (input) => request(
+      `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/mapping-profile-proposals`,
+      {
+        aiSampleDisclosureAcknowledged: input.aiSampleDisclosureAcknowledged,
+        sheetName: input.sample.sheetName,
+        headerRowNumber: input.sample.headerRowNumber,
+        headers: input.sample.headers,
+        rows: input.sample.rows
+      },
+      parseProposal,
+      input.signal
+    ),
+    confirm: (input) => request(
+      `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/mapping-profiles`,
+      {
+        proposalId: input.proposalId,
+        humanConfirmed: input.humanConfirmed,
+        sourceProductIdentity: input.sourceProductIdentity,
+        mappings: input.mappings
+      },
+      parseConfirmedProfile,
+      input.signal
+    )
+  };
+}
+
+function parseProposal(input: unknown): MappingProfileProposal | null {
+  if (!isRecord(input) || typeof input.proposalId !== "string" || !Array.isArray(input.mappingRows) || !isRecord(input.sourceProductIdentity)) return null;
+  const mappingRows: MappingReviewRow[] = [];
+  for (const row of input.mappingRows) {
+    const parsed = parseMappingRow(row);
+    if (!parsed) return null;
+    mappingRows.push(parsed);
+  }
+  const identity = input.sourceProductIdentity;
+  if ((identity.recommendedSourceHeader !== null && typeof identity.recommendedSourceHeader !== "string") || typeof identity.recommendation !== "string" || typeof identity.explanation !== "string" || typeof identity.example !== "string") return null;
+  return {
+    proposalId: input.proposalId,
+    mappingRows,
+    sourceProductIdentity: {
+      recommendedSourceHeader: identity.recommendedSourceHeader as string | null,
+      recommendation: identity.recommendation,
+      explanation: identity.explanation,
+      example: identity.example
+    }
+  };
+}
+
+function parseMappingRow(input: unknown): MappingReviewRow | null {
+  if (!isRecord(input) || typeof input.sourceHeader !== "string" || !Array.isArray(input.examples) || !input.examples.every((value) => typeof value === "string") || typeof input.valueShape !== "string" || !validTarget(input.suggestedField) || !validTarget(input.providerSuggestedField) || typeof input.explanation !== "string" || (input.providerExplanation !== null && typeof input.providerExplanation !== "string") || typeof input.needsReview !== "boolean" || typeof input.canIgnore !== "boolean") return null;
+  return {
+    sourceHeader: input.sourceHeader,
+    examples: input.examples as string[],
+    valueShape: input.valueShape,
+    suggestedField: input.suggestedField as MappingTargetField | null,
+    providerSuggestedField: input.providerSuggestedField as MappingTargetField | null,
+    explanation: input.explanation,
+    providerExplanation: input.providerExplanation as string | null,
+    needsReview: input.needsReview,
+    canIgnore: input.canIgnore
+  };
+}
+
+function parseConfirmedProfile(input: unknown): HumanConfirmedMappingProfile | null {
+  if (!isRecord(input) || typeof input.mappingProfileId !== "string" || !positiveInteger(input.profileVersion) || input.confirmationState !== "human_confirmed" || !isRecord(input.sourceShape) || !isRecord(input.sourceProductIdentity) || typeof input.sourceProductIdentity.sourceHeader !== "string" || !["item_code", "barcode", "source_field"].includes(String(input.sourceProductIdentity.mappedFact)) || !Array.isArray(input.mappings)) return null;
+  const sourceShape = input.sourceShape;
+  if (typeof sourceShape.sheetName !== "string" || !positiveInteger(sourceShape.headerRowNumber) || !Array.isArray(sourceShape.headers) || sourceShape.headers.length === 0 || !sourceShape.headers.every((header) => typeof header === "string" && header.length > 0)) return null;
+  const mappings: Array<MappingDecision & { ignored: boolean }> = [];
+  for (const raw of input.mappings) {
+    if (!isRecord(raw) || typeof raw.sourceHeader !== "string" || !validTarget(raw.targetField) || typeof raw.ignored !== "boolean") return null;
+    mappings.push({ sourceHeader: raw.sourceHeader, targetField: raw.targetField as MappingTargetField | null, ignored: raw.ignored });
+  }
+  return {
+    mappingProfileId: input.mappingProfileId,
+    profileVersion: input.profileVersion,
+    confirmationState: "human_confirmed",
+    sourceShape: {
+      sheetName: sourceShape.sheetName,
+      headerRowNumber: sourceShape.headerRowNumber,
+      headers: sourceShape.headers as string[]
+    },
+    sourceProductIdentity: {
+      sourceHeader: input.sourceProductIdentity.sourceHeader,
+      mappedFact: input.sourceProductIdentity.mappedFact as "item_code" | "barcode" | "source_field"
+    },
+    mappings
+  };
+}
+
+function validTarget(value: unknown): value is MappingTargetField | null {
+  return value === null || (typeof value === "string" && (MAPPING_TARGET_FIELDS as readonly string[]).includes(value));
+}
+
+function problem(payload: unknown, status: number): MappingProfileReviewResult<never> {
+  if (isRecord(payload) && typeof payload.code === "string" && typeof payload.title === "string") {
+    return { ok: false, problem: { code: payload.code, title: payload.title, retryable: status >= 500 } };
+  }
+  return { ok: false, problem: { code: "system.dependency_unready", title: "The mapping review request failed.", retryable: status >= 500 } };
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
