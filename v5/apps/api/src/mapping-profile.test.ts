@@ -133,3 +133,127 @@ test("golden 06 and 41 create a bounded independently-reviewed mapping proposal"
     await app.close();
   }
 });
+
+test("golden 07 and 08 require human confirmation while allowing edits and ignored columns", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            mappings: [
+              { sourceHeader: "ITEMCODE", targetField: "item_code", confidence: 0.99, explanation: "Stable item code." },
+              { sourceHeader: "BARCODE", targetField: "barcode", confidence: 0.99, explanation: "Barcode-shaped source fact." },
+              { sourceHeader: "ITEMNAME", targetField: "display_name", confidence: 0.99, explanation: "Product name." },
+              { sourceHeader: "RATE", targetField: "selling_price_paise", confidence: 0.7, explanation: "Likely a price, but ambiguous." },
+              { sourceHeader: "COMMENT", targetField: null, confidence: 0.99, explanation: "Not needed for catalog import." },
+              { sourceHeader: "CLOSING STOCK", targetField: "stock_quantity", confidence: 0.99, explanation: "Current stock." }
+            ],
+            uncertainties: ["RATE"]
+          })
+        }]
+      }
+    }]
+  }), { status: 200, headers: { "content-type": "application/json" } });
+
+  const app = buildApp();
+  try {
+    const proposalResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITEMCODE", "BARCODE", "ITEMNAME", "RATE", "COMMENT", "CLOSING STOCK"],
+        rows: [
+          ["100482", "8901234567890", "Coca-Cola 750ml", "42", "promo", "14"],
+          ["100483", "8901234567891", "Pepsi 1L", "72", "", "32"]
+        ]
+      }
+    });
+    assert.equal(proposalResponse.statusCode, 201);
+    const proposal = proposalResponse.json();
+    const rate = proposal.mappingRows.find((row: { sourceHeader: string }) => row.sourceHeader === "RATE");
+    assert.equal(rate.suggestedField, null);
+    assert.equal(rate.providerSuggestedField, "selling_price_paise");
+    assert.equal(rate.needsReview, true);
+    const comment = proposal.mappingRows.find((row: { sourceHeader: string }) => row.sourceHeader === "COMMENT");
+    assert.equal(comment.canIgnore, true);
+
+    const decisions = [
+      { sourceHeader: "ITEMCODE", targetField: "item_code" },
+      { sourceHeader: "BARCODE", targetField: "barcode" },
+      { sourceHeader: "ITEMNAME", targetField: "display_name" },
+      { sourceHeader: "RATE", targetField: "selling_price_paise" },
+      { sourceHeader: "COMMENT", targetField: null },
+      { sourceHeader: "CLOSING STOCK", targetField: "stock_quantity" }
+    ];
+
+    const rejected = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
+      payload: {
+        proposalId: proposal.proposalId,
+        humanConfirmed: false,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: decisions
+      }
+    });
+    assert.equal(rejected.statusCode, 400);
+    assert.equal(rejected.json().code, "mapping.human_confirmation_required");
+
+    const confirmed = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
+      payload: {
+        proposalId: proposal.proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: decisions
+      }
+    });
+    assert.equal(confirmed.statusCode, 201);
+    const profile = confirmed.json();
+    assert.equal(profile.profileVersion, 1);
+    assert.equal(profile.confirmationState, "human_confirmed");
+    assert.deepEqual(profile.sourceProductIdentity, {
+      sourceHeader: "ITEMCODE",
+      mappedFact: "item_code"
+    });
+    assert.deepEqual(
+      profile.mappings.filter((mapping: { sourceHeader: string }) => ["ITEMCODE", "BARCODE", "RATE", "COMMENT"].includes(mapping.sourceHeader)),
+      [
+        { sourceHeader: "ITEMCODE", targetField: "item_code", ignored: false },
+        { sourceHeader: "BARCODE", targetField: "barcode", ignored: false },
+        { sourceHeader: "RATE", targetField: "selling_price_paise", ignored: false },
+        { sourceHeader: "COMMENT", targetField: null, ignored: true }
+      ]
+    );
+
+    const readBack = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles/${profile.mappingProfileId}`
+    });
+    assert.equal(readBack.statusCode, 200);
+    assert.deepEqual(readBack.json(), profile);
+
+    const otherStore = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-2/outlets/outlet-2/operator/mapping-profiles/${profile.mappingProfileId}`
+    });
+    assert.equal(otherStore.statusCode, 404);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = originalModel;
+    await app.close();
+  }
+});
