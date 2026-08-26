@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev:api": "pnpm --filter @zapna/v5-api dev",
+    "off:prepare": "pnpm --filter @zapna/v5-api off:prepare",
     "typecheck": "pnpm -r typecheck",
     "test:api": "pnpm --filter @zapna/v5-api test",
     "test:customer": "pnpm --filter @zapna/customer-app test",

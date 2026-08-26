@@ -1,0 +1,8 @@
+code	url	product_name	brands	quantity	image_front_url
+3017624010701	https://world.openfoodfacts.org/product/3017624010701	Nutella	Ferrero	350 g	https://images.openfoodfacts.org/images/products/301/762/401/0701/front_en.123.400.jpg
+8901030895487	https://world.openfoodfacts.org/product/8901030895487	Red Label Tea	Brooke Bond	500 g
+not-a-gtin	https://world.openfoodfacts.org/product/not-a-gtin	Store internal item	Example	1 item
+0000000000000	https://world.openfoodfacts.org/product/0000000000000	Empty identifier	Example	1 item
+2000000000008	https://world.openfoodfacts.org/product/2000000000008	Variable measure label	Example	1 item
+400000000008	https://world.openfoodfacts.org/product/400000000008	Store-use UPC	Example	1 item
+0200000000004	https://world.openfoodfacts.org/product/0200000000004	Restricted-circulation EAN	Example	1 item
