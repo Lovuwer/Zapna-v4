@@ -669,6 +669,14 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
       explanation: rawMapping.explanation.trim(),
     });
   }
+
+  if (seen.size !== headers.size) {
+    throw new MappingProviderError(
+      502,
+      "mapping.provider_invalid_response",
+      "AI-assisted mapping review did not account for every source column.",
+    );
+  }
   return result;
 }
 
