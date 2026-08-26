@@ -6,3 +6,5 @@ not-a-gtin	https://world.openfoodfacts.org/product/not-a-gtin	Store internal ite
 2000000000008	https://world.openfoodfacts.org/product/2000000000008	Variable measure label	Example	1 item
 400000000008	https://world.openfoodfacts.org/product/400000000008	Store-use UPC	Example	1 item
 0200000000004	https://world.openfoodfacts.org/product/0200000000004	Restricted-circulation EAN	Example	1 item
+00000017	https://world.openfoodfacts.org/product/00000017	Restricted-circulation GTIN-8 zero prefix	Example	1 item
+20000004	https://world.openfoodfacts.org/product/20000004	Restricted-circulation GTIN-8 two prefix	Example	1 item

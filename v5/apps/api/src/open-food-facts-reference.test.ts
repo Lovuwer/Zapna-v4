@@ -21,7 +21,7 @@ test("a prepared Open Food Facts export is queryable by normalized trustworthy G
       sourcePath,
       indexPath,
     });
-    assert.deepEqual(result, { importedCount: 2, skippedCount: 5 });
+    assert.deepEqual(result, { importedCount: 2, skippedCount: 7 });
     await rm(sourcePath);
 
     const reference = openOpenFoodFactsReferenceIndex(indexPath);
@@ -45,6 +45,8 @@ test("a prepared Open Food Facts export is queryable by normalized trustworthy G
         },
       });
       assert.equal(reference.lookupByGtin("not-a-gtin"), undefined);
+      assert.equal(reference.lookupByGtin("00000017"), undefined);
+      assert.equal(reference.lookupByGtin("20000004"), undefined);
     } finally {
       reference.close();
     }

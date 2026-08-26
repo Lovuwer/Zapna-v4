@@ -257,6 +257,7 @@ function normalizeTrustworthyGtin(value: string): string | undefined {
 }
 
 function isRestrictedCirculationGtin(digits: string): boolean {
+  if (digits.length === 8) return /^[02]/.test(digits);
   if (digits.length === 12) return /^[24]/.test(digits);
   if (digits.length === 13) return /^(?:02|04|2)/.test(digits);
   if (digits.length === 14) {
