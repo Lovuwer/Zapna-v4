@@ -116,7 +116,9 @@ function parseMappingRow(input: unknown): MappingReviewRow | null {
 }
 
 function parseConfirmedProfile(input: unknown): HumanConfirmedMappingProfile | null {
-  if (!isRecord(input) || typeof input.mappingProfileId !== "string" || !positiveInteger(input.profileVersion) || input.confirmationState !== "human_confirmed" || !isRecord(input.sourceProductIdentity) || typeof input.sourceProductIdentity.sourceHeader !== "string" || !["item_code", "barcode", "source_field"].includes(String(input.sourceProductIdentity.mappedFact)) || !Array.isArray(input.mappings)) return null;
+  if (!isRecord(input) || typeof input.mappingProfileId !== "string" || !positiveInteger(input.profileVersion) || input.confirmationState !== "human_confirmed" || !isRecord(input.sourceShape) || !isRecord(input.sourceProductIdentity) || typeof input.sourceProductIdentity.sourceHeader !== "string" || !["item_code", "barcode", "source_field"].includes(String(input.sourceProductIdentity.mappedFact)) || !Array.isArray(input.mappings)) return null;
+  const sourceShape = input.sourceShape;
+  if (typeof sourceShape.sheetName !== "string" || !positiveInteger(sourceShape.headerRowNumber) || !Array.isArray(sourceShape.headers) || sourceShape.headers.length === 0 || !sourceShape.headers.every((header) => typeof header === "string" && header.length > 0)) return null;
   const mappings: Array<MappingDecision & { ignored: boolean }> = [];
   for (const raw of input.mappings) {
     if (!isRecord(raw) || typeof raw.sourceHeader !== "string" || !validTarget(raw.targetField) || typeof raw.ignored !== "boolean") return null;
@@ -126,6 +128,11 @@ function parseConfirmedProfile(input: unknown): HumanConfirmedMappingProfile | n
     mappingProfileId: input.mappingProfileId,
     profileVersion: input.profileVersion,
     confirmationState: "human_confirmed",
+    sourceShape: {
+      sheetName: sourceShape.sheetName,
+      headerRowNumber: sourceShape.headerRowNumber,
+      headers: sourceShape.headers as string[]
+    },
     sourceProductIdentity: {
       sourceHeader: input.sourceProductIdentity.sourceHeader,
       mappedFact: input.sourceProductIdentity.mappedFact as "item_code" | "barcode" | "source_field"
