@@ -257,3 +257,34 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
     await app.close();
   }
 });
+
+test("golden 09 rejects duplicate normalized headers before provider review", async () => {
+  const originalFetch = globalThis.fetch;
+  let providerCallCount = 0;
+  globalThis.fetch = async () => {
+    providerCallCount += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = buildApp();
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITEM CODE", "ITEM_CODE", "ITEMNAME", "BALQTY"],
+        rows: [["100482", "100482", "Coca-Cola 750ml", "14"]]
+      }
+    });
+
+    assert.equal(response.statusCode, 422);
+    assert.equal(response.json().code, "mapping.duplicate_normalized_header");
+    assert.equal(providerCallCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
