@@ -25,3 +25,6 @@ jobs:
       - name: Run mapping-profile HTTP behavior tests
         working-directory: v5
         run: pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
+      - name: Run operator mapping routing regressions
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/mapping-profile-review-client.test.ts src/imports/mapping-profile-gateway.test.ts
