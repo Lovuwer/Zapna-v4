@@ -29,20 +29,32 @@ const model = {
 
 describe("mapping profile review", () => {
   it("golden 41 requires the operator to acknowledge the AI sample disclosure before review", () => {
+    const reviews: boolean[] = [];
     const intents: unknown[] = [];
 
-    render(<ImportControlRoomView model={model} onIntent={(intent) => intents.push(intent)} />);
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={(intent) => intents.push(intent)}
+      mappingProfileReview={{
+        state: {},
+        onSample: () => {},
+        onReview: (acknowledged) => reviews.push(acknowledged),
+        onConfirm: () => {}
+      }}
+    />);
 
     expect(screen.getByText(/only the selected sheet headers and a small sample of rows/i)).toBeTruthy();
     const reviewButton = screen.getByRole("button", { name: /review mapping with ai/i });
     expect(reviewButton).toBeDisabled();
+    expect(reviews).toEqual([]);
     expect(intents).toEqual([]);
 
     fireEvent.click(screen.getByRole("checkbox", { name: /i understand/i }));
     expect(reviewButton).not.toBeDisabled();
     fireEvent.click(reviewButton);
 
-    expect(intents).toEqual([{ type: "start_mapping", providerMode: "provider_if_available" }]);
+    expect(reviews).toEqual([true]);
+    expect(intents).toEqual([]);
   });
 
   it("golden 07 and 08 let the operator edit ambiguity, ignore extras, and keep Item Code separate from barcode", () => {
@@ -66,7 +78,7 @@ describe("mapping profile review", () => {
     const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
 
     render(<ImportControlRoomView
-      model={model}
+      model={{ ...model, actions: ["start_mapping", "create_import_run"] as const }}
       onIntent={() => {}}
       mappingProfileReview={{
         state: { proposal },
@@ -80,6 +92,8 @@ describe("mapping profile review", () => {
     expect(screen.getByText(/100482, 100483/)).toBeTruthy();
     expect(screen.getByText(/ai review suggests selling price/i)).toBeTruthy();
     expect(screen.queryByText("selling_price_paise")).toBeNull();
+    expect(screen.queryByText(/integer-like/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /create import run/i })).toBeNull();
 
     const identity = screen.getByLabelText("Source Product Identity") as HTMLSelectElement;
     expect(identity.value).toBe("ITEMCODE");
@@ -103,6 +117,54 @@ describe("mapping profile review", () => {
         { sourceHeader: "RATE", targetField: "selling_price_paise" },
         { sourceHeader: "COMMENT", targetField: null },
         { sourceHeader: "CLOSING STOCK", targetField: "stock_quantity" }
+      ]
+    }]);
+  });
+
+  it("allows another explicitly selected stable field to be used only as Source Product Identity", () => {
+    const proposal: MappingProfileProposal = {
+      proposalId: "proposal-local",
+      mappingRows: [
+        { sourceHeader: "LOCALKEY", examples: ["A-100", "A-101"], valueShape: "text", suggestedField: null, providerSuggestedField: null, explanation: "No safe automatic meaning was found.", providerExplanation: null, needsReview: true, canIgnore: true },
+        { sourceHeader: "ITEMNAME", examples: ["Store-made Bread", "Store-made Bun"], valueShape: "text", suggestedField: "display_name", providerSuggestedField: "display_name", explanation: "Product name.", providerExplanation: "Product name.", needsReview: false, canIgnore: true },
+        { sourceHeader: "NRPRICE", examples: ["38", "12"], valueShape: "integer-like", suggestedField: "selling_price_paise", providerSuggestedField: "selling_price_paise", explanation: "Selling price.", providerExplanation: "Selling price.", needsReview: false, canIgnore: true },
+        { sourceHeader: "BALQTY", examples: ["11", "18"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "Current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true }
+      ],
+      sourceProductIdentity: {
+        recommendedSourceHeader: null,
+        recommendation: "Choose a stable product identifier",
+        explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
+        example: "Choose a column whose value stays the same for the same sellable product across exports."
+      }
+    };
+    const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
+
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={() => {}}
+      mappingProfileReview={{
+        state: { proposal },
+        onSample: () => {},
+        onReview: () => {},
+        onConfirm: (sourceProductIdentity, mappings) => confirmations.push({ sourceProductIdentity, mappings })
+      }}
+    />);
+
+    const confirm = screen.getByRole("button", { name: /confirm mapping/i });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Source Product Identity"), { target: { value: "LOCALKEY" } });
+    expect((screen.getByLabelText("LOCALKEY meaning") as HTMLSelectElement).value).toBe("__identity_only__");
+    expect(screen.getByRole("option", { name: /product identifier only/i })).toBeTruthy();
+    expect(confirm).not.toBeDisabled();
+    fireEvent.click(confirm);
+
+    expect(confirmations).toEqual([{
+      sourceProductIdentity: "LOCALKEY",
+      mappings: [
+        { sourceHeader: "LOCALKEY", targetField: null },
+        { sourceHeader: "ITEMNAME", targetField: "display_name" },
+        { sourceHeader: "NRPRICE", targetField: "selling_price_paise" },
+        { sourceHeader: "BALQTY", targetField: "stock_quantity" }
       ]
     }]);
   });
