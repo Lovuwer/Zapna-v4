@@ -28,3 +28,9 @@ jobs:
       - name: Typecheck v5 API
         working-directory: v5
         run: pnpm --filter @zapna/v5-api typecheck
+      - name: Run operator mapping-profile review test
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/mapping-profile-review.test.tsx
+      - name: Typecheck operator dashboard
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard typecheck
