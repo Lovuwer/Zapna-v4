@@ -8,8 +8,9 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "off:prepare": "tsx src/prepare-open-food-facts-index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/app.test.ts src/mapping-profile.test.ts"
+    "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
     "fastify": "^5.12.1"

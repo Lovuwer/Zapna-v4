@@ -28,6 +28,16 @@ pnpm check
 pnpm dev:api
 ```
 
+Prepare the local Open Food Facts reference index from the official
+tab-separated export (plain or gzip-compressed):
+
+```bash
+pnpm off:prepare ./en.openfoodfacts.org.products.csv.gz ./data/open-food-facts.sqlite
+```
+
+The generated index is local reference data. Importing it does not create
+Zapna Canonical Products or Canonical Variants.
+
 ## Migration order
 
 1. Catalog import -> publish -> customer browse.
