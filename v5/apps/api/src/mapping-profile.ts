@@ -17,6 +17,8 @@ const ALLOWED_TARGET_SCHEMA = [
   "image_reference",
 ] as const;
 
+const MAX_MAPPING_SAMPLE_ROWS = 100;
+
 type MappingTargetField = (typeof ALLOWED_TARGET_SCHEMA)[number];
 type ValueShape = "empty" | "integer-like" | "decimal-like" | "barcode-like" | "text" | "mixed";
 
@@ -66,12 +68,18 @@ type ProviderMapping = Readonly<{
   explanation: string;
 }>;
 
+type SourceShape = Readonly<{
+  sheetName: string;
+  headerRowNumber: number;
+  headers: readonly string[];
+}>;
+
 type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
   outletId: string;
+  sourceShape: SourceShape;
   headers: readonly string[];
-  deterministicMappings: readonly DeterministicMapping[];
 }>;
 
 type ConfirmedMapping = Readonly<{
@@ -84,9 +92,10 @@ type ConfirmedMappingProfile = Readonly<{
   mappingProfileId: string;
   profileVersion: 1;
   confirmationState: "human_confirmed";
+  sourceShape: SourceShape;
   sourceProductIdentity: Readonly<{
     sourceHeader: string;
-    mappedFact: "item_code" | "barcode";
+    mappedFact: "item_code" | "barcode" | "source_field";
   }>;
   mappings: readonly ConfirmedMapping[];
 }>;
@@ -235,12 +244,17 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
       });
 
       const proposalId = randomUUID();
+      const sourceShape: SourceShape = {
+        sheetName: parsed.sheetName,
+        headerRowNumber: parsed.headerRowNumber,
+        headers: parsed.headers,
+      };
       proposals.set(proposalId, {
         proposalId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,
+        sourceShape,
         headers: parsed.headers,
-        deterministicMappings,
       });
 
       return reply.code(201).send({
@@ -301,22 +315,27 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
       const identityDecision = parsed.mappings.find(
         (mapping) => mapping.sourceHeader === parsed.sourceProductIdentity,
       );
-      if (!identityDecision ||
-        (identityDecision.targetField !== "item_code" && identityDecision.targetField !== "barcode")) {
+      if (!identityDecision) {
         return reply.code(400).send({
           code: "mapping.invalid_source_product_identity",
-          title: "Choose Item Code or a trustworthy barcode column as the product identifier.",
+          title: "Choose a stable source column as the product identifier.",
         });
       }
+      const mappedFact = identityDecision.targetField === "item_code"
+        ? "item_code"
+        : identityDecision.targetField === "barcode"
+          ? "barcode"
+          : "source_field";
 
       const mappingProfileId = randomUUID();
       const profile: ConfirmedMappingProfile = {
         mappingProfileId,
         profileVersion: 1,
         confirmationState: "human_confirmed",
+        sourceShape: proposal.sourceShape,
         sourceProductIdentity: {
           sourceHeader: parsed.sourceProductIdentity,
-          mappedFact: identityDecision.targetField,
+          mappedFact,
         },
         mappings: parsed.mappings,
       };
@@ -352,7 +371,7 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
   if (typeof input.headerRowNumber !== "number" || !Number.isInteger(input.headerRowNumber) || input.headerRowNumber < 1) return null;
   if (!Array.isArray(input.headers) || input.headers.length === 0 || input.headers.length > 128) return null;
   if (!input.headers.every((header) => typeof header === "string" && header.trim().length > 0)) return null;
-  if (!Array.isArray(input.rows) || input.rows.length === 0) return null;
+  if (!Array.isArray(input.rows) || input.rows.length === 0 || input.rows.length > MAX_MAPPING_SAMPLE_ROWS) return null;
 
   const headers = input.headers.map((header) => String(header).trim());
   const rows: string[][] = [];
@@ -406,7 +425,7 @@ function parseConfirmationInput(
     return {
       sourceHeader,
       targetField,
-      ignored: targetField === null,
+      ignored: targetField === null && sourceHeader !== input.sourceProductIdentity,
     } satisfies ConfirmedMapping;
   });
   return {
