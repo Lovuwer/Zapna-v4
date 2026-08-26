@@ -12,7 +12,7 @@ import { createImportControlRoomAdapter } from "./import-control-room-adapter";
 import { bootstrapOwnerImport } from "./owner-import-bootstrap";
 import { transferPresignedPost } from "./presigned-post-transfer";
 import { ImportControlRoomController, type ApprovalInputSource } from "./import-control-room-controller";
-import { ImportControlRoomView } from "./import-control-room-view";
+import { MappingProfileWorkflow } from "./mapping-profile-workflow";
 import type { ImportControlRoomPort } from "./import-control-room-port";
 
 type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
@@ -69,12 +69,13 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   if (!runtime) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Workspace configuration is unavailable.</h1><p>The deployment has not provided a valid API and upload-storage origin allowlist. No protected call was made.</p></section>;
   if (!bootstrap) return <section className="boundary-message" aria-live="polite"><p className="eyebrow">Operator imports</p><h1>Confirming protected session</h1><p>Device binding and tenant membership are checked before import state is requested.</p><div className="loading-line" /></section>;
   if (!bootstrap.ok) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Operator access is unavailable.</h1><p>{bootstrap.failure.code === "capability_denied" ? "This identity does not have the import-control-room capability." : "The protected session could not be confirmed."}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry session</button></section>;
-  if (!adapter || !scope) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected generated client could not be composed. No import state was changed.</p></section>;
-  return <ConnectedImportControlRoom adapter={adapter} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
+  if (!adapter || !scope || !api) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected generated client could not be composed. No import state was changed.</p></section>;
+  return <ConnectedImportControlRoom adapter={adapter} api={api} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
 }
 
 function ConnectedImportControlRoom(props: {
   adapter: ImportControlRoomPort;
+  api: ReturnType<typeof createOperatorDashboardApiClient>;
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;
@@ -104,7 +105,7 @@ function ConnectedImportControlRoom(props: {
     void controller.dispatch({ type: "refresh" });
     return () => { controller.dispose(); lifecycle.abort(); };
   }, [controller, lifecycle]);
-  return <ImportControlRoomView model={model} onIntent={(intent) => { void controller.dispatch(intent); }} />;
+  return <MappingProfileWorkflow model={model} api={props.api} scope={props.scope} onIntent={(intent) => { void controller.dispatch(intent); }} />;
 }
 
 function readHostCallbacks(): OperatorImportHostCallbacks {
