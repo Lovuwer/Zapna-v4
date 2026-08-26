@@ -20,11 +20,16 @@ jobs:
           node-version: 22
       - run: corepack enable
       - name: Install v5 dependencies
-        working-directory: v5
-        run: pnpm install --no-frozen-lockfile
+        run: cd v5 && pnpm install --no-frozen-lockfile
       - name: Run mapping-profile HTTP behavior tests
-        working-directory: v5
-        run: pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
-      - name: Run operator mapping routing regressions
-        working-directory: v5
-        run: pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/mapping-profile-review-client.test.ts src/imports/mapping-profile-gateway.test.ts
+        run: cd v5 && pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
+      - name: Run operator T03 behavior tests
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/mapping-profile-review.test.tsx src/imports/mapping-profile-review-client.test.ts src/imports/mapping-profile-gateway.test.ts
+      - name: Typecheck v5 API
+        run: cd v5 && pnpm --filter @zapna/v5-api typecheck
+      - name: Typecheck operator dashboard
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard typecheck
+      - name: Run exact v5 check
+        run: cd v5 && pnpm check
+      - name: Build deployed operator runtime
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard build
