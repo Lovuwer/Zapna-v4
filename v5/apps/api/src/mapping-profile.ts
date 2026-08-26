@@ -28,9 +28,20 @@ type MappingProfileProposalRequest = Readonly<{
   rows?: unknown;
 }>;
 
+type MappingProfileConfirmationRequest = Readonly<{
+  proposalId?: unknown;
+  humanConfirmed?: unknown;
+  sourceProductIdentity?: unknown;
+  mappings?: unknown;
+}>;
+
 type MappingProfileParams = Readonly<{
   storeId: string;
   outletId: string;
+}>;
+
+type MappingProfileReadParams = MappingProfileParams & Readonly<{
+  mappingProfileId: string;
 }>;
 
 type ColumnEvidence = Readonly<{
@@ -63,11 +74,40 @@ type ProposalRecord = Readonly<{
   deterministicMappings: readonly DeterministicMapping[];
 }>;
 
+type ConfirmedMapping = Readonly<{
+  sourceHeader: string;
+  targetField: MappingTargetField | null;
+  ignored: boolean;
+}>;
+
+type ConfirmedMappingProfile = Readonly<{
+  mappingProfileId: string;
+  profileVersion: 1;
+  confirmationState: "human_confirmed";
+  sourceProductIdentity: Readonly<{
+    sourceHeader: string;
+    mappedFact: "item_code" | "barcode";
+  }>;
+  mappings: readonly ConfirmedMapping[];
+}>;
+
+type ProfileRecord = Readonly<{
+  storeId: string;
+  outletId: string;
+  proposalId: string;
+  profile: ConfirmedMappingProfile;
+}>;
+
 type ParsedProposalInput = Readonly<{
   sheetName: string;
   headerRowNumber: number;
   headers: readonly string[];
   rows: readonly (readonly string[])[];
+}>;
+
+type ParsedConfirmationInput = Readonly<{
+  sourceProductIdentity: string;
+  mappings: readonly ConfirmedMapping[];
 }>;
 
 const HEADER_ALIASES = new Map<string, MappingTargetField>([
@@ -111,6 +151,8 @@ const NUMERIC_TARGETS = new Set<MappingTargetField>([
 
 export function registerMappingProfileRoutes(app: FastifyInstance): void {
   const proposals = new Map<string, ProposalRecord>();
+  const profiles = new Map<string, ProfileRecord>();
+  const confirmedProposalIds = new Set<string>();
 
   app.post<{ Params: MappingProfileParams; Body: MappingProfileProposalRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profile-proposals",
@@ -215,11 +257,99 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
       });
     },
   );
+
+  app.post<{ Params: MappingProfileParams; Body: MappingProfileConfirmationRequest }>(
+    "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles",
+    async (request, reply) => {
+      if (request.body?.humanConfirmed !== true) {
+        return reply.code(400).send({
+          code: "mapping.human_confirmation_required",
+          title: "Confirm the reviewed mapping before saving it.",
+        });
+      }
+
+      if (typeof request.body.proposalId !== "string") {
+        return reply.code(400).send({
+          code: "mapping.invalid_confirmation",
+          title: "The mapping confirmation is incomplete.",
+        });
+      }
+
+      const proposal = proposals.get(request.body.proposalId);
+      if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
+        return reply.code(404).send({
+          code: "mapping.proposal_not_found",
+          title: "The reviewed mapping proposal was not found for this store and outlet.",
+        });
+      }
+
+      if (confirmedProposalIds.has(proposal.proposalId)) {
+        return reply.code(409).send({
+          code: "mapping.proposal_already_confirmed",
+          title: "This reviewed mapping has already been saved.",
+        });
+      }
+
+      const parsed = parseConfirmationInput(request.body, proposal);
+      if (!parsed) {
+        return reply.code(400).send({
+          code: "mapping.invalid_confirmation",
+          title: "Review every source column and choose a stable product identifier before saving.",
+        });
+      }
+
+      const identityDecision = parsed.mappings.find(
+        (mapping) => mapping.sourceHeader === parsed.sourceProductIdentity,
+      );
+      if (!identityDecision ||
+        (identityDecision.targetField !== "item_code" && identityDecision.targetField !== "barcode")) {
+        return reply.code(400).send({
+          code: "mapping.invalid_source_product_identity",
+          title: "Choose Item Code or a trustworthy barcode column as the product identifier.",
+        });
+      }
+
+      const mappingProfileId = randomUUID();
+      const profile: ConfirmedMappingProfile = {
+        mappingProfileId,
+        profileVersion: 1,
+        confirmationState: "human_confirmed",
+        sourceProductIdentity: {
+          sourceHeader: parsed.sourceProductIdentity,
+          mappedFact: identityDecision.targetField,
+        },
+        mappings: parsed.mappings,
+      };
+      profiles.set(mappingProfileId, {
+        storeId: request.params.storeId,
+        outletId: request.params.outletId,
+        proposalId: proposal.proposalId,
+        profile,
+      });
+      confirmedProposalIds.add(proposal.proposalId);
+
+      return reply.code(201).send(profile);
+    },
+  );
+
+  app.get<{ Params: MappingProfileReadParams }>(
+    "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles/:mappingProfileId",
+    async (request, reply) => {
+      const record = profiles.get(request.params.mappingProfileId);
+      if (!record || record.storeId !== request.params.storeId || record.outletId !== request.params.outletId) {
+        return reply.code(404).send({
+          code: "mapping.profile_not_found",
+          title: "The mapping profile was not found for this store and outlet.",
+        });
+      }
+      return reply.send(record.profile);
+    },
+  );
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
   if (typeof input.sheetName !== "string" || input.sheetName.trim().length === 0) return null;
-  if (!Number.isInteger(input.headerRowNumber) || Number(input.headerRowNumber) < 1) return null;
+  if (typeof input.headerRowNumber !== "number" || !Number.isInteger(input.headerRowNumber) || input.headerRowNumber < 1) return null;
   if (!Array.isArray(input.headers) || input.headers.length === 0 || input.headers.length > 128) return null;
   if (!input.headers.every((header) => typeof header === "string" && header.trim().length > 0)) return null;
   if (!Array.isArray(input.rows) || input.rows.length === 0) return null;
@@ -241,9 +371,47 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
 
   return {
     sheetName: input.sheetName.trim(),
-    headerRowNumber: Number(input.headerRowNumber),
+    headerRowNumber: input.headerRowNumber,
     headers,
     rows,
+  };
+}
+
+function parseConfirmationInput(
+  input: MappingProfileConfirmationRequest,
+  proposal: ProposalRecord,
+): ParsedConfirmationInput | null {
+  if (typeof input.sourceProductIdentity !== "string" || !proposal.headers.includes(input.sourceProductIdentity)) return null;
+  if (!Array.isArray(input.mappings) || input.mappings.length !== proposal.headers.length) return null;
+
+  const allowedTargets = new Set<string>(ALLOWED_TARGET_SCHEMA);
+  const sourceDecisions = new Map<string, MappingTargetField | null>();
+  const usedTargets = new Set<MappingTargetField>();
+
+  for (const rawDecision of input.mappings) {
+    if (!isRecord(rawDecision) || typeof rawDecision.sourceHeader !== "string") return null;
+    if (!proposal.headers.includes(rawDecision.sourceHeader) || sourceDecisions.has(rawDecision.sourceHeader)) return null;
+    if (rawDecision.targetField !== null &&
+      (typeof rawDecision.targetField !== "string" || !allowedTargets.has(rawDecision.targetField))) return null;
+    const targetField = rawDecision.targetField as MappingTargetField | null;
+    if (targetField !== null && usedTargets.has(targetField)) return null;
+    sourceDecisions.set(rawDecision.sourceHeader, targetField);
+    if (targetField !== null) usedTargets.add(targetField);
+  }
+
+  if (sourceDecisions.size !== proposal.headers.length) return null;
+  const mappings = proposal.headers.map((sourceHeader) => {
+    const targetField = sourceDecisions.get(sourceHeader);
+    if (targetField === undefined) throw new Error("confirmed mapping lost source decision");
+    return {
+      sourceHeader,
+      targetField,
+      ignored: targetField === null,
+    } satisfies ConfirmedMapping;
+  });
+  return {
+    sourceProductIdentity: input.sourceProductIdentity,
+    mappings,
   };
 }
 
