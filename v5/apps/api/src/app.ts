@@ -1,8 +1,85 @@
+import type { IncomingHttpHeaders } from "node:http";
 import Fastify from "fastify";
 import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
+import { registerMappingProfileRoutes } from "./mapping-profile.js";
 
-export function buildApp() {
+export type MappingProfileAuthorizationInput = Readonly<{
+  storeId: string;
+  outletId: string;
+  requiredCapabilities: readonly string[];
+  headers: IncomingHttpHeaders;
+}>;
+
+export type MappingProfileAuthorizationResult =
+  | Readonly<{ ok: true }>
+  | Readonly<{
+      ok: false;
+      statusCode: 401 | 403 | 503;
+      code: string;
+      title: string;
+    }>;
+
+export type MappingProfileAuthorizer = (
+  input: MappingProfileAuthorizationInput,
+) => MappingProfileAuthorizationResult | Promise<MappingProfileAuthorizationResult>;
+
+export type BuildAppOptions = Readonly<{
+  authorizeMappingProfile?: MappingProfileAuthorizer;
+}>;
+
+const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profile-proposals",
+    ["mapping.run.create", "mapping.suggestion.review"],
+  ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles",
+    ["mapping.profile.create"],
+  ],
+  [
+    "GET /api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles/:mappingProfileId",
+    ["mapping.profile.read"],
+  ],
+]);
+
+const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
+  ok: false,
+  statusCode: 401,
+  code: "auth.operator_required",
+  title: "An authenticated operator session is required.",
+});
+
+export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
+  const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
+
+  app.addHook("preHandler", async (request, reply) => {
+    const requiredCapabilities = MAPPING_PROFILE_CAPABILITIES.get(
+      `${request.method} ${request.routeOptions.url}`,
+    );
+    if (!requiredCapabilities) return;
+
+    const params = request.params as Partial<{ storeId: string; outletId: string }>;
+    if (!params.storeId || !params.outletId) {
+      return reply.code(400).send({
+        code: "mapping.scope_required",
+        title: "A store and outlet scope is required.",
+      });
+    }
+
+    const authorization = await authorizeMappingProfile({
+      storeId: params.storeId,
+      outletId: params.outletId,
+      requiredCapabilities,
+      headers: request.headers,
+    });
+    if (!authorization.ok) {
+      return reply.code(authorization.statusCode).send({
+        code: authorization.code,
+        title: authorization.title,
+      });
+    }
+  });
 
   app.get("/health", async () => ({
     status: "ok",
@@ -10,6 +87,7 @@ export function buildApp() {
   }));
 
   registerCustomerCatalogRoutes(app);
+  registerMappingProfileRoutes(app);
 
   return app;
 }

@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { createMappingProfileReviewClient } from "./mapping-profile-review-client";
+
+describe("mapping profile review client", () => {
+  it("uses the deployed same-origin operator seam with a fresh device-binding proof", async () => {
+    let requestedUrl = "";
+    let requestedHeaders = new Headers();
+
+    const client = createMappingProfileReviewClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "binding-proof-123",
+      fetch: async (input, init) => {
+        requestedUrl = String(input);
+        requestedHeaders = new Headers(init?.headers);
+        return new Response(JSON.stringify({
+          code: "auth.operator_required",
+          title: "An authenticated operator session is required."
+        }), {
+          status: 401,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+
+    const result = await client.propose({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      sample: {
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITEMCODE", "ITEMNAME"],
+        rows: [["100482", "Coca-Cola 750ml"]]
+      },
+      aiSampleDisclosureAcknowledged: true
+    });
+
+    expect(result.ok).toBe(false);
+    expect(requestedUrl).toBe(
+      "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals"
+    );
+    expect(requestedHeaders.get("x-device-binding-proof")).toBe("binding-proof-123");
+  });
+});
