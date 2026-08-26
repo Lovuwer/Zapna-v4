@@ -222,6 +222,11 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
     const profile = confirmed.json();
     assert.equal(profile.profileVersion, 1);
     assert.equal(profile.confirmationState, "human_confirmed");
+    assert.deepEqual(profile.sourceShape, {
+      sheetName: "Stock",
+      headerRowNumber: 1,
+      headers: ["ITEMCODE", "BARCODE", "ITEMNAME", "RATE", "COMMENT", "CLOSING STOCK"]
+    });
     assert.deepEqual(profile.sourceProductIdentity, {
       sourceHeader: "ITEMCODE",
       mappedFact: "item_code"
@@ -285,6 +290,75 @@ test("golden 09 rejects duplicate normalized headers before provider review", as
     assert.equal(providerCallCount, 0);
   } finally {
     globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("a human may choose another explicitly stable source field when Item Code and barcode are unavailable", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      mappings: [
+        { sourceHeader: "LOCALKEY", targetField: null, confidence: 0.4, explanation: "Unknown local identifier." },
+        { sourceHeader: "ITEMNAME", targetField: "display_name", confidence: 0.99, explanation: "Product name." },
+        { sourceHeader: "NRPRICE", targetField: "selling_price_paise", confidence: 0.99, explanation: "Selling price." },
+        { sourceHeader: "BALQTY", targetField: "stock_quantity", confidence: 0.99, explanation: "Current stock." }
+      ],
+      uncertainties: ["LOCALKEY"]
+    }) }] } }]
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const app = buildApp();
+
+  try {
+    const proposalResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Products",
+        headerRowNumber: 3,
+        headers: ["LOCALKEY", "ITEMNAME", "NRPRICE", "BALQTY"],
+        rows: [["A-100", "Store-made Bread", "38", "11"], ["A-101", "Store-made Bun", "12", "18"]]
+      }
+    });
+    assert.equal(proposalResponse.statusCode, 201);
+    const proposal = proposalResponse.json();
+    assert.equal(proposal.sourceProductIdentity.recommendedSourceHeader, null);
+
+    const confirmed = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
+      payload: {
+        proposalId: proposal.proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "LOCALKEY",
+        mappings: [
+          { sourceHeader: "LOCALKEY", targetField: null },
+          { sourceHeader: "ITEMNAME", targetField: "display_name" },
+          { sourceHeader: "NRPRICE", targetField: "selling_price_paise" },
+          { sourceHeader: "BALQTY", targetField: "stock_quantity" }
+        ]
+      }
+    });
+    assert.equal(confirmed.statusCode, 201);
+    const profile = confirmed.json();
+    assert.deepEqual(profile.sourceProductIdentity, { sourceHeader: "LOCALKEY", mappedFact: "source_field" });
+    assert.deepEqual(profile.mappings[0], { sourceHeader: "LOCALKEY", targetField: null, ignored: false });
+    assert.deepEqual(profile.sourceShape, {
+      sheetName: "Products",
+      headerRowNumber: 3,
+      headers: ["LOCALKEY", "ITEMNAME", "NRPRICE", "BALQTY"]
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = originalModel;
     await app.close();
   }
 });
