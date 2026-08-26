@@ -1,0 +1,27 @@
+name: V5 PR60 review verifier
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "v5/**"
+      - ".github/workflows/v5-pr60-review-verify.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  review-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - name: Install v5 dependencies
+        working-directory: v5
+        run: pnpm install --no-frozen-lockfile
+      - name: Run mapping-profile HTTP behavior tests
+        working-directory: v5
+        run: pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
