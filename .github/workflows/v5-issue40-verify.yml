@@ -24,4 +24,4 @@ jobs:
         run: pnpm install --no-frozen-lockfile
       - name: Run issue 40 mapping behavior test
         working-directory: v5
-        run: pnpm --filter @zapna/v5-api exec vitest run src/mapping-profile.test.ts
+        run: pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
