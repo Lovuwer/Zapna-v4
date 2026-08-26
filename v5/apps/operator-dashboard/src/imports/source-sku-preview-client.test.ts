@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { createSourceSkuPreviewClient } from "./source-sku-preview";
+
+describe("Source SKU preview client", () => {
+  it("posts the confirmed profile and source rows through the protected same-origin seam", async () => {
+    let requestedUrl = "";
+    let requestedHeaders = new Headers();
+    let requestedBody: Record<string, unknown> | null = null;
+
+    const client = createSourceSkuPreviewClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "binding-proof-123",
+      fetch: async (input, init) => {
+        requestedUrl = String(input);
+        requestedHeaders = new Headers(init?.headers);
+        requestedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          mappingProfileId: "profile-1",
+          summary: { total: 1, ready: 1, errors: 0, warnings: 0 },
+          rows: [{
+            sourceRowNumber: 2,
+            status: "ready",
+            sourceFacts: { sourceProductIdentity: "100482", itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrp: "45.00", sellingPrice: "42.00", stock: "17.000" },
+            normalized: { itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrpPaise: 4500, sellingPricePaise: 4200, stockQuantity: 17, onlineStockQuantity: 17 },
+            errors: [],
+            warnings: []
+          }]
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    const rows = [{ sourceRowNumber: 2, values: ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17.000"] }];
+    const result = await client.preview({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      rows
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requestedUrl).toBe("/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews");
+    expect(requestedHeaders.get("x-device-binding-proof")).toBe("binding-proof-123");
+    expect(requestedBody).toEqual({ mappingProfileId: "profile-1", rows });
+  });
+});

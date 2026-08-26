@@ -40,6 +40,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     "GET /api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles/:mappingProfileId",
     ["mapping.profile.read"],
   ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
+    ["catalog.import.validate"],
+  ],
 ]);
 
 const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({

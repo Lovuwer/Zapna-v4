@@ -1,0 +1,87 @@
+import React from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { ImportControlRoomView } from "./import-control-room-view";
+import type { ImportControlRoomProjection } from "./import-control-room-model";
+import type { HumanConfirmedMappingProfile } from "./mapping-profile-review";
+import type { SourceSkuPreviewResponse } from "./source-sku-preview";
+
+afterEach(cleanup);
+
+const projection: ImportControlRoomProjection = {
+  kind: "staged",
+  serverVersion: 7,
+  uploadId: "upload-1",
+  parseRunId: "parse-1",
+  rowCount: 2,
+  parseRunVersion: 7
+};
+
+const model = {
+  projection,
+  tenantLabel: "tenant",
+  storeLabel: "store",
+  outletLabel: "outlet",
+  deviceEpoch: "device",
+  actions: ["start_mapping"] as const,
+  busy: false
+};
+
+const profile: HumanConfirmedMappingProfile = {
+  mappingProfileId: "profile-1",
+  profileVersion: 1,
+  confirmationState: "human_confirmed",
+  sourceShape: { sheetName: "Stock", headerRowNumber: 1, headers: ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK"] },
+  sourceProductIdentity: { sourceHeader: "ITEMCODE", mappedFact: "item_code" },
+  mappings: [
+    { sourceHeader: "ITEMCODE", targetField: "item_code", ignored: false },
+    { sourceHeader: "BARCODE", targetField: "barcode", ignored: false },
+    { sourceHeader: "ITEMNAME", targetField: "display_name", ignored: false },
+    { sourceHeader: "MRP", targetField: "mrp_paise", ignored: false },
+    { sourceHeader: "SELLINGPRICE", targetField: "selling_price_paise", ignored: false },
+    { sourceHeader: "STOCK", targetField: "stock_quantity", ignored: false }
+  ]
+};
+
+const preview: SourceSkuPreviewResponse = {
+  mappingProfileId: "profile-1",
+  summary: { total: 2, ready: 1, errors: 1, warnings: 1 },
+  rows: [
+    {
+      sourceRowNumber: 2,
+      status: "ready",
+      sourceFacts: { sourceProductIdentity: "100482", itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrp: "45.00", sellingPrice: "42.00", stock: "-2" },
+      normalized: { itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrpPaise: 4500, sellingPricePaise: 4200, stockQuantity: -2, onlineStockQuantity: 0 },
+      errors: [],
+      warnings: [{ code: "catalog_import.negative_stock_clamped", field: "stock", message: "The source stock is retained, while online availability is set to zero." }]
+    },
+    {
+      sourceRowNumber: 3,
+      status: "error",
+      sourceFacts: { sourceProductIdentity: "", itemCode: "", barcode: "8901234567891", rawName: "Pepsi 1L", mrp: "80", sellingPrice: "72", stock: "0" },
+      normalized: { itemCode: null, barcode: "8901234567891", rawName: "Pepsi 1L", mrpPaise: 8000, sellingPricePaise: 7200, stockQuantity: 0, onlineStockQuantity: 0 },
+      errors: [{ code: "catalog_import.missing_required_field", field: "sourceProductIdentity", message: "This row has no value in the chosen product identifier column." }],
+      warnings: []
+    }
+  ]
+};
+
+describe("validated Source SKU preview", () => {
+  it("shows source facts, normalized values, and honest row counts after mapping confirmation", () => {
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={() => {}}
+      mappingProfileReview={{ state: { confirmed: profile }, onSample: () => {}, onReview: () => {}, onConfirm: () => {} }}
+      sourceSkuPreview={{ enabled: true, state: { data: preview }, onPreview: () => {} }}
+    />);
+
+    expect(screen.getByRole("heading", { name: /preview validated source skus/i })).toBeTruthy();
+    expect(screen.getByText(/1 ready/i)).toBeTruthy();
+    expect(screen.getByText(/1 needs attention/i)).toBeTruthy();
+    expect(screen.getByText("17.000")).toBeTruthy();
+    expect(screen.getByText(/4,500 paise/i)).toBeTruthy();
+    expect(screen.getByText(/chosen product identifier/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /publish|import products/i })).toBeNull();
+  });
+});

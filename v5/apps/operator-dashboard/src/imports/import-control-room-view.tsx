@@ -17,6 +17,13 @@ import {
   MappingProfileReviewPanel,
   type MappingProfileReviewViewState
 } from "./mapping-profile-review-panel";
+import {
+  SourceSkuPreviewPanel
+} from "./source-sku-preview-panel";
+import type {
+  SourceSkuPreviewInputRow,
+  SourceSkuPreviewViewState
+} from "./source-sku-preview";
 
 export type ImportControlRoomViewProps = Readonly<{
   model: SafeImportControlRoomModel;
@@ -24,8 +31,14 @@ export type ImportControlRoomViewProps = Readonly<{
   mappingProfileReview?: Readonly<{
     state: MappingProfileReviewViewState;
     onSample(sample: MappingSample): void;
+    onRows?(rows: readonly SourceSkuPreviewInputRow[]): void;
     onReview(aiSampleDisclosureAcknowledged: boolean): void;
     onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
+  }>;
+  sourceSkuPreview?: Readonly<{
+    enabled: boolean;
+    state: SourceSkuPreviewViewState;
+    onPreview(): void;
   }>;
 }>;
 
@@ -49,7 +62,7 @@ const stages = [
   ["06", "Apply & publish", "publish"]
 ] as const;
 
-export function ImportControlRoomView({ model, onIntent, mappingProfileReview }: ImportControlRoomViewProps) {
+export function ImportControlRoomView({ model, onIntent, mappingProfileReview, sourceSkuPreview }: ImportControlRoomViewProps) {
   const { projection } = model;
   const [importKind, setImportKind] = useState<"stock_sheet" | "fresh_produce_sheet">("fresh_produce_sheet");
   const [transferError, setTransferError] = useState<string | null>(null);
@@ -83,10 +96,11 @@ export function ImportControlRoomView({ model, onIntent, mappingProfileReview }:
     }
   }
 
-  async function uploadSelected(file: File, sample: MappingSample) {
+  async function uploadSelected(file: File, sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) {
     setTransferError(null);
     try {
       mappingProfileReview?.onSample(sample);
+      mappingProfileReview?.onRows?.(sourceRows);
       onIntent({ type: "upload", file, importKind });
       setTableReview(null);
     } catch {
@@ -109,7 +123,7 @@ export function ImportControlRoomView({ model, onIntent, mappingProfileReview }:
           {!mappingFlowActive ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
           {projection.kind === "empty"
             ? <EmptyImportWorkspace canUpload={canUpload} importKind={importKind} setImportKind={setImportKind} fileRef={fileRef} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} />
-            : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} />}
+            : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} sourceSkuPreview={sourceSkuPreview} />}
         </div>
       </section>
       <aside className="audit-rail" aria-label="Provenance and audit"><div className="rail-heading"><h2>Evidence</h2><span className="mono">safe view</span></div><dl className="evidence-list"><div><dt>Import run</dt><dd>{"importRunId" in projection && projection.importRunId ? shortId(projection.importRunId) : "not started"}</dd></div>{"previewHash" in projection && projection.previewHash ? <div><dt>Preview hash</dt><dd>{shortId(projection.previewHash)}</dd></div> : null}{"approvedDecisionSetHash" in projection && projection.approvedDecisionSetHash ? <div><dt>Decision set</dt><dd>{shortId(projection.approvedDecisionSetHash)}</dd></div> : null}<div><dt>Authority</dt><dd>V2-004 / V2-026 / V2-025</dd></div><div><dt>Raw source</dt><dd>{tableReview ? "bounded local preview" : "never rendered"}</dd></div><div><dt>Provider material</dt><dd>{mappingProfileReview?.state.proposal ? "bounded reviewed sample" : "metadata only"}</dd></div></dl></aside>
@@ -134,7 +148,7 @@ function EmptyImportWorkspace(props: {
   fileRef: RefObject<HTMLInputElement | null>;
   uploading: boolean;
   inspectSelected: (file: File) => Promise<void>;
-  uploadSelected: (file: File, sample: MappingSample) => Promise<void>;
+  uploadSelected: (file: File, sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) => Promise<void>;
   tableReview: TableReviewState | null;
   setTableReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
   transferError: string | null;
@@ -148,7 +162,7 @@ function EmptyImportWorkspace(props: {
       <label><span><input type="radio" name="import-kind" checked={props.importKind === "fresh_produce_sheet"} onChange={() => props.setImportKind("fresh_produce_sheet")} /> Fresh produce</span></label>
       <label><span><input type="radio" name="import-kind" checked={props.importKind === "stock_sheet"} onChange={() => props.setImportKind("stock_sheet")} /> Ordinary stock</span></label>
     </div>
-    {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample) => props.uploadSelected(props.tableReview!.file, sample)} /> : null}
+    {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample, sourceRows) => props.uploadSelected(props.tableReview!.file, sample, sourceRows)} /> : null}
     {props.uploading ? <p className="eyebrow" aria-live="polite">Preparing secure transfer…</p> : null}
     {props.transferError ? <p className="error-note" role="alert">{props.transferError}</p> : null}
   </div></div>;
@@ -157,7 +171,7 @@ function EmptyImportWorkspace(props: {
 function DetectedTableReview({ review, setReview, confirm }: {
   review: TableReviewState;
   setReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
-  confirm: (sample: MappingSample) => Promise<void>;
+  confirm: (sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) => Promise<void>;
 }) {
   const sheet = review.selectedSheetIndex === null ? null : review.detection.sheets[review.selectedSheetIndex];
   const bounds = sheet ? dataRowBounds(sheet, review.headerRowIndex) : null;
@@ -186,7 +200,7 @@ function DetectedTableReview({ review, setReview, confirm }: {
         return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
       })}</tbody></table></div>
     </>}
-    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => { if (sheet) void confirm(mappingSample(sheet, review.headerRowIndex)); }}>Use this table and upload</button></div>
+    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => { if (sheet) void confirm(mappingSample(sheet, review.headerRowIndex), sourceSkuRows(sheet, review.headerRowIndex)); }}>Use this table and upload</button></div>
   </section>;
 }
 
@@ -203,6 +217,22 @@ function mappingSample(sheet: InventoryTableSheet, headerRowIndex: number): Mapp
   return { sheetName: sheet.name || "Inventory", headerRowNumber: headerRowIndex + 1, headers, rows };
 }
 
+function sourceSkuRows(sheet: InventoryTableSheet, headerRowIndex: number): readonly SourceSkuPreviewInputRow[] {
+  const headerRow = sheet.rows[headerRowIndex] ?? [];
+  let lastHeaderIndex = headerRow.length - 1;
+  while (lastHeaderIndex >= 0 && !(headerRow[lastHeaderIndex] ?? "").trim()) lastHeaderIndex -= 1;
+  const columnCount = lastHeaderIndex + 1;
+  const bounds = dataRowBounds(sheet, headerRowIndex);
+  return sheet.rows
+    .slice(bounds.start, bounds.end + 1)
+    .map((row, offset) => ({ row, sourceRowNumber: bounds.start + offset + 1 }))
+    .filter(({ row }) => row.some((cell) => cell.trim().length > 0))
+    .map(({ row, sourceRowNumber }) => ({
+      sourceRowNumber,
+      values: Array.from({ length: columnCount }, (_, index) => row[index] ?? "")
+    }));
+}
+
 function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ startIndex: number; rows: readonly (readonly string[])[] }> {
   const maximumStartIndex = Math.max(0, sheet.rows.length - TABLE_PREVIEW_ROW_LIMIT);
   const startIndex = Math.min(Math.max(0, headerRowIndex - 2), maximumStartIndex);
@@ -212,15 +242,16 @@ function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number
   };
 }
 
-function ProjectionDetails({ projection, model, onIntent, mappingProfileReview }: {
+function ProjectionDetails({ projection, model, onIntent, mappingProfileReview, sourceSkuPreview }: {
   projection: ImportControlRoomProjection;
   model: SafeImportControlRoomModel;
   onIntent(intent: ImportControlRoomIntent): void;
   mappingProfileReview?: ImportControlRoomViewProps["mappingProfileReview"];
+  sourceSkuPreview?: ImportControlRoomViewProps["sourceSkuPreview"];
 }) {
   if (projection.kind === "uploaded") return <section aria-labelledby="upload-ready-title"><p className="section-label">Upload ready</p><h3 id="upload-ready-title">Security scan completed</h3><p className="muted-copy">V2-029 marked this upload ready. Start parsing to create the server-owned staging run.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "scanning") return <section aria-labelledby="scan-title"><p className="section-label">Scan & parse</p><h3 id="scan-title">Security scan in progress</h3><p className="muted-copy">The browser never decides scan success. This view will update when V2-029 publishes the next upload projection.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
-  if (projection.kind === "staged" && mappingProfileReview) return <section aria-labelledby="staged-title"><p className="section-label">Inventory mapping</p><h3 id="staged-title">{projection.rowCount} products are ready for mapping</h3><p className="muted-copy">Review how each source column should be used, then save this export format only when the mapping is correct.</p><MappingProfileReviewPanel enabled={model.actions.includes("start_mapping")} state={mappingProfileReview.state} onReview={mappingProfileReview.onReview} onConfirm={mappingProfileReview.onConfirm} />{model.actions.includes("refresh") ? <div className="action-row"><button type="button" onClick={() => onIntent({ type: "refresh" })}>Refresh</button></div> : null}</section>;
+  if (projection.kind === "staged" && mappingProfileReview) return <section aria-labelledby="staged-title"><p className="section-label">Inventory mapping</p><h3 id="staged-title">{projection.rowCount} products are ready for mapping</h3><p className="muted-copy">Review how each source column should be used, then save this export format only when the mapping is correct.</p><MappingProfileReviewPanel enabled={model.actions.includes("start_mapping")} state={mappingProfileReview.state} onReview={mappingProfileReview.onReview} onConfirm={mappingProfileReview.onConfirm} />{mappingProfileReview.state.confirmed && sourceSkuPreview ? <SourceSkuPreviewPanel enabled={sourceSkuPreview.enabled} profile={mappingProfileReview.state.confirmed} state={sourceSkuPreview.state} onPreview={sourceSkuPreview.onPreview} /> : null}{model.actions.includes("refresh") ? <div className="action-row"><button type="button" onClick={() => onIntent({ type: "refresh" })}>Refresh</button></div> : null}</section>;
   if (projection.kind === "staged") return <section aria-labelledby="staged-title"><p className="section-label">Parse result</p><h3 id="staged-title">{projection.rowCount} rows staged for review</h3><p className="muted-copy">Import kind and row safety came from V2-033. The persisted parse version is {projection.parseRunVersion ?? "unavailable"}.</p><LegacyMappingDisclosure enabled={model.actions.includes("start_mapping")} onReview={() => onIntent({ type: "start_mapping", providerMode: "provider_if_available" })} /><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "mapping") return <section aria-labelledby="mapping-title"><p className="section-label">Mapping suggestions</p><h3 id="mapping-title">{projection.reviewedCount} reviewed / {projection.suggestionCount} suggestions</h3><p className="muted-copy">Deterministic suggestions lead. Optional provider metadata is advisory and has no publish authority.</p>{model.profile ? <p className="muted-copy">Profile {model.profile.state}; profile version {model.profile.profileVersion}; state version {model.profile.stateVersion}.</p> : null}<ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "partial_acceptance") return <section aria-labelledby="partial-title"><p className="section-label">Row decisions</p><h3 id="partial-title">Partial acceptance is ready for review</h3><div className="table-wrap"><table><caption className="sr-only">Import row decision summary</caption><thead><tr><th scope="col">Row</th><th scope="col">Decision</th><th scope="col">Issues</th><th scope="col">Operator action</th></tr></thead><tbody>{(model.rows ?? []).map((row) => <tr key={row.rowNumber}><th scope="row" className="mono">{row.rowNumber}</th><td>{row.decision}</td><td>{row.issueCodes.length ? row.issueCodes.join(", ") : "none"}</td><td><button type="button" disabled={!model.actions.includes("record_row_decision")} onClick={() => onIntent({ type: "record_row_decision", rowNumber: row.rowNumber, decision: "accept" })}>Accept</button><button type="button" disabled={!model.actions.includes("record_row_decision")} onClick={() => onIntent({ type: "record_row_decision", rowNumber: row.rowNumber, decision: "reject" })}>Reject</button></td></tr>)}</tbody></table></div><ActionButtons model={model} onIntent={onIntent} /></section>;
