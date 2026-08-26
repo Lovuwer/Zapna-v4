@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp } from "./app.js";
 
-test("mapping review requires AI sample disclosure before provider use", async () => {
+const buildAuthorizedApp = () => buildApp({
+  authorizeMappingProfile: async () => ({ ok: true as const }),
+});
+
+test("mapping-profile routes fail closed before provider use when authorization is missing", async () => {
   const originalFetch = globalThis.fetch;
   let providerCallCount = 0;
   globalThis.fetch = async () => {
@@ -10,6 +14,37 @@ test("mapping review requires AI sample disclosure before provider use", async (
     return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
   };
   const app = buildApp();
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITMCODE", "ITMDESC"],
+        rows: [["100482", "Coca-Cola 750ml"]]
+      }
+    });
+
+    assert.equal(response.statusCode, 401);
+    assert.equal(response.json().code, "auth.operator_required");
+    assert.equal(providerCallCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("mapping review requires AI sample disclosure before provider use", async () => {
+  const originalFetch = globalThis.fetch;
+  let providerCallCount = 0;
+  globalThis.fetch = async () => {
+    providerCallCount += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = buildAuthorizedApp();
 
   try {
     const response = await app.inject({
@@ -64,7 +99,7 @@ test("golden 06 and 41 create a bounded independently-reviewed mapping proposal"
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
 
-  const app = buildApp();
+  const app = buildAuthorizedApp();
   const rows = [
     ["100482", "Coca-Cola 750ml", "42", "45", "14", "BEVERAGES"],
     ["100483", "Pepsi 1L", "72", "80", "32", "BEVERAGES"],
@@ -134,6 +169,47 @@ test("golden 06 and 41 create a bounded independently-reviewed mapping proposal"
   }
 });
 
+test("Gemini review must account for every supplied source header", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      mappings: [
+        { sourceHeader: "ITMCODE", targetField: "item_code", confidence: 0.99, explanation: "Stable item identifier." }
+      ],
+      uncertainties: []
+    }) }] } }]
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const app = buildAuthorizedApp();
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITMCODE", "ITMDESC"],
+        rows: [["100482", "Coca-Cola 750ml"]]
+      }
+    });
+
+    assert.equal(response.statusCode, 502);
+    assert.equal(response.json().code, "mapping.provider_invalid_response");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = originalModel;
+    await app.close();
+  }
+});
+
 test("golden 07 and 08 require human confirmation while allowing edits and ignored columns", async () => {
   const originalFetch = globalThis.fetch;
   const originalApiKey = process.env.GEMINI_API_KEY;
@@ -161,7 +237,7 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
     }]
   }), { status: 200, headers: { "content-type": "application/json" } });
 
-  const app = buildApp();
+  const app = buildAuthorizedApp();
   try {
     const proposalResponse = await app.inject({
       method: "POST",
@@ -270,7 +346,7 @@ test("golden 09 rejects duplicate normalized headers before provider review", as
     providerCallCount += 1;
     return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
   };
-  const app = buildApp();
+  const app = buildAuthorizedApp();
 
   try {
     const response = await app.inject({
@@ -311,7 +387,7 @@ test("a human may choose another explicitly stable source field when Item Code a
       uncertainties: ["LOCALKEY"]
     }) }] } }]
   }), { status: 200, headers: { "content-type": "application/json" } });
-  const app = buildApp();
+  const app = buildAuthorizedApp();
 
   try {
     const proposalResponse = await app.inject({
