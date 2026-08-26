@@ -55,6 +55,11 @@ export type HumanConfirmedMappingProfile = Readonly<{
   mappingProfileId: string;
   profileVersion: number;
   confirmationState: "human_confirmed";
+  sourceShape: Readonly<{
+    sheetName: string;
+    headerRowNumber: number;
+    headers: readonly string[];
+  }>;
   sourceProductIdentity: Readonly<{
     sourceHeader: string;
     mappedFact: "item_code" | "barcode" | "source_field";
