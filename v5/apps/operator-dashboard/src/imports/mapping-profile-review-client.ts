@@ -11,21 +11,23 @@ import {
 } from "./mapping-profile-review";
 
 export function createMappingProfileReviewClient(options: Readonly<{
-  baseUrl: string;
   authMode: OperatorAuthMode;
   authToken?: () => Promise<string | null>;
+  deviceBindingProof: (signal?: AbortSignal) => Promise<string>;
   fetch?: typeof globalThis.fetch;
 }>): MappingProfileReviewPort {
-  const base = new URL(options.baseUrl);
   const fetchImpl = options.fetch ?? globalThis.fetch;
 
   async function request<T>(path: string, body: unknown, parse: (value: unknown) => T | null, signal?: AbortSignal): Promise<MappingProfileReviewResult<T>> {
     try {
-      const target = new URL(path, base);
-      if (target.origin !== base.origin) throw new Error("unapproved_api_origin");
+      const proof = await options.deviceBindingProof(signal);
+      if (typeof proof !== "string" || proof.trim() === "") {
+        return { ok: false, problem: { code: "auth.device_binding_failed", title: "Device verification is unavailable.", retryable: true } };
+      }
       const headers = new Headers({
         "content-type": "application/json",
-        "X-Zapna-Client-Surface": "operator_web"
+        "X-Zapna-Client-Surface": "operator_web",
+        "X-Device-Binding-Proof": proof.trim()
       });
       if (options.authMode === "bearer") {
         if (!options.authToken) throw new Error("bearer_auth_token_provider_required");
@@ -33,7 +35,7 @@ export function createMappingProfileReviewClient(options: Readonly<{
         if (!token) return { ok: false, problem: { code: "auth.session_required", title: "The operator session is unavailable.", retryable: false } };
         headers.set("authorization", `Bearer ${token}`);
       }
-      const response = await fetchImpl(target, {
+      const response = await fetchImpl(path, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
