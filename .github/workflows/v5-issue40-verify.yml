@@ -25,3 +25,6 @@ jobs:
       - name: Run issue 40 mapping behavior test
         working-directory: v5
         run: pnpm --filter @zapna/v5-api exec tsx --test src/mapping-profile.test.ts
+      - name: Typecheck v5 API
+        working-directory: v5
+        run: pnpm --filter @zapna/v5-api typecheck
