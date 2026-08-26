@@ -1,16 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import assert from "node:assert/strict";
+import test from "node:test";
 import { buildApp } from "./app.js";
 
-describe("mapping profile learning", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+test("mapping review requires AI sample disclosure before provider use", async () => {
+  const originalFetch = globalThis.fetch;
+  let providerCallCount = 0;
+  globalThis.fetch = async () => {
+    providerCallCount += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = buildApp();
 
-  it("rejects mapping review before AI sample disclosure without contacting the provider", async () => {
-    const providerFetch = vi.fn();
-    vi.stubGlobal("fetch", providerFetch);
-    const app = buildApp();
-
+  try {
     const response = await app.inject({
       method: "POST",
       url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
@@ -23,12 +24,11 @@ describe("mapping profile learning", () => {
       }
     });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({
-      code: "mapping.ai_disclosure_required"
-    });
-    expect(providerFetch).not.toHaveBeenCalled();
-
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().code, "mapping.ai_disclosure_required");
+    assert.equal(providerCallCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
     await app.close();
-  });
+  }
 });
