@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import {
   MAPPING_TARGET_FIELDS,
   type HumanConfirmedMappingProfile,
