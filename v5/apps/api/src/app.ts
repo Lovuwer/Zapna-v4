@@ -2,6 +2,12 @@ import type { IncomingHttpHeaders } from "node:http";
 import Fastify from "fastify";
 import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 import { registerMappingProfileRoutes } from "./mapping-profile.js";
+import {
+  decorateSourceSkuPreviewBackend,
+  type SourceSkuPreviewBackend,
+} from "./source-sku-preview.js";
+
+export type { SourceSkuPreviewBackend } from "./source-sku-preview.js";
 
 export type MappingProfileAuthorizationInput = Readonly<{
   storeId: string;
@@ -25,6 +31,7 @@ export type MappingProfileAuthorizer = (
 
 export type BuildAppOptions = Readonly<{
   authorizeMappingProfile?: MappingProfileAuthorizer;
+  sourceSkuPreviewBackend?: SourceSkuPreviewBackend;
 }>;
 
 const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
@@ -56,6 +63,7 @@ const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
 export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
   const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
+  decorateSourceSkuPreviewBackend(app, options.sourceSkuPreviewBackend);
 
   app.addHook("preHandler", async (request, reply) => {
     const requiredCapabilities = MAPPING_PROFILE_CAPABILITIES.get(
