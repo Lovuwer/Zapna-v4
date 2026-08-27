@@ -171,7 +171,7 @@ function ConnectedImportControlRoom(props: {
     setMappingReviewState({ proposal, confirmed: result.data });
   }
 
-  async function previewSourceSkus() {
+  async function previewSourceSkus(cursor?: string) {
     const profile = mappingReviewState.confirmed;
     if (!profile || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
       setSourceSkuPreviewState({ problem: { code: "source_sku.parse_run_unavailable", title: "Refresh the staged inventory before previewing Source SKUs.", retryable: true } });
@@ -184,6 +184,7 @@ function ConnectedImportControlRoom(props: {
       parseRunId: model.parseRunId,
       parseRunVersion: model.parseRunVersion,
       pageSize: 100,
+      ...(cursor ? { cursor } : {}),
       signal: lifecycle.signal
     });
     if (lifecycle.signal.aborted) return;
@@ -206,7 +207,7 @@ function ConnectedImportControlRoom(props: {
     sourceSkuPreview={{
       enabled: Boolean(model.parseRunId && model.parseRunVersion),
       state: sourceSkuPreviewState,
-      onPreview: () => { void previewSourceSkus(); }
+      onPreview: (cursor?: string) => { void previewSourceSkus(cursor); }
     }}
   />;
 }
