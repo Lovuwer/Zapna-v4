@@ -1,6 +1,6 @@
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
@@ -50,7 +50,7 @@ const preview: SourceSkuPreviewResponse = {
   mappingProfileId: "profile-1",
   parseRunId: "parse-1",
   parseRunVersion: 7,
-  summary: { total: 2, ready: 1, errors: 1, warnings: 1 },
+  summary: { total: 102, ready: 101, errors: 1, warnings: 1 },
   rows: [
     {
       sourceRowNumber: 2,
@@ -69,7 +69,7 @@ const preview: SourceSkuPreviewResponse = {
       warnings: [{ code: "catalog_import.negative_stock_clamped", field: "stock", message: "The source stock is retained, while online availability is set to zero." }]
     }
   ],
-  page: { pageSize: 100 }
+  page: { pageSize: 100, nextCursor: "offset:100" }
 };
 
 describe("validated Source SKU preview", () => {
@@ -82,12 +82,25 @@ describe("validated Source SKU preview", () => {
     />);
 
     expect(screen.getByRole("heading", { name: /preview validated source skus/i })).toBeTruthy();
-    expect(screen.getByText(/1 ready/i)).toBeTruthy();
+    expect(screen.getByText(/101 ready/i)).toBeTruthy();
     expect(screen.getByText(/1 needs attention/i)).toBeTruthy();
     expect(screen.getByText(/17\.000 \(17\)/i)).toBeTruthy();
     expect(screen.getByText(/4,500 paise/i)).toBeTruthy();
     expect(screen.getByText(/online availability is set to zero/i)).toBeTruthy();
     expect(screen.getByText(/chosen product identifier/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /publish|import products/i })).toBeNull();
+  });
+
+  it("lets the operator request the next bounded page", () => {
+    const onPreview = vi.fn();
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={() => {}}
+      mappingProfileReview={{ state: { confirmed: profile }, onSample: () => {}, onReview: () => {}, onConfirm: () => {} }}
+      sourceSkuPreview={{ enabled: true, state: { data: preview }, onPreview }}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(onPreview).toHaveBeenCalledWith("offset:100");
   });
 });
