@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 
 type SourceSkuMappingProfile = Readonly<{
@@ -33,6 +34,10 @@ type SourceSkuPreviewParams = Readonly<{
 
 type SourceSkuPreviewRequest = Readonly<{
   mappingProfileId?: unknown;
+  parseRunId?: unknown;
+  parseRunVersion?: unknown;
+  pageSize?: unknown;
+  cursor?: unknown;
   rows?: unknown;
 }>;
 
@@ -76,7 +81,7 @@ type SourceSkuPreviewRow = Readonly<{
   warnings: readonly SourceSkuIssue[];
 }>;
 
-type SourceSkuPreviewResponse = Readonly<{
+type SourceSkuPreviewDataset = Readonly<{
   mappingProfileId: string;
   summary: Readonly<{
     total: number;
@@ -87,7 +92,64 @@ type SourceSkuPreviewResponse = Readonly<{
   rows: readonly SourceSkuPreviewRow[];
 }>;
 
+export type SourceSkuPreviewParseRunSummary = Readonly<{
+  parseRunId: string;
+  version: number;
+  state: string;
+  stagedRowCount?: number;
+}>;
+
+export type SourceSkuPreviewStagedRow = Readonly<{
+  stagedRowId: string;
+  sourceSheetName: string;
+  rowNumber: number;
+  rowHash: string;
+  normalizedValues: Readonly<Record<string, string>>;
+  issueCodes: readonly string[];
+}>;
+
+export type SourceSkuPreviewBackendProblem = Readonly<{
+  statusCode: 401 | 403 | 404 | 409 | 503;
+  code: string;
+  title: string;
+}>;
+
+export type SourceSkuPreviewBackendResult<T> =
+  | Readonly<{ ok: true; data: T }>
+  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+
+export type SourceSkuPreviewBackend = Readonly<{
+  readParseRunSummary(input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    headers: IncomingHttpHeaders;
+  }>): Promise<SourceSkuPreviewBackendResult<SourceSkuPreviewParseRunSummary>>;
+  listParseRows(input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    pageSize: number;
+    cursor?: string;
+    headers: IncomingHttpHeaders;
+  }>): Promise<SourceSkuPreviewBackendResult<Readonly<{
+    items: readonly SourceSkuPreviewStagedRow[];
+    nextCursor?: string;
+  }>>>;
+}>;
+
 const MAX_PREVIEW_ROWS = 50_000;
+const STAGED_PAGE_SIZE = 100;
+const MAX_STAGED_PAGES = Math.ceil(MAX_PREVIEW_ROWS / STAGED_PAGE_SIZE) + 1;
+const MAX_RESPONSE_PAGE_SIZE = 100;
+const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
+
+export function decorateSourceSkuPreviewBackend(
+  app: FastifyInstance,
+  backend: SourceSkuPreviewBackend | undefined,
+): void {
+  app.decorate(SOURCE_SKU_BACKEND_DECORATOR, backend ?? null);
+}
 
 export function registerSourceSkuPreviewRoutes(
   app: FastifyInstance,
@@ -115,47 +177,253 @@ export function registerSourceSkuPreviewRoutes(
         });
       }
 
-      const rows = parsePreviewRows(request.body?.rows, profile.sourceShape.headers.length);
-      if (!rows) {
+      const coordinates = parsePreviewCoordinates(request.body);
+      if (!coordinates) {
         return reply.code(400).send({
-          code: "source_sku.invalid_rows",
-          title: "Choose a valid product table before previewing Source SKUs.",
+          code: "source_sku.parse_run_required",
+          title: "Use the staged parse run for this upload before previewing Source SKUs.",
         });
       }
 
-      return reply.send(createPreview(profile, rows));
+      const backend = readDecoratedBackend(app);
+      if (!backend) {
+        return reply.code(503).send({
+          code: "system.dependency_unready",
+          title: "The staged inventory service is unavailable.",
+        });
+      }
+
+      const staged = await loadStagedRows(backend, {
+        storeId: request.params.storeId,
+        outletId: request.params.outletId,
+        parseRunId: coordinates.parseRunId,
+        headers: request.headers,
+      });
+      if (!staged.ok) {
+        return reply.code(staged.problem.statusCode).send({
+          code: staged.problem.code,
+          title: staged.problem.title,
+        });
+      }
+
+      if (staged.summary.version !== coordinates.parseRunVersion) {
+        return reply.code(409).send({
+          code: "source_sku.parse_run_version_mismatch",
+          title: "The staged inventory changed. Refresh the import before previewing Source SKUs.",
+        });
+      }
+      if (staged.summary.state !== "staged") {
+        return reply.code(409).send({
+          code: "source_sku.parse_run_not_staged",
+          title: "The inventory parse is not in a staged state yet.",
+        });
+      }
+
+      const rows = staged.rows
+        .filter((row) => row.sourceSheetName === profile.sourceShape.sheetName)
+        .map((row) => stagedRowToPreviewRow(row, profile.sourceShape.headers.length));
+      if (rows.some((row) => row === null)) {
+        return reply.code(503).send({
+          code: "contract.incompatible",
+          title: "The staged inventory rows are not compatible with the confirmed mapping.",
+        });
+      }
+      const previewRows = rows as SourceSkuPreviewInputRow[];
+      if (previewRows.length === 0) {
+        return reply.code(409).send({
+          code: "source_sku.source_shape_mismatch",
+          title: "The staged inventory does not contain rows for the confirmed source sheet.",
+        });
+      }
+
+      const preview = createPreview(profile, previewRows);
+      if (coordinates.offset > preview.rows.length) {
+        return reply.code(400).send({
+          code: "source_sku.invalid_cursor",
+          title: "Refresh the Source SKU preview before requesting another page.",
+        });
+      }
+      const end = Math.min(coordinates.offset + coordinates.pageSize, preview.rows.length);
+      const nextCursor = end < preview.rows.length ? encodeCursor(end) : undefined;
+
+      return reply.send({
+        mappingProfileId: preview.mappingProfileId,
+        parseRunId: staged.summary.parseRunId,
+        parseRunVersion: staged.summary.version,
+        summary: preview.summary,
+        rows: preview.rows.slice(coordinates.offset, end),
+        page: {
+          pageSize: coordinates.pageSize,
+          ...(nextCursor ? { nextCursor } : {}),
+        },
+      });
     },
   );
 }
 
-function parsePreviewRows(input: unknown, columnCount: number): readonly SourceSkuPreviewInputRow[] | null {
-  if (!Array.isArray(input) || input.length === 0 || input.length > MAX_PREVIEW_ROWS) return null;
+type PreviewCoordinates = Readonly<{
+  parseRunId: string;
+  parseRunVersion: number;
+  pageSize: number;
+  offset: number;
+}>;
 
-  const rows: SourceSkuPreviewInputRow[] = [];
-  for (const rawRow of input) {
-    if (!isRecord(rawRow) || typeof rawRow.sourceRowNumber !== "number" || !Number.isSafeInteger(rawRow.sourceRowNumber) || rawRow.sourceRowNumber < 1) return null;
-    if (!Array.isArray(rawRow.values) || rawRow.values.length > columnCount) return null;
+function parsePreviewCoordinates(input: SourceSkuPreviewRequest): PreviewCoordinates | null {
+  if (typeof input.parseRunId !== "string" || input.parseRunId.trim().length === 0) return null;
+  if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
+  const pageSize = input.pageSize === undefined ? MAX_RESPONSE_PAGE_SIZE : input.pageSize;
+  if (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > MAX_RESPONSE_PAGE_SIZE) return null;
+  const offset = decodeCursor(input.cursor);
+  if (offset === null) return null;
+  return {
+    parseRunId: input.parseRunId.trim(),
+    parseRunVersion: input.parseRunVersion,
+    pageSize,
+    offset,
+  };
+}
 
-    const values: string[] = [];
-    for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
-      const rawValue = rawRow.values[columnIndex];
-      if (rawValue === undefined || rawValue === null) {
-        values.push("");
-      } else if (typeof rawValue === "string" || typeof rawValue === "number" || typeof rawValue === "boolean") {
-        values.push(String(rawValue));
-      } else {
-        return null;
-      }
-    }
-    rows.push({ sourceRowNumber: rawRow.sourceRowNumber, values });
+function encodeCursor(offset: number): string {
+  return `offset:${offset}`;
+}
+
+function decodeCursor(cursor: unknown): number | null {
+  if (cursor === undefined) return 0;
+  if (typeof cursor !== "string") return null;
+  const match = /^offset:(0|[1-9][0-9]*)$/.exec(cursor);
+  if (!match) return null;
+  const offset = Number(match[1]);
+  return Number.isSafeInteger(offset) && offset >= 0 ? offset : null;
+}
+
+function readDecoratedBackend(app: FastifyInstance): SourceSkuPreviewBackend | null {
+  const decorated = app as FastifyInstance & Record<string, unknown>;
+  const backend = decorated[SOURCE_SKU_BACKEND_DECORATOR];
+  return backend && typeof backend === "object" ? backend as SourceSkuPreviewBackend : null;
+}
+
+type LoadedStagedRows =
+  | Readonly<{
+      ok: true;
+      summary: SourceSkuPreviewParseRunSummary;
+      rows: readonly SourceSkuPreviewStagedRow[];
+    }>
+  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+
+async function loadStagedRows(
+  backend: SourceSkuPreviewBackend,
+  input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    headers: IncomingHttpHeaders;
+  }>,
+): Promise<LoadedStagedRows> {
+  let summaryResult: SourceSkuPreviewBackendResult<SourceSkuPreviewParseRunSummary>;
+  try {
+    summaryResult = await backend.readParseRunSummary(input);
+  } catch {
+    return backendUnavailable();
   }
-  return rows;
+  if (!summaryResult.ok) return summaryResult;
+  const summary = summaryResult.data;
+  if (
+    summary.parseRunId !== input.parseRunId ||
+    !Number.isSafeInteger(summary.version) ||
+    summary.version < 1 ||
+    (summary.stagedRowCount !== undefined &&
+      (!Number.isSafeInteger(summary.stagedRowCount) || summary.stagedRowCount < 0 || summary.stagedRowCount > MAX_PREVIEW_ROWS))
+  ) {
+    return backendContractProblem();
+  }
+
+  const rows: SourceSkuPreviewStagedRow[] = [];
+  const seenRowIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_STAGED_PAGES; page += 1) {
+    let pageResult: Awaited<ReturnType<SourceSkuPreviewBackend["listParseRows"]>>;
+    try {
+      pageResult = await backend.listParseRows({
+        ...input,
+        pageSize: STAGED_PAGE_SIZE,
+        ...(cursor ? { cursor } : {}),
+      });
+    } catch {
+      return backendUnavailable();
+    }
+    if (!pageResult.ok) return pageResult;
+    if (pageResult.data.items.length > STAGED_PAGE_SIZE) return backendContractProblem();
+
+    for (const row of pageResult.data.items) {
+      if (!validStagedRow(row) || seenRowIds.has(row.stagedRowId)) return backendContractProblem();
+      seenRowIds.add(row.stagedRowId);
+      rows.push(row);
+      if (rows.length > MAX_PREVIEW_ROWS) return backendContractProblem();
+    }
+
+    const nextCursor = pageResult.data.nextCursor;
+    if (nextCursor === undefined) {
+      if (summary.stagedRowCount !== undefined && summary.stagedRowCount !== rows.length) return backendContractProblem();
+      return { ok: true, summary, rows };
+    }
+    if (typeof nextCursor !== "string" || nextCursor.trim().length === 0 || seenCursors.has(nextCursor)) {
+      return backendContractProblem();
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return backendContractProblem();
+}
+
+function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
+  if (
+    typeof row.stagedRowId !== "string" || row.stagedRowId.length === 0 ||
+    typeof row.sourceSheetName !== "string" || row.sourceSheetName.trim().length === 0 ||
+    !Number.isSafeInteger(row.rowNumber) || row.rowNumber < 1 ||
+    typeof row.rowHash !== "string" || row.rowHash.length === 0 ||
+    !isRecord(row.normalizedValues) || !Array.isArray(row.issueCodes)
+  ) return false;
+  return Object.entries(row.normalizedValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
+    row.issueCodes.every((code) => typeof code === "string");
+}
+
+function stagedRowToPreviewRow(row: SourceSkuPreviewStagedRow, columnCount: number): SourceSkuPreviewInputRow | null {
+  const values: string[] = [];
+  for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
+    const value = row.normalizedValues[`column:${columnIndex}`];
+    if (value !== undefined && typeof value !== "string") return null;
+    values.push(value ?? "");
+  }
+  return { sourceRowNumber: row.rowNumber, values };
+}
+
+function backendUnavailable(): LoadedStagedRows {
+  return {
+    ok: false,
+    problem: {
+      statusCode: 503,
+      code: "system.dependency_unready",
+      title: "The staged inventory service is unavailable.",
+    },
+  };
+}
+
+function backendContractProblem(): LoadedStagedRows {
+  return {
+    ok: false,
+    problem: {
+      statusCode: 503,
+      code: "contract.incompatible",
+      title: "The staged inventory service returned an incompatible parse projection.",
+    },
+  };
 }
 
 function createPreview(
   profile: SourceSkuMappingProfile,
   rows: readonly SourceSkuPreviewInputRow[],
-): SourceSkuPreviewResponse {
+): SourceSkuPreviewDataset {
   const columns = columnIndexes(profile);
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
   const prepared = rows.map((row) => prepareRow(row, columns, identityIndex));
