@@ -19,12 +19,16 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
     });
     if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
 
+    const version = response.data.version;
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+      return { ok: false, problem: sourceBackendContractProblem() };
+    }
     const stagedRowCount = (response.data as { row_count_staged?: unknown }).row_count_staged;
     return {
       ok: true,
       data: {
         parseRunId: response.data.parse_run_id,
-        version: response.data.version,
+        version,
         state: response.data.state,
         ...(typeof stagedRowCount === "number" ? { stagedRowCount } : {}),
       },
@@ -231,6 +235,14 @@ function sourceBackendApiProblem<T>(
     statusCode,
     code: response.error.code,
     title: response.error.title,
+  };
+}
+
+function sourceBackendContractProblem(): { statusCode: 503; code: string; title: string } {
+  return {
+    statusCode: 503,
+    code: "contract.incompatible",
+    title: "The staged inventory service returned an incompatible parse projection.",
   };
 }
 
