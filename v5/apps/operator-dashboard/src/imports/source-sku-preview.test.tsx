@@ -24,6 +24,8 @@ const model = {
   storeLabel: "store",
   outletLabel: "outlet",
   deviceEpoch: "device",
+  parseRunId: "parse-1",
+  parseRunVersion: 7,
   actions: ["start_mapping"] as const,
   busy: false
 };
@@ -46,25 +48,28 @@ const profile: HumanConfirmedMappingProfile = {
 
 const preview: SourceSkuPreviewResponse = {
   mappingProfileId: "profile-1",
+  parseRunId: "parse-1",
+  parseRunVersion: 7,
   summary: { total: 2, ready: 1, errors: 1, warnings: 1 },
   rows: [
     {
       sourceRowNumber: 2,
       status: "ready",
-      sourceFacts: { sourceProductIdentity: "100482", itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrp: "45.00", sellingPrice: "42.00", stock: "-2" },
-      normalized: { itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrpPaise: 4500, sellingPricePaise: 4200, stockQuantity: -2, onlineStockQuantity: 0 },
+      sourceFacts: { sourceProductIdentity: "100482", itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrp: "45.00", sellingPrice: "42.00", stock: "17.000" },
+      normalized: { itemCode: "100482", barcode: "8901234567890", rawName: "Coca-Cola 750ml", mrpPaise: 4500, sellingPricePaise: 4200, stockQuantity: 17, onlineStockQuantity: 17 },
       errors: [],
-      warnings: [{ code: "catalog_import.negative_stock_clamped", field: "stock", message: "The source stock is retained, while online availability is set to zero." }]
+      warnings: []
     },
     {
       sourceRowNumber: 3,
       status: "error",
-      sourceFacts: { sourceProductIdentity: "", itemCode: "", barcode: "8901234567891", rawName: "Pepsi 1L", mrp: "80", sellingPrice: "72", stock: "0" },
-      normalized: { itemCode: null, barcode: "8901234567891", rawName: "Pepsi 1L", mrpPaise: 8000, sellingPricePaise: 7200, stockQuantity: 0, onlineStockQuantity: 0 },
+      sourceFacts: { sourceProductIdentity: "", itemCode: "", barcode: "8901234567891", rawName: "Pepsi 1L", mrp: "80", sellingPrice: "72", stock: "-2" },
+      normalized: { itemCode: null, barcode: "8901234567891", rawName: "Pepsi 1L", mrpPaise: 8000, sellingPricePaise: 7200, stockQuantity: -2, onlineStockQuantity: 0 },
       errors: [{ code: "catalog_import.missing_required_field", field: "sourceProductIdentity", message: "This row has no value in the chosen product identifier column." }],
-      warnings: []
+      warnings: [{ code: "catalog_import.negative_stock_clamped", field: "stock", message: "The source stock is retained, while online availability is set to zero." }]
     }
-  ]
+  ],
+  page: { pageSize: 100 }
 };
 
 describe("validated Source SKU preview", () => {
@@ -79,8 +84,9 @@ describe("validated Source SKU preview", () => {
     expect(screen.getByRole("heading", { name: /preview validated source skus/i })).toBeTruthy();
     expect(screen.getByText(/1 ready/i)).toBeTruthy();
     expect(screen.getByText(/1 needs attention/i)).toBeTruthy();
-    expect(screen.getByText("17.000")).toBeTruthy();
+    expect(screen.getByText(/17\.000 \(17\)/i)).toBeTruthy();
     expect(screen.getByText(/4,500 paise/i)).toBeTruthy();
+    expect(screen.getByText(/online availability is set to zero/i)).toBeTruthy();
     expect(screen.getByText(/chosen product identifier/i)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /publish|import products/i })).toBeNull();
   });
