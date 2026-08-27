@@ -21,7 +21,6 @@ import {
   SourceSkuPreviewPanel
 } from "./source-sku-preview-panel";
 import type {
-  SourceSkuPreviewInputRow,
   SourceSkuPreviewViewState
 } from "./source-sku-preview";
 
@@ -31,7 +30,6 @@ export type ImportControlRoomViewProps = Readonly<{
   mappingProfileReview?: Readonly<{
     state: MappingProfileReviewViewState;
     onSample(sample: MappingSample): void;
-    onRows?(rows: readonly SourceSkuPreviewInputRow[]): void;
     onReview(aiSampleDisclosureAcknowledged: boolean): void;
     onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
   }>;
@@ -96,11 +94,10 @@ export function ImportControlRoomView({ model, onIntent, mappingProfileReview, s
     }
   }
 
-  async function uploadSelected(file: File, sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) {
+  async function uploadSelected(file: File, sample: MappingSample) {
     setTransferError(null);
     try {
       mappingProfileReview?.onSample(sample);
-      mappingProfileReview?.onRows?.(sourceRows);
       onIntent({ type: "upload", file, importKind });
       setTableReview(null);
     } catch {
@@ -148,7 +145,7 @@ function EmptyImportWorkspace(props: {
   fileRef: RefObject<HTMLInputElement | null>;
   uploading: boolean;
   inspectSelected: (file: File) => Promise<void>;
-  uploadSelected: (file: File, sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) => Promise<void>;
+  uploadSelected: (file: File, sample: MappingSample) => Promise<void>;
   tableReview: TableReviewState | null;
   setTableReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
   transferError: string | null;
@@ -162,7 +159,7 @@ function EmptyImportWorkspace(props: {
       <label><span><input type="radio" name="import-kind" checked={props.importKind === "fresh_produce_sheet"} onChange={() => props.setImportKind("fresh_produce_sheet")} /> Fresh produce</span></label>
       <label><span><input type="radio" name="import-kind" checked={props.importKind === "stock_sheet"} onChange={() => props.setImportKind("stock_sheet")} /> Ordinary stock</span></label>
     </div>
-    {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample, sourceRows) => props.uploadSelected(props.tableReview!.file, sample, sourceRows)} /> : null}
+    {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample) => props.uploadSelected(props.tableReview!.file, sample)} /> : null}
     {props.uploading ? <p className="eyebrow" aria-live="polite">Preparing secure transfer…</p> : null}
     {props.transferError ? <p className="error-note" role="alert">{props.transferError}</p> : null}
   </div></div>;
@@ -171,7 +168,7 @@ function EmptyImportWorkspace(props: {
 function DetectedTableReview({ review, setReview, confirm }: {
   review: TableReviewState;
   setReview: React.Dispatch<React.SetStateAction<TableReviewState | null>>;
-  confirm: (sample: MappingSample, sourceRows: readonly SourceSkuPreviewInputRow[]) => Promise<void>;
+  confirm: (sample: MappingSample) => Promise<void>;
 }) {
   const sheet = review.selectedSheetIndex === null ? null : review.detection.sheets[review.selectedSheetIndex];
   const bounds = sheet ? dataRowBounds(sheet, review.headerRowIndex) : null;
@@ -200,7 +197,7 @@ function DetectedTableReview({ review, setReview, confirm }: {
         return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
       })}</tbody></table></div>
     </>}
-    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => { if (sheet) void confirm(mappingSample(sheet, review.headerRowIndex), sourceSkuRows(sheet, review.headerRowIndex)); }}>Use this table and upload</button></div>
+    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => { if (sheet) void confirm(mappingSample(sheet, review.headerRowIndex)); }}>Use this table and upload</button></div>
   </section>;
 }
 
@@ -215,22 +212,6 @@ function mappingSample(sheet: InventoryTableSheet, headerRowIndex: number): Mapp
     .slice(0, MAPPING_SAMPLE_ROW_LIMIT)
     .map((row) => headers.map((_, index) => (row[index] ?? "").trim()));
   return { sheetName: sheet.name || "Inventory", headerRowNumber: headerRowIndex + 1, headers, rows };
-}
-
-function sourceSkuRows(sheet: InventoryTableSheet, headerRowIndex: number): readonly SourceSkuPreviewInputRow[] {
-  const headerRow = sheet.rows[headerRowIndex] ?? [];
-  let lastHeaderIndex = headerRow.length - 1;
-  while (lastHeaderIndex >= 0 && !(headerRow[lastHeaderIndex] ?? "").trim()) lastHeaderIndex -= 1;
-  const columnCount = lastHeaderIndex + 1;
-  const bounds = dataRowBounds(sheet, headerRowIndex);
-  return sheet.rows
-    .slice(bounds.start, bounds.end + 1)
-    .map((row, offset) => ({ row, sourceRowNumber: bounds.start + offset + 1 }))
-    .filter(({ row }) => row.some((cell) => cell.trim().length > 0))
-    .map(({ row, sourceRowNumber }) => ({
-      sourceRowNumber,
-      values: Array.from({ length: columnCount }, (_, index) => row[index] ?? "")
-    }));
 }
 
 function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ startIndex: number; rows: readonly (readonly string[])[] }> {
