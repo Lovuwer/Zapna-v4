@@ -6,6 +6,7 @@ describe("Source SKU preview client", () => {
     let requestedUrl = "";
     let requestedHeaders = new Headers();
     let requestedBody: Record<string, unknown> | null = null;
+    let serializedBody = "";
 
     const client = createSourceSkuPreviewClient({
       authMode: "cookie",
@@ -13,12 +14,13 @@ describe("Source SKU preview client", () => {
       fetch: async (input, init) => {
         requestedUrl = String(input);
         requestedHeaders = new Headers(init?.headers);
-        requestedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        serializedBody = String(init?.body);
+        requestedBody = JSON.parse(serializedBody) as Record<string, unknown>;
         return new Response(JSON.stringify({
           mappingProfileId: "profile-1",
           parseRunId: "parse-run-7",
           parseRunVersion: 7,
-          summary: { total: 1, ready: 1, errors: 0, warnings: 0 },
+          summary: { total: 50_000, ready: 49_990, errors: 10, warnings: 2 },
           rows: [{
             sourceRowNumber: 2,
             status: "ready",
@@ -27,7 +29,7 @@ describe("Source SKU preview client", () => {
             errors: [],
             warnings: []
           }],
-          page: { pageSize: 100 }
+          page: { pageSize: 100, nextCursor: "offset:100" }
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
     });
@@ -49,5 +51,31 @@ describe("Source SKU preview client", () => {
       pageSize: 100
     });
     expect(requestedBody).not.toHaveProperty("rows");
+    expect(serializedBody.length).toBeLessThan(512);
+  });
+
+  it("rejects a successful response bound to different staged coordinates", async () => {
+    const client = createSourceSkuPreviewClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "binding-proof-123",
+      fetch: async () => new Response(JSON.stringify({
+        mappingProfileId: "profile-1",
+        parseRunId: "parse-run-other",
+        parseRunVersion: 7,
+        summary: { total: 0, ready: 0, errors: 0, warnings: 0 },
+        rows: [],
+        page: { pageSize: 100 }
+      }), { status: 200, headers: { "content-type": "application/json" } })
+    });
+
+    const result = await client.preview({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-run-7",
+      parseRunVersion: 7
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
   });
 });
