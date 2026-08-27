@@ -265,7 +265,7 @@ export function registerMappingProfileRoutes(app: FastifyInstance, catalogState:
         mappingRows,
         sourceProductIdentity: {
           recommendedSourceHeader: itemCodeEvidence?.sourceHeader ?? null,
-          recommendation: itemCodeEvidence ? "Recommed: Item Code" : "Choose a stable product identifier",
+          recommendation: itemCodeEvidence ? "Recommended: Item Code" : "Choose a stable product identifier",
           explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
           example: itemCodeEvidence
             ? `If Coca-Cola has item code ${itemCodeEvidence.examples[0] ?? "100482"} every time your software exports it, choose Item Code.`
@@ -434,7 +434,7 @@ function parseConfirmationInput(
     const targetField = sourceDecisions.get(sourceHeader);
     if (targetField === undefined) throw new Error("confirmed mapping lost source decision");
     return {
-      sourceHeader: sourceHeader,
+      sourceHeader,
       targetField,
       ignored: targetField === null && sourceHeader !== input.sourceProductIdentity,
     } satisfies ConfirmedMapping;
@@ -481,7 +481,7 @@ function columnEvidence(
 function classifyValueShape(values: readonly string[]): ValueShape {
   if (values.length === 0) return "empty";
   if (values.every((value) => /^\d{8,14}$/.test(value))) return "barcode-like";
-  if (values.every((value) => /^[+-]?\d+$/.test(value)) return "integer-like";
+  if (values.every((value) => /^[+-]?\d+$/.test(value))) return "integer-like";
   if (values.every((value) => /^[+-]?(?:\d+\.\d+|\d+)$/.test(value))) return "decimal-like";
   if (values.every((value) => /[A-Za-z]/.test(value))) return "text";
   return "mixed";
@@ -569,7 +569,7 @@ async function reviewWithGemini(providerInput: Readonly<Record<string, unknown>>
     throw new MappingProviderError(
       503,
       "mapping.provider_unconfigured",
-      "ai-assisted mapping review is not configured.",
+      "AI-assisted mapping review is not configured.",
     );
   }
 
@@ -602,8 +602,8 @@ async function reviewWithGemini(providerInput: Readonly<Record<string, unknown>>
     throw new MappingProviderError(
       502,
       "mapping.provider_failed",
-      "ai-assisted mapping review did not complete.",
-   );
+      "AI-assisted mapping review did not complete.",
+    );
   }
 
   const responseBody = await response.json() as unknown;
@@ -636,13 +636,13 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
       502,
       "mapping.provider_invalid_response",
       "AI-assisted mapping review returned invalid JSON.",
-   );
+    );
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.mappings)) {
     throw new MappingProviderError(
       502,
       "mapping.provider_invalid_response",
-      "ai-assisted mapping review returned an invalid mapping list.",
+      "AI-assisted mapping review returned an invalid mapping list.",
     );
   }
 
@@ -685,7 +685,7 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
     throw new MappingProviderError(
       502,
       "mapping.provider_invalid_response",
-      "ai-assisted mapping review did not account for every source column.",
+      "AI-assisted mapping review did not account for every source column.",
     );
   }
   return result;
