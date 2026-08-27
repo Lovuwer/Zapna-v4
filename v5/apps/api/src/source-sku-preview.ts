@@ -113,9 +113,14 @@ export type SourceSkuPreviewBackendProblem = Readonly<{
   title: string;
 }>;
 
+type SourceSkuPreviewBackendFailure = Readonly<{
+  ok: false;
+  problem: SourceSkuPreviewBackendProblem;
+}>;
+
 export type SourceSkuPreviewBackendResult<T> =
   | Readonly<{ ok: true; data: T }>
-  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+  | SourceSkuPreviewBackendFailure;
 
 export type SourceSkuPreviewBackend = Readonly<{
   readParseRunSummary(input: Readonly<{
@@ -345,7 +350,7 @@ type LoadedStagedRows =
       ok: true;
       rows: readonly SourceSkuPreviewStagedRow[];
     }>
-  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+  | SourceSkuPreviewBackendFailure;
 
 async function loadStagedRows(
   backend: SourceSkuPreviewBackend,
@@ -413,7 +418,7 @@ function stagedRowToPreviewRow(row: SourceSkuPreviewStagedRow, columnCount: numb
   return { sourceRowNumber: row.rowNumber, values };
 }
 
-function backendUnavailable<T>(): SourceSkuPreviewBackendResult<T> {
+function backendUnavailable(): SourceSkuPreviewBackendFailure {
   return {
     ok: false,
     problem: {
@@ -424,7 +429,7 @@ function backendUnavailable<T>(): SourceSkuPreviewBackendResult<T> {
   };
 }
 
-function backendContractProblem<T>(): SourceSkuPreviewBackendResult<T> {
+function backendContractProblem(): SourceSkuPreviewBackendFailure {
   return {
     ok: false,
     problem: {
@@ -495,12 +500,12 @@ type PreparedSourceSkuRow = {
 };
 
 type ColumnIndexes = Readonly<{
-  itemCode: number | undefined;
-  barcode: number | undefined;
-  displayName: number | undefined;
-  mrp: number | undefined;
-  sellingPrice: number | undefined;
-  stock: number | undefined;
+  itemCode?: number;
+  barcode?: number;
+  displayName?: number;
+  mrp?: number;
+  sellingPrice?: number;
+  stock?: number;
 }>;
 
 function prepareRow(
