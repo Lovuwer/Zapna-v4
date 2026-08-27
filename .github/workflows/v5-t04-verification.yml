@@ -1,0 +1,38 @@
+name: v5-t04-verification
+
+on:
+  push:
+    branches:
+      - codex/v5-t04-source-sku-preview
+
+permissions:
+  contents: read
+
+jobs:
+  verify-v5-t04:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install v5 workspace
+        working-directory: v5
+        run: corepack pnpm install --no-frozen-lockfile
+      - name: API Source SKU behavior tests
+        working-directory: v5
+        run: corepack pnpm --filter @zapna/v5-api test
+      - name: Operator import tests
+        working-directory: v5
+        run: corepack pnpm --filter @zapna/operator-dashboard test:imports
+      - name: API typecheck
+        working-directory: v5
+        run: corepack pnpm --filter @zapna/v5-api typecheck
+      - name: Operator typecheck
+        working-directory: v5
+        run: corepack pnpm --filter @zapna/operator-dashboard typecheck
+      - name: Full v5 check
+        working-directory: v5
+        run: corepack pnpm check
