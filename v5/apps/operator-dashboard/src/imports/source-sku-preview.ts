@@ -1,10 +1,5 @@
 import type { OperatorAuthMode } from "../config/operator-runtime-config";
 
-export type SourceSkuPreviewInputRow = Readonly<{
-  sourceRowNumber: number;
-  values: readonly string[];
-}>;
-
 export type SourceSkuPreviewIssue = Readonly<{
   code: string;
   field: string;
@@ -38,6 +33,8 @@ export type SourceSkuPreviewRow = Readonly<{
 
 export type SourceSkuPreviewResponse = Readonly<{
   mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
   summary: Readonly<{
     total: number;
     ready: number;
@@ -45,6 +42,10 @@ export type SourceSkuPreviewResponse = Readonly<{
     warnings: number;
   }>;
   rows: readonly SourceSkuPreviewRow[];
+  page: Readonly<{
+    pageSize: number;
+    nextCursor?: string;
+  }>;
 }>;
 
 export type SourceSkuPreviewProblem = Readonly<{
@@ -67,7 +68,10 @@ export type SourceSkuPreviewPort = Readonly<{
   preview(input: Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     mappingProfileId: string;
-    rows: readonly SourceSkuPreviewInputRow[];
+    parseRunId: string;
+    parseRunVersion: number;
+    pageSize?: number;
+    cursor?: string;
     signal?: AbortSignal;
   }>): Promise<SourceSkuPreviewResult<SourceSkuPreviewResponse>>;
 }>;
@@ -125,19 +129,53 @@ export function createSourceSkuPreviewClient(options: Readonly<{
     preview: async (input) => {
       const result = await request(
         `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/source-sku-previews`,
-        { mappingProfileId: input.mappingProfileId, rows: input.rows },
+        {
+          mappingProfileId: input.mappingProfileId,
+          parseRunId: input.parseRunId,
+          parseRunVersion: input.parseRunVersion,
+          pageSize: input.pageSize ?? 100,
+          ...(input.cursor ? { cursor: input.cursor } : {})
+        },
         input.signal,
       );
-      if (!result.ok || result.data.mappingProfileId === input.mappingProfileId) return result;
-      return { ok: false, problem: { code: "contract.incompatible", title: "The Source SKU preview belongs to a different mapping profile.", retryable: false } };
+      if (!result.ok) return result;
+      if (
+        result.data.mappingProfileId !== input.mappingProfileId ||
+        result.data.parseRunId !== input.parseRunId ||
+        result.data.parseRunVersion !== input.parseRunVersion
+      ) {
+        return { ok: false, problem: { code: "contract.incompatible", title: "The Source SKU preview belongs to a different staged import.", retryable: false } };
+      }
+      return result;
     }
   };
 }
 
 function parsePreview(input: unknown): SourceSkuPreviewResponse | null {
-  if (!isRecord(input) || typeof input.mappingProfileId !== "string" || !isRecord(input.summary) || !Array.isArray(input.rows)) return null;
+  if (
+    !isRecord(input) ||
+    typeof input.mappingProfileId !== "string" ||
+    typeof input.parseRunId !== "string" ||
+    !positiveInteger(input.parseRunVersion) ||
+    !isRecord(input.summary) ||
+    !Array.isArray(input.rows) ||
+    !isRecord(input.page)
+  ) return null;
+
   const summary = input.summary;
-  if (!nonNegativeInteger(summary.total) || !nonNegativeInteger(summary.ready) || !nonNegativeInteger(summary.errors) || !nonNegativeInteger(summary.warnings)) return null;
+  if (
+    !nonNegativeInteger(summary.total) ||
+    !nonNegativeInteger(summary.ready) ||
+    !nonNegativeInteger(summary.errors) ||
+    !nonNegativeInteger(summary.warnings) ||
+    summary.ready + summary.errors !== summary.total
+  ) return null;
+
+  const pageSize = input.page.pageSize;
+  const nextCursor = input.page.nextCursor;
+  if (!positiveInteger(pageSize) || pageSize > 100) return null;
+  if (nextCursor !== undefined && (typeof nextCursor !== "string" || nextCursor.length === 0)) return null;
+  if (input.rows.length > pageSize) return null;
 
   const rows: SourceSkuPreviewRow[] = [];
   for (const rawRow of input.rows) {
@@ -145,19 +183,26 @@ function parsePreview(input: unknown): SourceSkuPreviewResponse | null {
     if (!row) return null;
     rows.push(row);
   }
-  const ready = rows.filter((row) => row.status === "ready").length;
-  const errors = rows.length - ready;
-  const warnings = rows.reduce((total, row) => total + row.warnings.length, 0);
-  if (summary.total !== rows.length || summary.ready !== ready || summary.errors !== errors || summary.warnings !== warnings) return null;
+  const visibleReady = rows.filter((row) => row.status === "ready").length;
+  const visibleErrors = rows.length - visibleReady;
+  const visibleWarnings = rows.reduce((total, row) => total + row.warnings.length, 0);
+  if (visibleReady > summary.ready || visibleErrors > summary.errors || visibleWarnings > summary.warnings) return null;
+
   return {
     mappingProfileId: input.mappingProfileId,
+    parseRunId: input.parseRunId,
+    parseRunVersion: input.parseRunVersion,
     summary: {
       total: summary.total,
       ready: summary.ready,
       errors: summary.errors,
       warnings: summary.warnings
     },
-    rows
+    rows,
+    page: {
+      pageSize,
+      ...(typeof nextCursor === "string" ? { nextCursor } : {})
+    }
   };
 }
 
