@@ -45,10 +45,13 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
         assert.equal(storeId, "store-1");
         assert.equal(outletId, "outlet-1");
         return {
-          parseRunId,
-          version: 7,
-          state: "staged",
-          stagedRowCount: 1
+          ok: true,
+          data: {
+            parseRunId,
+            version: 7,
+            state: "staged",
+            stagedRowCount: 1
+          }
         };
       },
       listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
@@ -58,21 +61,24 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
         assert.equal(pageSize, 100);
         assert.equal(cursor, undefined);
         return {
-          items: [{
-            stagedRowId: "00000000-0000-4000-8000-000000000001",
-            sourceSheetName: "Stock",
-            rowNumber: 2,
-            rowHash: "a".repeat(64),
-            normalizedValues: {
-              "column:1": "100482",
-              "column:2": "8901234567890",
-              "column:3": "Coca-Cola 750ml",
-              "column:4": "45.00",
-              "column:5": "42.00",
-              "column:6": "17.000"
-            },
-            issueCodes: []
-          }]
+          ok: true,
+          data: {
+            items: [{
+              stagedRowId: "00000000-0000-4000-8000-000000000001",
+              sourceSheetName: "Stock",
+              rowNumber: 2,
+              rowHash: "a".repeat(64),
+              normalizedValues: {
+                "column:1": "100482",
+                "column:2": "8901234567890",
+                "column:3": "Coca-Cola 750ml",
+                "column:4": "45.00",
+                "column:5": "42.00",
+                "column:6": "17.000"
+              },
+              issueCodes: []
+            }]
+          }
         };
       }
     }
