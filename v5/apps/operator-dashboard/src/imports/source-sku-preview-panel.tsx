@@ -8,7 +8,7 @@ export function SourceSkuPreviewPanel(props: Readonly<{
   enabled: boolean;
   profile: HumanConfirmedMappingProfile;
   state: SourceSkuPreviewViewState;
-  onPreview(): void;
+  onPreview(cursor?: string): void;
 }>): React.ReactElement {
   const preview = props.state.data;
   if (!preview) {
@@ -17,7 +17,7 @@ export function SourceSkuPreviewPanel(props: Readonly<{
       <h3 id="source-sku-preview-title">Preview validated Source SKUs</h3>
       <p className="muted-copy">Check the confirmed source facts and deterministic commerce values before any later catalog action. The selected identity column is {props.profile.sourceProductIdentity.sourceHeader}.</p>
       {props.state.problem ? <p className="error-note" role="alert">{props.state.problem.title}</p> : null}
-      <div className="action-row"><button type="button" className="action-button" disabled={!props.enabled || props.state.busy} onClick={props.onPreview}>{props.state.busy ? "Validating Source SKUs…" : "Preview validated Source SKUs"}</button></div>
+      <div className="action-row"><button type="button" className="action-button" disabled={!props.enabled || props.state.busy} onClick={() => props.onPreview()}>{props.state.busy ? "Validating Source SKUs…" : "Preview validated Source SKUs"}</button></div>
     </section>;
   }
 
@@ -42,7 +42,10 @@ export function SourceSkuPreviewPanel(props: Readonly<{
         <td><strong>{row.status === "ready" ? "Ready" : "Needs attention"}</strong>{row.errors.length || row.warnings.length ? <ul>{[...row.errors, ...row.warnings].map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul> : null}</td>
       </tr>)}</tbody>
     </table></div>
-    <div className="action-row"><button type="button" disabled={!props.enabled || props.state.busy} onClick={props.onPreview}>{props.state.busy ? "Validating Source SKUs…" : "Re-run validation"}</button></div>
+    <div className="action-row">
+      <button type="button" disabled={!props.enabled || props.state.busy} onClick={() => props.onPreview()}>{props.state.busy ? "Validating Source SKUs…" : "Start over"}</button>
+      {preview.page.nextCursor ? <button type="button" className="action-button" disabled={!props.enabled || props.state.busy} onClick={() => props.onPreview(preview.page.nextCursor)}>Next page</button> : null}
+    </div>
   </section>;
 }
 
