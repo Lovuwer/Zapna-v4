@@ -2,12 +2,70 @@ import {
   buildApp,
   type MappingProfileAuthorizationInput,
   type MappingProfileAuthorizationResult,
+  type SourceSkuPreviewBackend,
 } from "@zapna/v5-api";
-import { createOperatorDashboardApiClient } from "../api-client";
+import { createOperatorDashboardApiClient, type OperatorApiResult } from "../api-client";
 import { bootstrapOperatorSession } from "../auth/operator-session-bootstrap";
 import { parseOperatorApiRuntimeConfig } from "../config/operator-runtime-config";
 
-const mappingApp = buildApp({ authorizeMappingProfile });
+const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
+  readParseRunSummary: async (input) => {
+    const transport = createForwardedOperatorTransport(input.headers);
+    if (!transport.ok) return { ok: false, problem: sourceBackendProblem(transport.failure) };
+
+    const response = await transport.api.readParseRun({
+      parseRunId: input.parseRunId,
+      scope: { storeId: input.storeId, outletId: input.outletId },
+    });
+    if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
+
+    const stagedRowCount = (response.data as { row_count_staged?: unknown }).row_count_staged;
+    return {
+      ok: true,
+      data: {
+        parseRunId: response.data.parse_run_id,
+        version: response.data.version,
+        state: response.data.state,
+        ...(typeof stagedRowCount === "number" ? { stagedRowCount } : {}),
+      },
+    };
+  },
+  listParseRows: async (input) => {
+    const transport = createForwardedOperatorTransport(input.headers);
+    if (!transport.ok) return { ok: false, problem: sourceBackendProblem(transport.failure) };
+
+    const response = await transport.api.listParseRows({
+      parseRunId: input.parseRunId,
+      scope: { storeId: input.storeId, outletId: input.outletId },
+      pageSize: input.pageSize,
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    });
+    if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
+
+    return {
+      ok: true,
+      data: {
+        items: response.data.rows.map((row) => {
+          const normalizedValues: Record<string, string> = {};
+          for (const [sourceRef, value] of Object.entries(row.normalized_values)) {
+            if (typeof value === "string") normalizedValues[sourceRef] = value;
+          }
+          return {
+            stagedRowId: row.staged_row_id,
+            sourceSheetName: row.source_sheet_name,
+            rowNumber: row.source_row_number,
+            rowHash: row.row_hash,
+            normalizedValues,
+            issueCodes: row.parser_errors.map((error) => error.code),
+          };
+        }),
+        ...(response.data.page.next_cursor ? { nextCursor: response.data.page.next_cursor } : {}),
+      },
+    };
+  },
+};
+
+const mappingApp = buildApp({ authorizeMappingProfile, sourceSkuPreviewBackend });
 const mappingAppReady = mappingApp.ready();
 
 export async function handleMappingProfileGateway(request: Request): Promise<Response> {
@@ -47,41 +105,12 @@ export async function handleMappingProfileGateway(request: Request): Promise<Res
 async function authorizeMappingProfile(
   input: MappingProfileAuthorizationInput,
 ): Promise<MappingProfileAuthorizationResult> {
-  const deviceBindingProof = headerValue(input.headers["x-device-binding-proof"]);
-  if (!deviceBindingProof) return unauthorized();
-
-  let runtime: ReturnType<typeof parseOperatorApiRuntimeConfig>;
-  try {
-    runtime = parseOperatorApiRuntimeConfig();
-  } catch {
-    return {
-      ok: false,
-      statusCode: 503,
-      code: "system.dependency_unready",
-      title: "The protected operator service is unavailable.",
-    };
-  }
-
-  const cookie = headerValue(input.headers.cookie);
-  const bearerToken = bearerTokenFromHeader(headerValue(input.headers.authorization));
-  if (runtime.authMode === "cookie" && !cookie) return unauthorized();
-  if (runtime.authMode === "bearer" && !bearerToken) return unauthorized();
-
-  const api = createOperatorDashboardApiClient({
-    baseUrl: runtime.apiOrigin,
-    authMode: runtime.authMode,
-    authToken: runtime.authMode === "bearer" ? async () => bearerToken : undefined,
-    deviceBindingProof: async () => deviceBindingProof,
-    fetch: async (outgoing) => {
-      const outgoingHeaders = new Headers(outgoing.headers);
-      if (runtime.authMode === "cookie" && cookie) outgoingHeaders.set("cookie", cookie);
-      return globalThis.fetch(new Request(outgoing, { headers: outgoingHeaders }));
-    },
-  });
+  const transport = createForwardedOperatorTransport(input.headers);
+  if (!transport.ok) return transport.failure;
 
   const bootstrap = await bootstrapOperatorSession(
-    api,
-    async () => deviceBindingProof,
+    transport.api,
+    async () => transport.deviceBindingProof,
     { requiredCapabilities: input.requiredCapabilities },
   );
   if (!bootstrap.ok) {
@@ -104,7 +133,7 @@ async function authorizeMappingProfile(
     return unauthorized();
   }
 
-  const workspace = await api.readOperatorWorkspace({});
+  const workspace = await transport.api.readOperatorWorkspace({});
   if (!workspace.ok) {
     if (workspace.error.code.startsWith("auth.")) return unauthorized();
     return {
@@ -132,7 +161,80 @@ async function authorizeMappingProfile(
   return { ok: true };
 }
 
-function unauthorized(): MappingProfileAuthorizationResult {
+type ForwardedTransport =
+  | Readonly<{
+      ok: true;
+      api: ReturnType<typeof createOperatorDashboardApiClient>;
+      deviceBindingProof: string;
+    }>
+  | Readonly<{ ok: false; failure: Exclude<MappingProfileAuthorizationResult, { ok: true }> }>;
+
+function createForwardedOperatorTransport(
+  headers: MappingProfileAuthorizationInput["headers"],
+): ForwardedTransport {
+  const deviceBindingProof = headerValue(headers["x-device-binding-proof"]);
+  if (!deviceBindingProof) return { ok: false, failure: unauthorized() };
+
+  let runtime: ReturnType<typeof parseOperatorApiRuntimeConfig>;
+  try {
+    runtime = parseOperatorApiRuntimeConfig();
+  } catch {
+    return {
+      ok: false,
+      failure: {
+        ok: false,
+        statusCode: 503,
+        code: "system.dependency_unready",
+        title: "The protected operator service is unavailable.",
+      },
+    };
+  }
+
+  const cookie = headerValue(headers.cookie);
+  const bearerToken = bearerTokenFromHeader(headerValue(headers.authorization));
+  if (runtime.authMode === "cookie" && !cookie) return { ok: false, failure: unauthorized() };
+  if (runtime.authMode === "bearer" && !bearerToken) return { ok: false, failure: unauthorized() };
+
+  const api = createOperatorDashboardApiClient({
+    baseUrl: runtime.apiOrigin,
+    authMode: runtime.authMode,
+    authToken: runtime.authMode === "bearer" ? async () => bearerToken : undefined,
+    deviceBindingProof: async () => deviceBindingProof,
+    fetch: async (outgoing) => {
+      const outgoingHeaders = new Headers(outgoing.headers);
+      if (runtime.authMode === "cookie" && cookie) outgoingHeaders.set("cookie", cookie);
+      return globalThis.fetch(new Request(outgoing, { headers: outgoingHeaders }));
+    },
+  });
+
+  return { ok: true, api, deviceBindingProof };
+}
+
+function sourceBackendProblem(
+  failure: Exclude<MappingProfileAuthorizationResult, { ok: true }>,
+): Parameters<SourceSkuPreviewBackend["readParseRunSummary"]>[0] extends never
+  ? never
+  : { statusCode: 401 | 403 | 404 | 409 | 503; code: string; title: string } {
+  return {
+    statusCode: failure.statusCode,
+    code: failure.code,
+    title: failure.title,
+  };
+}
+
+function sourceBackendApiProblem<T>(
+  response: Extract<OperatorApiResult<T>, { ok: false }>,
+): { statusCode: 401 | 403 | 404 | 409 | 503; code: string; title: string } {
+  const status = response.status ?? response.error.status;
+  const statusCode = status === 401 || status === 403 || status === 404 || status === 409 ? status : 503;
+  return {
+    statusCode,
+    code: response.error.code,
+    title: response.error.title,
+  };
+}
+
+function unauthorized(): Exclude<MappingProfileAuthorizationResult, { ok: true }> {
   return {
     ok: false,
     statusCode: 401,
