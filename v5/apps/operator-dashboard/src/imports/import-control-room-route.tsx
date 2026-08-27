@@ -17,6 +17,7 @@ import type { ImportControlRoomPort } from "./import-control-room-port";
 import { createMappingProfileReviewClient } from "./mapping-profile-review-client";
 import type { MappingDecision, MappingProfileReviewPort, MappingSample } from "./mapping-profile-review";
 import type { MappingProfileReviewViewState } from "./mapping-profile-review-panel";
+import { createSourceSkuPreviewClient, type SourceSkuPreviewPort, type SourceSkuPreviewViewState } from "./source-sku-preview";
 
 type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
 export type OperatorImportHostCallbacks = Readonly<{
@@ -56,6 +57,11 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
     authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
     deviceBindingProof: sessionTransport.proofSource
   }) : null, [runtime, sessionTransport]);
+  const sourceSkuPreviewPort = useMemo(() => runtime && sessionTransport ? createSourceSkuPreviewClient({
+    authMode: runtime.authMode,
+    authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
+    deviceBindingProof: sessionTransport.proofSource
+  }) : null, [runtime, sessionTransport]);
   const api = sessionTransport?.api ?? null;
   const adapter = useMemo(() => api && scope && runtime ? createImportControlRoomAdapter(api, { scope, uploadStorageOrigins: runtime.uploadStorageOrigins, production: runtime.production, sourceTransfer: async (target, source, input) => { await transferPresignedPost({ target, source, declaredSizeBytes: input.sizeBytes, declaredContentType: input.contentType, declaredSha256: input.sha256, allowedOrigins: runtime.uploadStorageOrigins, production: runtime.production, signal: input.signal }); } }) : undefined, [api, runtime, scope]);
 
@@ -77,21 +83,23 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   if (!runtime) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Workspace configuration is unavailable.</h1><p>The deployment has not provided a valid API and upload-storage origin allowlist. No protected call was made.</p></section>;
   if (!bootstrap) return <section className="boundary-message" aria-live="polite"><p className="eyebrow">Operator imports</p><h1>Confirming protected session</h1><p>Device binding and tenant membership are checked before import state is requested.</p><div className="loading-line" /></section>;
   if (!bootstrap.ok) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Operator access is unavailable.</h1><p>{bootstrap.failure.code === "capability_denied" ? "This identity does not have the import-control-room capability." : "The protected session could not be confirmed."}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry session</button></section>;
-  if (!adapter || !scope || !mappingProfileReviewPort) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected clients could not be composed. No import state was changed.</p></section>;
-  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
+  if (!adapter || !scope || !mappingProfileReviewPort || !sourceSkuPreviewPort) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected clients could not be composed. No import state was changed.</p></section>;
+  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} sourceSkuPreviewPort={sourceSkuPreviewPort} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
 }
 
 function ConnectedImportControlRoom(props: {
   adapter: ImportControlRoomPort;
   mappingProfileReviewPort: MappingProfileReviewPort;
+  sourceSkuPreviewPort: SourceSkuPreviewPort;
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;
   hostCallbacks: OperatorImportHostCallbacks;
 }) {
-  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
+  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
+  const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
   const stepUpCoordinator = useMemo(
     () => props.hostCallbacks.stepUpProofEvidenceSource
       ? createOperatorStepUpCoordinator(props.session, props.hostCallbacks.stepUpProofEvidenceSource)
@@ -120,6 +128,7 @@ function ConnectedImportControlRoom(props: {
   function rememberMappingSample(sample: MappingSample) {
     setMappingSample(sample);
     setMappingReviewState({});
+    setSourceSkuPreviewState({});
   }
 
   async function reviewMapping(aiSampleDisclosureAcknowledged: boolean) {
@@ -162,6 +171,30 @@ function ConnectedImportControlRoom(props: {
     setMappingReviewState({ proposal, confirmed: result.data });
   }
 
+  async function previewSourceSkus(cursor?: string) {
+    const profile = mappingReviewState.confirmed;
+    if (!profile || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
+      setSourceSkuPreviewState({ problem: { code: "source_sku.parse_run_unavailable", title: "Refresh the staged inventory before previewing Source SKUs.", retryable: true } });
+      return;
+    }
+    setSourceSkuPreviewState((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await props.sourceSkuPreviewPort.preview({
+      scope: props.scope,
+      mappingProfileId: profile.mappingProfileId,
+      parseRunId: model.parseRunId,
+      parseRunVersion: model.parseRunVersion,
+      pageSize: 100,
+      ...(cursor ? { cursor } : {}),
+      signal: lifecycle.signal
+    });
+    if (lifecycle.signal.aborted) return;
+    if (!result.ok) {
+      setSourceSkuPreviewState({ problem: result.problem });
+      return;
+    }
+    setSourceSkuPreviewState({ data: result.data });
+  }
+
   return <ImportControlRoomView
     model={model}
     onIntent={(intent) => { void controller.dispatch(intent); }}
@@ -170,6 +203,11 @@ function ConnectedImportControlRoom(props: {
       onSample: rememberMappingSample,
       onReview: (acknowledged) => { void reviewMapping(acknowledged); },
       onConfirm: (sourceProductIdentity, mappings) => { void confirmMapping(sourceProductIdentity, mappings); }
+    }}
+    sourceSkuPreview={{
+      enabled: Boolean(model.parseRunId && model.parseRunVersion),
+      state: sourceSkuPreviewState,
+      onPreview: (cursor?: string) => { void previewSourceSkus(cursor); }
     }}
   />;
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
   "display_name",
@@ -364,6 +365,12 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
       return reply.send(record.profile);
     },
   );
+
+  registerSourceSkuPreviewRoutes(app, ({ mappingProfileId, storeId, outletId }) => {
+    const record = profiles.get(mappingProfileId);
+    if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
+    return record.profile;
+  });
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
