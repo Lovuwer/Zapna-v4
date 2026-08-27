@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import Fastify from "fastify";
+import { createCatalogState } from "./catalog-state.js";
 import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 import { registerMappingProfileRoutes } from "./mapping-profile.js";
 import {
@@ -51,6 +52,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
     ["catalog.import.validate"],
   ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications",
+    ["catalog.import.apply"],
+  ],
 ]);
 
 const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
@@ -63,6 +68,7 @@ const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
 export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
   const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
+  const catalogState = createCatalogState();
   decorateSourceSkuPreviewBackend(app, options.sourceSkuPreviewBackend);
 
   app.addHook("preHandler", async (request, reply) => {
@@ -98,8 +104,8 @@ export function buildApp(options: BuildAppOptions = {}) {
     service: "zapna-v5-api",
   }));
 
-  registerCustomerCatalogRoutes(app);
-  registerMappingProfileRoutes(app);
+  registerCustomerCatalogRoutes(app, catalogState);
+  registerMappingProfileRoutes(app, catalogState);
 
   return app;
 }

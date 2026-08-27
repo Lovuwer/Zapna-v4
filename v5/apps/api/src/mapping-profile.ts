@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import type { CatalogState } from "./catalog-state.js";
+import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
@@ -159,7 +161,7 @@ const NUMERIC_TARGETS = new Set<MappingTargetField>([
   "stock_quantity",
 ]);
 
-export function registerMappingProfileRoutes(app: FastifyInstance): void {
+export function registerMappingProfileRoutes(app: FastifyInstance, catalogState: CatalogState): void {
   const proposals = new Map<string, ProposalRecord>();
   const profiles = new Map<string, ProfileRecord>();
   const confirmedProposalIds = new Set<string>();
@@ -263,7 +265,7 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
         mappingRows,
         sourceProductIdentity: {
           recommendedSourceHeader: itemCodeEvidence?.sourceHeader ?? null,
-          recommendation: itemCodeEvidence ? "Recommended: Item Code" : "Choose a stable product identifier",
+          recommendation: itemCodeEvidence ? "Recommed: Item Code" : "Choose a stable product identifier",
           explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
           example: itemCodeEvidence
             ? `If Coca-Cola has item code ${itemCodeEvidence.examples[0] ?? "100482"} every time your software exports it, choose Item Code.`
@@ -366,11 +368,13 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
     },
   );
 
-  registerSourceSkuPreviewRoutes(app, ({ mappingProfileId, storeId, outletId }) => {
+  const getProfile = ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
     const record = profiles.get(mappingProfileId);
     if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
     return record.profile;
-  });
+  };
+  registerSourceSkuPreviewRoutes(app, getProfile);
+  registerCatalogPublicationRoutes(app, getProfile, catalogState);
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
@@ -430,7 +434,7 @@ function parseConfirmationInput(
     const targetField = sourceDecisions.get(sourceHeader);
     if (targetField === undefined) throw new Error("confirmed mapping lost source decision");
     return {
-      sourceHeader,
+      sourceHeader: sourceHeader,
       targetField,
       ignored: targetField === null && sourceHeader !== input.sourceProductIdentity,
     } satisfies ConfirmedMapping;
@@ -477,7 +481,7 @@ function columnEvidence(
 function classifyValueShape(values: readonly string[]): ValueShape {
   if (values.length === 0) return "empty";
   if (values.every((value) => /^\d{8,14}$/.test(value))) return "barcode-like";
-  if (values.every((value) => /^[+-]?\d+$/.test(value))) return "integer-like";
+  if (values.every((value) => /^[+-]?\d+$/.test(value)) return "integer-like";
   if (values.every((value) => /^[+-]?(?:\d+\.\d+|\d+)$/.test(value))) return "decimal-like";
   if (values.every((value) => /[A-Za-z]/.test(value))) return "text";
   return "mixed";
@@ -565,7 +569,7 @@ async function reviewWithGemini(providerInput: Readonly<Record<string, unknown>>
     throw new MappingProviderError(
       503,
       "mapping.provider_unconfigured",
-      "AI-assisted mapping review is not configured.",
+      "ai-assisted mapping review is not configured.",
     );
   }
 
@@ -598,8 +602,8 @@ async function reviewWithGemini(providerInput: Readonly<Record<string, unknown>>
     throw new MappingProviderError(
       502,
       "mapping.provider_failed",
-      "AI-assisted mapping review did not complete.",
-    );
+      "ai-assisted mapping review did not complete.",
+   );
   }
 
   const responseBody = await response.json() as unknown;
@@ -632,13 +636,13 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
       502,
       "mapping.provider_invalid_response",
       "AI-assisted mapping review returned invalid JSON.",
-    );
+   );
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.mappings)) {
     throw new MappingProviderError(
       502,
       "mapping.provider_invalid_response",
-      "AI-assisted mapping review returned an invalid mapping list.",
+      "ai-assisted mapping review returned an invalid mapping list.",
     );
   }
 
@@ -681,7 +685,7 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
     throw new MappingProviderError(
       502,
       "mapping.provider_invalid_response",
-      "AI-assisted mapping review did not account for every source column.",
+      "ai-assisted mapping review did not account for every source column.",
     );
   }
   return result;

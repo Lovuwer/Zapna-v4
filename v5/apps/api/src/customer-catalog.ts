@@ -1,8 +1,13 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
+import type {
+  CatalogProductRecord,
+  CatalogState,
+  CatalogVariantRecord,
+} from "./catalog-state.js";
+import { PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 
 interface CustomerCatalogVariant {
-  /** Exact Store Listing identity used by cart and checkout. */
   id: string;
   label: string;
   price: number;
@@ -15,7 +20,6 @@ interface CustomerCatalogVariant {
 }
 
 interface CustomerCatalogProduct {
-  /** Stable customer Product-family identity. Never a Store Listing id. */
   id: string;
   name: string;
   images: string[];
@@ -29,31 +33,18 @@ interface CustomerCatalogProduct {
   variants: CustomerCatalogVariant[];
 }
 
-interface CatalogVariantRecord extends CustomerCatalogVariant {
-  /**
-   * Normalized quantity in the Product family's comparable base unit. Undefined means the
-   * pack is not understood well enough to participate in the smallest-pack rule.
-   */
-  packBaseQuantity?: number;
-}
-
-type CatalogProductRecord = Omit<CustomerCatalogProduct, "soldOut" | "variants"> & {
-  variants: readonly CatalogVariantRecord[];
-};
-
-interface CatalogScopeRecord {
-  storeId: string;
-  outletId: string;
-  products: readonly CatalogProductRecord[];
-}
-
 type CatalogQueryValue = string | string[] | undefined;
 
 interface CatalogListQuery {
-  limit?: string | string[];
-  cursor?: string | string[];
-  category_id?: string | string[];
-  search?: string | string[];
+  limit?: CatalogQueryValue;
+  cursor?: CatalogQueryValue;
+  category_id?: CatalogQueryValue;
+  search?: CatalogQueryValue;
+}
+
+interface CategoryListQuery {
+  limit?: CatalogQueryValue;
+  cursor?: CatalogQueryValue;
 }
 
 interface CatalogFilterQuery {
@@ -74,20 +65,16 @@ type CatalogScopeResolution =
       detail: string;
     };
 
-const DEFAULT_PAGE_SIZE = 100;
-const MAX_PAGE_SIZE = 100;
+const DEFAULT_PRODUCT_PAGE_SIZE = 100;
+const MAX_PRODUCT_PAGE_SIZE = 100;
+const DEFAULT_CATEGORY_PAGE_SIZE = 200;
+const MAX_CATEGORY_PAGE_SIZE = 200;
 
-/**
- * T01 deliberately starts with native Product-family records rather than adapting v4 listings.
- * Later import tracer bullets replace these server-owned scope records with persisted store/outlet
- * context, canonical Products and Store Listings without changing the customer HTTP contract.
- */
 const PILOT_CATALOG: readonly CatalogProductRecord[] = [
   {
     id: "product:coca-cola-original",
     name: "Coca-Cola Original Taste",
     brand: "Coca-Cola",
-    // No fake media URL: missing imagery deliberately exercises ProductArtwork's safe fallback.
     images: [],
     categoryId: "snacks-drinks",
     subcategoryId: "cold-drinks-juices",
@@ -161,7 +148,6 @@ const PILOT_CATALOG: readonly CatalogProductRecord[] = [
     id: "product:orange-sorbet",
     name: "Orange Sorbet",
     images: [],
-    // Root taxonomy id is canonical; no unverified subcategory is invented for this tracer record.
     categoryId: "ice-creams-frozen-desserts",
     etaMins: 0,
     variants: [
@@ -189,10 +175,6 @@ const PILOT_CATALOG: readonly CatalogProductRecord[] = [
   },
 ];
 
-/**
- * A second recognized scope proves that a shared canonical Product does not imply shared
- * Store Listing identity or shared store-owned commerce facts.
- */
 const SECONDARY_CATALOG: readonly CatalogProductRecord[] = [
   {
     id: "product:coca-cola-original",
@@ -231,45 +213,22 @@ const SECONDARY_CATALOG: readonly CatalogProductRecord[] = [
   },
 ];
 
-/**
- * Server-authoritative scope registry for the T01 in-memory seam. A request can select only an
- * exact recognized store/outlet pair; missing, ambiguous, or mismatched headers never fall back
- * to another store's catalog. Persistence later replaces this registry, not that validation rule.
- */
-const CATALOG_SCOPES: readonly CatalogScopeRecord[] = [
-  {
-    storeId: "store:pilot",
-    outletId: "outlet:pilot",
-    products: PILOT_CATALOG,
-  },
-  {
-    storeId: "store:secondary",
-    outletId: "outlet:secondary",
-    products: SECONDARY_CATALOG,
-  },
-];
+const LEGACY_T01_SCOPES = [
+  { storeId: "store:pilot", outletId: "outlet:pilot", products: PILOT_CATALOG },
+  { storeId: "store:secondary", outletId: "outlet:secondary", products: SECONDARY_CATALOG },
+] as const;
 
 function compareStableId(left: CatalogVariantRecord, right: CatalogVariantRecord): number {
-  if (left.id < right.id) return -1;
-  if (left.id > right.id) return 1;
-  return 0;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
 function hasUnderstoodInStockPack(variant: CatalogVariantRecord): boolean {
-  return (
-    variant.inStock &&
+  return variant.inStock &&
     typeof variant.packBaseQuantity === "number" &&
     Number.isFinite(variant.packBaseQuantity) &&
-    variant.packBaseQuantity > 0
-  );
+    variant.packBaseQuantity > 0;
 }
 
-/**
- * ADR 0003 / V5-002 default rule. ProductCard and PDP intentionally treat variants[0] as default:
- * 1. smallest understood in-stock pack;
- * 2. otherwise lowest-priced in-stock variant;
- * 3. otherwise stable Store Listing identity ordering.
- */
 function compareDefaultFirst(left: CatalogVariantRecord, right: CatalogVariantRecord): number {
   const leftUnderstood = hasUnderstoodInStockPack(left);
   const rightUnderstood = hasUnderstoodInStockPack(right);
@@ -278,7 +237,6 @@ function compareDefaultFirst(left: CatalogVariantRecord, right: CatalogVariantRe
   if (leftUnderstood && rightUnderstood) {
     const packDifference = left.packBaseQuantity! - right.packBaseQuantity!;
     if (packDifference !== 0) return packDifference;
-
     const priceDifference = left.price - right.price;
     if (priceDifference !== 0) return priceDifference;
     return compareStableId(left, right);
@@ -288,9 +246,7 @@ function compareDefaultFirst(left: CatalogVariantRecord, right: CatalogVariantRe
   if (left.inStock && right.inStock) {
     const priceDifference = left.price - right.price;
     if (priceDifference !== 0) return priceDifference;
-    return compareStableId(left, right);
   }
-
   return compareStableId(left, right);
 }
 
@@ -301,12 +257,8 @@ function toCustomerVariant(record: CatalogVariantRecord): CustomerCatalogVariant
     price: record.price,
     mrp: record.mrp,
     displayPrice: record.displayPrice,
-    ...(record.displayOriginalPrice === undefined
-      ? {}
-      : { displayOriginalPrice: record.displayOriginalPrice }),
-    ...(record.displayDiscount === undefined
-      ? {}
-      : { displayDiscount: record.displayDiscount }),
+    ...(record.displayOriginalPrice === undefined ? {} : { displayOriginalPrice: record.displayOriginalPrice }),
+    ...(record.displayDiscount === undefined ? {} : { displayDiscount: record.displayDiscount }),
     unitLabel: record.unitLabel,
     inStock: record.inStock,
   };
@@ -332,12 +284,10 @@ function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct
 function exactHeader(value: string | string[] | undefined): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  // Node may expose repeated headers as an array or a comma-joined value; reject either form.
-  if (!trimmed || trimmed.includes(",")) return null;
-  return trimmed;
+  return !trimmed || trimmed.includes(",") ? null : trimmed;
 }
 
-function resolveCatalogScope(headers: IncomingHttpHeaders): CatalogScopeResolution {
+function resolveCatalogScope(headers: IncomingHttpHeaders, catalogState: CatalogState): CatalogScopeResolution {
   const storeId = exactHeader(headers["x-zapna-store-id"]);
   const outletId = exactHeader(headers["x-zapna-outlet-id"]);
   if (!storeId || !outletId) {
@@ -349,35 +299,34 @@ function resolveCatalogScope(headers: IncomingHttpHeaders): CatalogScopeResoluti
     };
   }
 
-  const scope = CATALOG_SCOPES.find(
+  const persisted = catalogState.readScope(storeId, outletId);
+  if (persisted) return { ok: true, products: persisted };
+
+  const legacy = LEGACY_T01_SCOPES.find(
     (candidate) => candidate.storeId === storeId && candidate.outletId === outletId,
   );
-  if (!scope) {
-    return {
-      ok: false,
-      status: 404,
-      code: "catalog_scope_not_found",
-      detail: "No catalog is available for this store and outlet scope",
-    };
-  }
+  if (legacy) return { ok: true, products: legacy.products };
 
-  return { ok: true, products: scope.products };
+  return {
+    ok: false,
+    status: 404,
+    code: "catalog_scope_not_found",
+    detail: "No catalog is available for this store and outlet scope",
+  };
 }
 
-function parsePageSize(value: CatalogQueryValue): number | null {
-  if (value === undefined) return DEFAULT_PAGE_SIZE;
+function parsePageSize(value: CatalogQueryValue, defaultValue: number, maxValue: number): number | null {
+  if (value === undefined) return defaultValue;
   if (typeof value !== "string") return null;
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PAGE_SIZE) return null;
-  return parsed;
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= maxValue ? parsed : null;
 }
 
 function parseCursor(value: CatalogQueryValue): number | null {
   if (value === undefined) return 0;
   if (typeof value !== "string") return null;
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
-  return parsed;
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined | null {
@@ -385,37 +334,69 @@ function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined 
   return typeof value === "string" ? value : null;
 }
 
-function filterProducts(
-  products: CustomerCatalogProduct[],
-  query: CatalogFilterQuery,
-): CustomerCatalogProduct[] {
+function filterProducts(products: CustomerCatalogProduct[], query: CatalogFilterQuery): CustomerCatalogProduct[] {
   const category = query.category_id?.trim();
   const search = query.search?.trim().toLowerCase();
   return products.filter((product) => {
-    if (category && product.categoryId !== category && product.subcategoryId !== category) {
-      return false;
-    }
+    if (category && product.categoryId !== category && product.subcategoryId !== category) return false;
     if (!search) return true;
-    return (
-      product.name.toLowerCase().includes(search) ||
+    return product.name.toLowerCase().includes(search) ||
       product.brand?.toLowerCase().includes(search) === true ||
-      product.variants.some((variant) => variant.label.toLowerCase().includes(search))
-    );
+      product.variants.some((variant) => variant.label.toLowerCase().includes(search));
   });
 }
 
-export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
-  app.get<{ Querystring: CatalogListQuery }>(
-    "/v1/catalog/products",
+export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState: CatalogState): void {
+  app.get<{ Querystring: CategoryListQuery }>(
+    "/v1/catalog/categories",
     async (request, reply) => {
-      const scope = resolveCatalogScope(request.headers);
+      const scope = resolveCatalogScope(request.headers, catalogState);
       if (!scope.ok) {
-        return reply.code(scope.status).send({
-          error: { code: scope.code, detail: scope.detail },
+        return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
+      }
+
+      const limit = parsePageSize(request.query.limit, DEFAULT_CATEGORY_PAGE_SIZE, MAX_CATEGORY_PAGE_SIZE);
+      const offset = parseCursor(request.query.cursor);
+      if (limit === null || offset === null) {
+        return reply.code(400).send({
+          error: {
+            code: "invalid_catalog_pagination",
+            detail: "limit must be 1-200 and cursor must be a non-negative integer",
+          },
         });
       }
 
-      const limit = parsePageSize(request.query.limit);
+      const pageRows = PHASE1_TAXONOMY.slice(offset, offset + limit);
+      const nextOffset = offset + pageRows.length;
+      const hasMore = nextOffset < PHASE1_TAXONOMY.length;
+      return {
+        data: {
+          categories: pageRows.map((category) => ({
+            category_id: category.categoryId,
+            display_name: category.displayName,
+            ...(category.parentCategoryId === undefined
+              ? {}
+              : { parent_category_id: category.parentCategoryId }),
+            sort_order: category.sortOrder,
+          })),
+          page: {
+            has_more: hasMore,
+            next_cursor: hasMore ? String(nextOffset) : null,
+          },
+        },
+      };
+    },
+  );
+
+  app.get<{ Querystring: CatalogListQuery }>(
+    "/v1/catalog/products",
+    async (request, reply) => {
+      const scope = resolveCatalogScope(request.headers, catalogState);
+      if (!scope.ok) {
+        return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
+      }
+
+      const limit = parsePageSize(request.query.limit, DEFAULT_PRODUCT_PAGE_SIZE, MAX_PRODUCT_PAGE_SIZE);
       const offset = parseCursor(request.query.cursor);
       if (limit === null || offset === null) {
         return reply.code(400).send({
@@ -459,11 +440,9 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
   app.get<{ Params: CatalogProductParams }>(
     "/v1/catalog/products/:product_id",
     async (request, reply) => {
-      const scope = resolveCatalogScope(request.headers);
+      const scope = resolveCatalogScope(request.headers, catalogState);
       if (!scope.ok) {
-        return reply.code(scope.status).send({
-          error: { code: scope.code, detail: scope.detail },
-        });
+        return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
       }
 
       const product = scope.products
@@ -477,7 +456,6 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance): void {
           },
         });
       }
-
       return { data: { product } };
     },
   );
