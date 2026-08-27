@@ -17,7 +17,7 @@ import type { ImportControlRoomPort } from "./import-control-room-port";
 import { createMappingProfileReviewClient } from "./mapping-profile-review-client";
 import type { MappingDecision, MappingProfileReviewPort, MappingSample } from "./mapping-profile-review";
 import type { MappingProfileReviewViewState } from "./mapping-profile-review-panel";
-import { createSourceSkuPreviewClient, type SourceSkuPreviewInputRow, type SourceSkuPreviewPort, type SourceSkuPreviewViewState } from "./source-sku-preview";
+import { createSourceSkuPreviewClient, type SourceSkuPreviewPort, type SourceSkuPreviewViewState } from "./source-sku-preview";
 
 type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
 export type OperatorImportHostCallbacks = Readonly<{
@@ -98,7 +98,6 @@ function ConnectedImportControlRoom(props: {
 }) {
   const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
-  const [sourceSkuRows, setSourceSkuRows] = useState<readonly SourceSkuPreviewInputRow[]>([]);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
   const stepUpCoordinator = useMemo(
@@ -126,9 +125,8 @@ function ConnectedImportControlRoom(props: {
     return () => { controller.dispose(); lifecycle.abort(); };
   }, [controller, lifecycle]);
 
-  function rememberMappingSample(sample: MappingSample, rows: readonly SourceSkuPreviewInputRow[] = []) {
+  function rememberMappingSample(sample: MappingSample) {
     setMappingSample(sample);
-    setSourceSkuRows(rows);
     setMappingReviewState({});
     setSourceSkuPreviewState({});
   }
@@ -175,15 +173,17 @@ function ConnectedImportControlRoom(props: {
 
   async function previewSourceSkus() {
     const profile = mappingReviewState.confirmed;
-    if (!profile || sourceSkuRows.length === 0 || lifecycle.signal.aborted) {
-      setSourceSkuPreviewState({ problem: { code: "source_sku.rows_unavailable", title: "Choose and upload the detected inventory table before previewing Source SKUs.", retryable: false } });
+    if (!profile || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
+      setSourceSkuPreviewState({ problem: { code: "source_sku.parse_run_unavailable", title: "Refresh the staged inventory before previewing Source SKUs.", retryable: true } });
       return;
     }
     setSourceSkuPreviewState((current) => ({ ...current, busy: true, problem: undefined }));
     const result = await props.sourceSkuPreviewPort.preview({
       scope: props.scope,
       mappingProfileId: profile.mappingProfileId,
-      rows: sourceSkuRows,
+      parseRunId: model.parseRunId,
+      parseRunVersion: model.parseRunVersion,
+      pageSize: 100,
       signal: lifecycle.signal
     });
     if (lifecycle.signal.aborted) return;
@@ -199,13 +199,12 @@ function ConnectedImportControlRoom(props: {
     onIntent={(intent) => { void controller.dispatch(intent); }}
     mappingProfileReview={{
       state: mappingReviewState,
-      onSample: (sample) => rememberMappingSample(sample),
-      onRows: setSourceSkuRows,
+      onSample: rememberMappingSample,
       onReview: (acknowledged) => { void reviewMapping(acknowledged); },
       onConfirm: (sourceProductIdentity, mappings) => { void confirmMapping(sourceProductIdentity, mappings); }
     }}
     sourceSkuPreview={{
-      enabled: sourceSkuRows.length > 0,
+      enabled: Boolean(model.parseRunId && model.parseRunVersion),
       state: sourceSkuPreviewState,
       onPreview: () => { void previewSourceSkus(); }
     }}
