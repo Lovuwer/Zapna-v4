@@ -1,87 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp } from "./app.js";
+import { buildApp, type SourceSkuPreviewBackend } from "./app.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK"];
 const TARGETS = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity"];
+const PARSE_RUN_ID = "parse-run-7";
 
 test("Source SKU preview reads the immutable staged parse instead of browser row material", async () => {
+  const provider = stubGemini();
   const originalFetch = globalThis.fetch;
-  const originalApiKey = process.env.GEMINI_API_KEY;
-  const originalModel = process.env.GEMINI_MODEL;
-  process.env.GEMINI_API_KEY = "test-key";
-  process.env.GEMINI_MODEL = "gemini-test";
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    candidates: [{
-      content: {
-        parts: [{
-          text: JSON.stringify({
-            mappings: HEADERS.map((sourceHeader, index) => ({
-              sourceHeader,
-              targetField: TARGETS[index],
-              confidence: 0.99,
-              explanation: "The source column matches this commerce fact."
-            })),
-            uncertainties: []
-          })
-        }]
-      }
-    }]
-  }), { status: 200, headers: { "content-type": "application/json" } });
+  globalThis.fetch = provider.fetch;
 
-  const buildAppWithStagedRows = buildApp as unknown as (options: {
-    authorizeMappingProfile: () => Promise<{ ok: true }>;
-    sourceSkuPreviewBackend: {
-      readParseRunSummary(input: { parseRunId: string; storeId: string; outletId: string }): Promise<unknown>;
-      listParseRows(input: { parseRunId: string; storeId: string; outletId: string; pageSize: number; cursor?: string }): Promise<unknown>;
-    };
-  }) => ReturnType<typeof buildApp>;
-
-  const app = buildAppWithStagedRows({
+  const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: {
-      readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
-        assert.equal(parseRunId, "parse-run-7");
-        assert.equal(storeId, "store-1");
-        assert.equal(outletId, "outlet-1");
-        return {
-          ok: true,
-          data: {
-            parseRunId,
-            version: 7,
-            state: "staged",
-            stagedRowCount: 1
-          }
-        };
-      },
-      listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
-        assert.equal(parseRunId, "parse-run-7");
-        assert.equal(storeId, "store-1");
-        assert.equal(outletId, "outlet-1");
-        assert.equal(pageSize, 100);
-        assert.equal(cursor, undefined);
-        return {
-          ok: true,
-          data: {
-            items: [{
-              stagedRowId: "00000000-0000-4000-8000-000000000001",
-              sourceSheetName: "Stock",
-              rowNumber: 2,
-              rowHash: "a".repeat(64),
-              normalizedValues: {
-                "column:1": "100482",
-                "column:2": "8901234567890",
-                "column:3": "Coca-Cola 750ml",
-                "column:4": "45.00",
-                "column:5": "42.00",
-                "column:6": "17.000"
-              },
-              issueCodes: []
-            }]
-          }
-        };
-      }
-    }
+    sourceSkuPreviewBackend: singlePageBackend([
+      ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17.000"],
+    ]),
   });
 
   try {
@@ -91,14 +25,14 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
       url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
       payload: {
         mappingProfileId,
-        parseRunId: "parse-run-7",
+        parseRunId: PARSE_RUN_ID,
         parseRunVersion: 7,
         pageSize: 100,
         rows: [{
           sourceRowNumber: 999,
-          values: ["BROWSER-FAKE", "", "Fabricated", "1", "1", "999"]
-        }]
-      }
+          values: ["BROWSER-FAKE", "", "Fabricated", "1", "1", "999"],
+        }],
+      },
     });
 
     assert.equal(response.statusCode, 200);
@@ -106,7 +40,7 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
       total: 1,
       ready: 1,
       errors: 0,
-      warnings: 0
+      warnings: 0,
     });
     assert.deepEqual(response.json().rows[0], {
       sourceRowNumber: 2,
@@ -118,7 +52,7 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
         rawName: "Coca-Cola 750ml",
         mrp: "45.00",
         sellingPrice: "42.00",
-        stock: "17.000"
+        stock: "17.000",
       },
       normalized: {
         itemCode: "100482",
@@ -127,20 +61,224 @@ test("Source SKU preview reads the immutable staged parse instead of browser row
         mrpPaise: 4500,
         sellingPricePaise: 4200,
         stockQuantity: 17,
-        onlineStockQuantity: 17
+        onlineStockQuantity: 17,
       },
       errors: [],
-      warnings: []
+      warnings: [],
     });
   } finally {
     globalThis.fetch = originalFetch;
-    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = originalApiKey;
-    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
-    else process.env.GEMINI_MODEL = originalModel;
+    provider.restoreEnvironment();
     await app.close();
   }
 });
+
+test("Source SKU preview rejects a stale parse version before reading staged rows", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  let rowReadCount = 0;
+
+  const backend: SourceSkuPreviewBackend = {
+    readParseRunSummary: async () => ({
+      ok: true,
+      data: {
+        parseRunId: PARSE_RUN_ID,
+        version: 8,
+        state: "staged",
+        stagedRowCount: 1,
+      },
+    }),
+    listParseRows: async () => {
+      rowReadCount += 1;
+      return { ok: true, data: { items: [] } };
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: 7,
+        pageSize: 100,
+      },
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "source_sku.parse_run_version_mismatch");
+    assert.equal(rowReadCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("Source SKU preview accepts 50,000 staged rows through backend paging while bounding the HTTP response", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const totalRows = 50_000;
+  let pageReadCount = 0;
+
+  const backend: SourceSkuPreviewBackend = {
+    readParseRunSummary: async ({ parseRunId }) => ({
+      ok: true,
+      data: {
+        parseRunId,
+        version: 7,
+        state: "staged",
+        stagedRowCount: totalRows,
+      },
+    }),
+    listParseRows: async ({ pageSize, cursor }) => {
+      pageReadCount += 1;
+      const offset = cursor ? Number(cursor.slice("backend:".length)) : 0;
+      const end = Math.min(offset + pageSize, totalRows);
+      return {
+        ok: true,
+        data: {
+          items: Array.from({ length: end - offset }, (_, pageIndex) => {
+            const index = offset + pageIndex;
+            return stagedRow(index);
+          }),
+          ...(end < totalRows ? { nextCursor: `backend:${end}` } : {}),
+        },
+      };
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: 7,
+        pageSize: 25,
+      },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().summary, {
+      total: totalRows,
+      ready: totalRows,
+      errors: 0,
+      warnings: 0,
+    });
+    assert.equal(response.json().rows.length, 25);
+    assert.deepEqual(response.json().page, {
+      pageSize: 25,
+      nextCursor: "offset:25",
+    });
+    assert.equal(pageReadCount, 500);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+function singlePageBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBackend {
+  return {
+    readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
+      assert.equal(parseRunId, PARSE_RUN_ID);
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      return {
+        ok: true,
+        data: {
+          parseRunId,
+          version: 7,
+          state: "staged",
+          stagedRowCount: rows.length,
+        },
+      };
+    },
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
+      assert.equal(parseRunId, PARSE_RUN_ID);
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      assert.equal(pageSize, 100);
+      assert.equal(cursor, undefined);
+      return {
+        ok: true,
+        data: {
+          items: rows.map((values, index) => stagedRow(index, values)),
+        },
+      };
+    },
+  };
+}
+
+function stagedRow(index: number, values?: readonly string[]) {
+  const rowValues = values ?? [
+    `ITEM-${index + 1}`,
+    `LOCAL-${index + 1}`,
+    `Product ${index + 1}`,
+    "45.00",
+    "42.00",
+    "17",
+  ];
+  return {
+    stagedRowId: `staged-${index + 1}`,
+    sourceSheetName: "Stock",
+    rowNumber: index + 2,
+    rowHash: `row-hash-${index + 1}`,
+    normalizedValues: Object.fromEntries(rowValues.map((value, columnIndex) => [`column:${columnIndex + 1}`, value])),
+    issueCodes: [],
+  };
+}
+
+function stubGemini(): {
+  fetch: typeof globalThis.fetch;
+  restoreEnvironment(): void;
+} {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+
+  return {
+    fetch: async () => new Response(JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              mappings: HEADERS.map((sourceHeader, index) => ({
+                sourceHeader,
+                targetField: TARGETS[index],
+                confidence: 0.99,
+                explanation: "The source column matches this commerce fact.",
+              })),
+              uncertainties: [],
+            }),
+          }],
+        },
+      }],
+    }), { status: 200, headers: { "content-type": "application/json" } }),
+    restoreEnvironment() {
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    },
+  };
+}
 
 async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise<string> {
   const proposalResponse = await app.inject({
@@ -151,8 +289,8 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
       sheetName: "Stock",
       headerRowNumber: 1,
       headers: HEADERS,
-      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17.000"]]
-    }
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17.000"]],
+    },
   });
   assert.equal(proposalResponse.statusCode, 201);
 
@@ -165,9 +303,9 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
       sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
-        targetField: TARGETS[index]
-      }))
-    }
+        targetField: TARGETS[index],
+      })),
+    },
   });
   assert.equal(profileResponse.statusCode, 201);
   return profileResponse.json().mappingProfileId as string;
