@@ -38,7 +38,6 @@ type SourceSkuPreviewRequest = Readonly<{
   parseRunVersion?: unknown;
   pageSize?: unknown;
   cursor?: unknown;
-  rows?: unknown;
 }>;
 
 type SourceSkuPreviewInputRow = Readonly<{
@@ -193,29 +192,37 @@ export function registerSourceSkuPreviewRoutes(
         });
       }
 
-      const staged = await loadStagedRows(backend, {
+      const backendInput = {
         storeId: request.params.storeId,
         outletId: request.params.outletId,
         parseRunId: coordinates.parseRunId,
         headers: request.headers,
-      });
-      if (!staged.ok) {
-        return reply.code(staged.problem.statusCode).send({
-          code: staged.problem.code,
-          title: staged.problem.title,
+      };
+      const summary = await readStagedSummary(backend, backendInput);
+      if (!summary.ok) {
+        return reply.code(summary.problem.statusCode).send({
+          code: summary.problem.code,
+          title: summary.problem.title,
         });
       }
-
-      if (staged.summary.version !== coordinates.parseRunVersion) {
+      if (summary.data.version !== coordinates.parseRunVersion) {
         return reply.code(409).send({
           code: "source_sku.parse_run_version_mismatch",
           title: "The staged inventory changed. Refresh the import before previewing Source SKUs.",
         });
       }
-      if (staged.summary.state !== "staged") {
+      if (summary.data.state !== "staged") {
         return reply.code(409).send({
           code: "source_sku.parse_run_not_staged",
           title: "The inventory parse is not in a staged state yet.",
+        });
+      }
+
+      const staged = await loadStagedRows(backend, backendInput, summary.data);
+      if (!staged.ok) {
+        return reply.code(staged.problem.statusCode).send({
+          code: staged.problem.code,
+          title: staged.problem.title,
         });
       }
 
@@ -248,8 +255,8 @@ export function registerSourceSkuPreviewRoutes(
 
       return reply.send({
         mappingProfileId: preview.mappingProfileId,
-        parseRunId: staged.summary.parseRunId,
-        parseRunVersion: staged.summary.version,
+        parseRunId: summary.data.parseRunId,
+        parseRunVersion: summary.data.version,
         summary: preview.summary,
         rows: preview.rows.slice(coordinates.offset, end),
         page: {
@@ -302,31 +309,25 @@ function readDecoratedBackend(app: FastifyInstance): SourceSkuPreviewBackend | n
   return backend && typeof backend === "object" ? backend as SourceSkuPreviewBackend : null;
 }
 
-type LoadedStagedRows =
-  | Readonly<{
-      ok: true;
-      summary: SourceSkuPreviewParseRunSummary;
-      rows: readonly SourceSkuPreviewStagedRow[];
-    }>
-  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+type BackendInput = Readonly<{
+  storeId: string;
+  outletId: string;
+  parseRunId: string;
+  headers: IncomingHttpHeaders;
+}>;
 
-async function loadStagedRows(
+async function readStagedSummary(
   backend: SourceSkuPreviewBackend,
-  input: Readonly<{
-    storeId: string;
-    outletId: string;
-    parseRunId: string;
-    headers: IncomingHttpHeaders;
-  }>,
-): Promise<LoadedStagedRows> {
-  let summaryResult: SourceSkuPreviewBackendResult<SourceSkuPreviewParseRunSummary>;
+  input: BackendInput,
+): Promise<SourceSkuPreviewBackendResult<SourceSkuPreviewParseRunSummary>> {
+  let result: SourceSkuPreviewBackendResult<SourceSkuPreviewParseRunSummary>;
   try {
-    summaryResult = await backend.readParseRunSummary(input);
+    result = await backend.readParseRunSummary(input);
   } catch {
     return backendUnavailable();
   }
-  if (!summaryResult.ok) return summaryResult;
-  const summary = summaryResult.data;
+  if (!result.ok) return result;
+  const summary = result.data;
   if (
     summary.parseRunId !== input.parseRunId ||
     !Number.isSafeInteger(summary.version) ||
@@ -336,7 +337,21 @@ async function loadStagedRows(
   ) {
     return backendContractProblem();
   }
+  return result;
+}
 
+type LoadedStagedRows =
+  | Readonly<{
+      ok: true;
+      rows: readonly SourceSkuPreviewStagedRow[];
+    }>
+  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+
+async function loadStagedRows(
+  backend: SourceSkuPreviewBackend,
+  input: BackendInput,
+  summary: SourceSkuPreviewParseRunSummary,
+): Promise<LoadedStagedRows> {
   const rows: SourceSkuPreviewStagedRow[] = [];
   const seenRowIds = new Set<string>();
   const seenCursors = new Set<string>();
@@ -365,7 +380,7 @@ async function loadStagedRows(
     const nextCursor = pageResult.data.nextCursor;
     if (nextCursor === undefined) {
       if (summary.stagedRowCount !== undefined && summary.stagedRowCount !== rows.length) return backendContractProblem();
-      return { ok: true, summary, rows };
+      return { ok: true, rows };
     }
     if (typeof nextCursor !== "string" || nextCursor.trim().length === 0 || seenCursors.has(nextCursor)) {
       return backendContractProblem();
@@ -398,7 +413,7 @@ function stagedRowToPreviewRow(row: SourceSkuPreviewStagedRow, columnCount: numb
   return { sourceRowNumber: row.rowNumber, values };
 }
 
-function backendUnavailable(): LoadedStagedRows {
+function backendUnavailable<T>(): SourceSkuPreviewBackendResult<T> {
   return {
     ok: false,
     problem: {
@@ -409,7 +424,7 @@ function backendUnavailable(): LoadedStagedRows {
   };
 }
 
-function backendContractProblem(): LoadedStagedRows {
+function backendContractProblem<T>(): SourceSkuPreviewBackendResult<T> {
   return {
     ok: false,
     problem: {
