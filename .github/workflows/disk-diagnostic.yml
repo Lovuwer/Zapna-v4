@@ -23,6 +23,11 @@ jobs:
           uname -a
           echo '--- lsblk ---'
           lsblk -o NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL,SERIAL
+          echo '--- device permissions ---'
+          ls -l /dev/sdb || true
+          stat /dev/sdb || true
+          command -v udisksctl || true
+          if command -v udisksctl >/dev/null 2>&1; then udisksctl status || true; fi
           echo '--- df ---'
           df -hT
           echo '--- findmnt ---'
