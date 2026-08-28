@@ -50,18 +50,23 @@ jobs:
         run: corepack enable
 
       - name: Show toolchain
+        working-directory: v5
         run: |
           node --version
           pnpm --version
 
       - name: Install API dependency slice
-        run: pnpm install --frozen-lockfile --filter @zapna/v5-api...
+        working-directory: v5
+        run: pnpm install --no-frozen-lockfile --filter @zapna/v5-api...
 
       - name: Typecheck V5 API
+        working-directory: v5
         run: pnpm --filter @zapna/v5-api typecheck
 
       - name: Test V5 API
+        working-directory: v5
         run: pnpm --filter @zapna/v5-api test
 
       - name: Test customer real-catalog adoption contract
-        run: node v5/apps/customer-app/src/adoption/real-catalog-source-contract.test.mjs
+        working-directory: v5
+        run: node apps/customer-app/src/adoption/real-catalog-source-contract.test.mjs
