@@ -1,0 +1,72 @@
+name: V5 Self-Hosted Verification
+
+on:
+  pull_request:
+    paths:
+      - "v5/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".node-version"
+      - ".github/workflows/v5-self-hosted.yml"
+  push:
+    branches:
+      - main
+      - "sol/**"
+      - "chore/**"
+    paths:
+      - "v5/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".node-version"
+      - ".github/workflows/v5-self-hosted.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v5-self-hosted-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  v5-fast:
+    name: V5 API + customer contract
+    runs-on: [self-hosted, linux, x64, zapna-v5]
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out exact commit
+        uses: actions/checkout@v6
+
+      - name: Set up repository Node version
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Show toolchain
+        working-directory: v5
+        run: |
+          node --version
+          pnpm --version
+
+      - name: Install API dependency slice
+        working-directory: v5
+        run: pnpm install --no-frozen-lockfile --filter @zapna/v5-api...
+
+      - name: Typecheck V5 API
+        working-directory: v5
+        run: pnpm --filter @zapna/v5-api typecheck
+
+      - name: Test V5 API
+        working-directory: v5
+        run: pnpm --filter @zapna/v5-api test
+
+      - name: Test customer real-catalog adoption contract
+        working-directory: v5
+        run: node apps/customer-app/src/adoption/real-catalog-source-contract.test.mjs
