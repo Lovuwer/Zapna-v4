@@ -33,3 +33,4 @@ jobs:
           blkid || true
           echo '--- sudo probe ---'
           if sudo -n true; then echo SUDO_AVAILABLE; else echo SUDO_UNAVAILABLE; fi
+          echo '--- end diagnostic ---'
