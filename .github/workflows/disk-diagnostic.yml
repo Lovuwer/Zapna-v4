@@ -1,0 +1,32 @@
+name: Disk Diagnostic
+
+on:
+  push:
+    branches:
+      - chore/disk-cache-setup
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: [self-hosted, linux, x64, zapna-v5]
+    timeout-minutes: 5
+    steps:
+      - name: Inspect attached disks
+        run: |
+          set -euxo pipefail
+          id
+          uname -a
+          echo '--- lsblk ---'
+          lsblk -o NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL,SERIAL
+          echo '--- df ---'
+          df -hT
+          echo '--- findmnt ---'
+          findmnt -rno SOURCE,TARGET,FSTYPE,OPTIONS
+          echo '--- by-id ---'
+          ls -l /dev/disk/by-id/ || true
+          echo '--- signatures ---'
+          blkid || true
+          echo '--- sudo probe ---'
+          if sudo -n true; then echo SUDO_AVAILABLE; else echo SUDO_UNAVAILABLE; fi
