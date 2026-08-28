@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import Fastify from "fastify";
+import { createCatalogState, type CatalogState } from "./catalog-state.js";
 import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 import { registerMappingProfileRoutes } from "./mapping-profile.js";
 import {
@@ -8,6 +9,11 @@ import {
 } from "./source-sku-preview.js";
 
 export type { SourceSkuPreviewBackend } from "./source-sku-preview.js";
+export {
+  createCatalogState,
+  createPostgresCatalogState,
+  type CatalogState,
+} from "./catalog-state.js";
 
 export type MappingProfileAuthorizationInput = Readonly<{
   storeId: string;
@@ -32,6 +38,7 @@ export type MappingProfileAuthorizer = (
 export type BuildAppOptions = Readonly<{
   authorizeMappingProfile?: MappingProfileAuthorizer;
   sourceSkuPreviewBackend?: SourceSkuPreviewBackend;
+  catalogState?: CatalogState;
 }>;
 
 const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
@@ -51,6 +58,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
     ["catalog.import.validate"],
   ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications",
+    ["catalog.import.apply"],
+  ],
 ]);
 
 const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
@@ -63,7 +74,12 @@ const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
 export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
   const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
+  const catalogState = options.catalogState ?? createCatalogState();
   decorateSourceSkuPreviewBackend(app, options.sourceSkuPreviewBackend);
+
+  app.addHook("onClose", async () => {
+    await catalogState.close();
+  });
 
   app.addHook("preHandler", async (request, reply) => {
     const requiredCapabilities = MAPPING_PROFILE_CAPABILITIES.get(
@@ -98,8 +114,8 @@ export function buildApp(options: BuildAppOptions = {}) {
     service: "zapna-v5-api",
   }));
 
-  registerCustomerCatalogRoutes(app);
-  registerMappingProfileRoutes(app);
+  registerCustomerCatalogRoutes(app, catalogState);
+  registerMappingProfileRoutes(app, catalogState);
 
   return app;
 }

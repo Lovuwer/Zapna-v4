@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import type { CatalogState } from "./catalog-state.js";
+import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
@@ -159,7 +161,7 @@ const NUMERIC_TARGETS = new Set<MappingTargetField>([
   "stock_quantity",
 ]);
 
-export function registerMappingProfileRoutes(app: FastifyInstance): void {
+export function registerMappingProfileRoutes(app: FastifyInstance, catalogState: CatalogState): void {
   const proposals = new Map<string, ProposalRecord>();
   const profiles = new Map<string, ProfileRecord>();
   const confirmedProposalIds = new Set<string>();
@@ -366,11 +368,13 @@ export function registerMappingProfileRoutes(app: FastifyInstance): void {
     },
   );
 
-  registerSourceSkuPreviewRoutes(app, ({ mappingProfileId, storeId, outletId }) => {
+  const getProfile = ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
     const record = profiles.get(mappingProfileId);
     if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
     return record.profile;
-  });
+  };
+  registerSourceSkuPreviewRoutes(app, getProfile);
+  registerCatalogPublicationRoutes(app, getProfile, catalogState);
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {

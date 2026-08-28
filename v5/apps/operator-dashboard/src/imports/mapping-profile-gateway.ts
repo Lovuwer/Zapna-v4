@@ -1,5 +1,6 @@
 import {
   buildApp,
+  createPostgresCatalogState,
   type MappingProfileAuthorizationInput,
   type MappingProfileAuthorizationResult,
   type SourceSkuPreviewBackend,
@@ -69,7 +70,11 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
   },
 };
 
-const mappingApp = buildApp({ authorizeMappingProfile, sourceSkuPreviewBackend });
+const mappingApp = buildApp({
+  authorizeMappingProfile,
+  sourceSkuPreviewBackend,
+  catalogState: createPostgresCatalogState(),
+});
 const mappingAppReady = mappingApp.ready();
 
 export async function handleMappingProfileGateway(request: Request): Promise<Response> {
