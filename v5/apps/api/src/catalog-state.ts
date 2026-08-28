@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 
 export type StoreListingSourceFacts = Readonly<{
   sourceProductIdentity: string;
@@ -143,6 +144,33 @@ export function createPostgresCatalogState(
   const ensureSchema = async (): Promise<SqlClient> => {
     const db = client();
     schemaReady ??= (async () => {
+      await db`
+        CREATE TABLE IF NOT EXISTS zapna_v5_catalog_categories (
+          category_id text PRIMARY KEY,
+          display_name text NOT NULL,
+          parent_category_id text,
+          sort_order integer NOT NULL
+        )
+      `;
+      for (const category of PHASE1_TAXONOMY) {
+        await db`
+          INSERT INTO zapna_v5_catalog_categories (
+            category_id,
+            display_name,
+            parent_category_id,
+            sort_order
+          ) VALUES (
+            ${category.categoryId},
+            ${category.displayName},
+            ${category.parentCategoryId ?? null},
+            ${category.sortOrder}
+          )
+          ON CONFLICT (category_id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            parent_category_id = EXCLUDED.parent_category_id,
+            sort_order = EXCLUDED.sort_order
+        `;
+      }
       await db`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_publications (
           store_id text NOT NULL,
