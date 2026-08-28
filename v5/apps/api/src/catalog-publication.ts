@@ -1,7 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
-import type { CatalogProductRecord, CatalogState } from "./catalog-state.js";
+import type {
+  CatalogProductRecord,
+  CatalogPublicationIssue,
+  CatalogPublicationResultRecord,
+  CatalogState,
+} from "./catalog-state.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -44,11 +49,14 @@ type Presentation = Readonly<{
   categoryId: string;
 }>;
 
-type PublicationIssue = Readonly<{
-  code: string;
-  field: string;
-  message: string;
+type ParsedPublicationRequest = Readonly<{
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  presentations: readonly Presentation[];
 }>;
+
+type PublicationIssue = CatalogPublicationIssue;
 
 type PreparedRow = Readonly<{
   sourceRowNumber: number;
@@ -92,6 +100,24 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
+      const publicationKey = exactPublicationKey(parsed);
+      let existingScope: Awaited<ReturnType<CatalogState["readScope"]>>;
+      try {
+        existingScope = await catalogState.readScope(request.params.storeId, request.params.outletId);
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "Catalog persistence is unavailable. The existing catalog was not changed.",
+        });
+      }
+
+      if (existingScope) {
+        if (existingScope.publicationKey === publicationKey) {
+          return reply.code(201).send(existingScope.result);
+        }
+        return reply.code(409).send(recurringSnapshotUnsupported());
+      }
+
       const profile = getProfile({
         mappingProfileId: parsed.mappingProfileId,
         storeId: request.params.storeId,
@@ -131,17 +157,37 @@ export function registerCatalogPublicationRoutes(
       );
       const products: CatalogProductRecord[] = [];
       const rows = loaded.rows.map((row) => publicationRow(row, presentations, products));
-
-      catalogState.replaceScope(request.params.storeId, request.params.outletId, products);
-
-      return reply.code(201).send({
+      const result: CatalogPublicationResultRecord = {
         summary: {
           total: rows.length,
           published: rows.filter((row) => row.status === "published").length,
           unpublished: rows.filter((row) => row.status === "unpublished").length,
         },
         rows,
-      });
+      };
+
+      let persisted: Awaited<ReturnType<CatalogState["publishFirstScope"]>>;
+      try {
+        persisted = await catalogState.publishFirstScope(
+          request.params.storeId,
+          request.params.outletId,
+          { publicationKey, products, result },
+        );
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "Catalog persistence is unavailable. The existing catalog was not changed.",
+        });
+      }
+
+      if (!persisted.created) {
+        if (persisted.record.publicationKey !== publicationKey) {
+          return reply.code(409).send(recurringSnapshotUnsupported());
+        }
+        return reply.code(201).send(persisted.record.result);
+      }
+
+      return reply.code(201).send(result);
     },
   );
 }
@@ -281,7 +327,11 @@ async function loadValidatedRows(
     for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
       values.push(row.normalizedValues[`column:${columnIndex}`] ?? "");
     }
-    return { sourceRowNumber: row.rowNumber, values };
+    return {
+      sourceRowNumber: row.rowNumber,
+      values,
+      issueCodes: row.issueCodes,
+    };
   });
 
   const columns = columnIndexes(profile);
@@ -312,7 +362,11 @@ async function loadValidatedRows(
 }
 
 function prepareRow(
-  row: Readonly<{ sourceRowNumber: number; values: readonly string[] }>,
+  row: Readonly<{
+    sourceRowNumber: number;
+    values: readonly string[];
+    issueCodes: readonly string[];
+  }>,
   columns: Readonly<{
     itemCode?: number;
     barcode?: number;
@@ -335,7 +389,11 @@ function prepareRow(
   errors: PublicationIssue[];
   warnings: PublicationIssue[];
 } {
-  const errors: PublicationIssue[] = [];
+  const errors: PublicationIssue[] = [...new Set(row.issueCodes)].map((code) => ({
+    code,
+    field: "sourceRow",
+    message: "The staged parser reported a blocking issue for this row. Review it before publication.",
+  }));
   const warnings: PublicationIssue[] = [];
   const sourceProductIdentity = normalizedText(sourceValue(row.values, identityIndex));
   const itemCode = normalizedText(sourceValue(row.values, columns.itemCode));
@@ -499,15 +557,11 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
     typeof row.rowHash === "string" && row.rowHash.length > 0 &&
     isRecord(row.normalizedValues) &&
     Object.entries(row.normalizedValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
-    Array.isArray(row.issueCodes) && row.issueCodes.every((code) => typeof code === "string");
+    Array.isArray(row.issueCodes) &&
+    row.issueCodes.every((code) => typeof code === "string" && code.trim().length > 0);
 }
 
-function parsePublicationRequest(input: PublicationRequest): Readonly<{
-  mappingProfileId: string;
-  parseRunId: string;
-  parseRunVersion: number;
-  presentations: readonly Presentation[];
-}> | null {
+function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRequest | null {
   if (typeof input?.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
   if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
@@ -529,6 +583,32 @@ function parsePublicationRequest(input: PublicationRequest): Readonly<{
     parseRunId: input.parseRunId.trim(),
     parseRunVersion: input.parseRunVersion,
     presentations,
+  };
+}
+
+function exactPublicationKey(input: ParsedPublicationRequest): string {
+  const presentations = [...input.presentations].sort((left, right) => {
+    if (left.sourceProductIdentity < right.sourceProductIdentity) return -1;
+    if (left.sourceProductIdentity > right.sourceProductIdentity) return 1;
+    if (left.categoryId < right.categoryId) return -1;
+    if (left.categoryId > right.categoryId) return 1;
+    return 0;
+  });
+  return createHash("sha256")
+    .update(JSON.stringify({
+      version: "v5-t05",
+      mappingProfileId: input.mappingProfileId,
+      parseRunId: input.parseRunId,
+      parseRunVersion: input.parseRunVersion,
+      presentations,
+    }))
+    .digest("hex");
+}
+
+function recurringSnapshotUnsupported(): Readonly<{ code: string; title: string }> {
+  return {
+    code: "catalog.recurring_snapshot_unsupported",
+    title: "A first catalog is already published for this store and outlet. Recurring snapshot updates are handled by later catalog-sync tickets; the existing catalog was not changed.",
   };
 }
 

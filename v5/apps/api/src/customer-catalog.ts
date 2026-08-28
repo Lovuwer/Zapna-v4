@@ -60,8 +60,8 @@ type CatalogScopeResolution =
   | { ok: true; products: readonly CatalogProductRecord[] }
   | {
       ok: false;
-      status: 400 | 404;
-      code: "catalog_scope_required" | "catalog_scope_not_found";
+      status: 400 | 404 | 503;
+      code: "catalog_scope_required" | "catalog_scope_not_found" | "catalog_persistence_unavailable";
       detail: string;
     };
 
@@ -287,7 +287,10 @@ function exactHeader(value: string | string[] | undefined): string | null {
   return !trimmed || trimmed.includes(",") ? null : trimmed;
 }
 
-function resolveCatalogScope(headers: IncomingHttpHeaders, catalogState: CatalogState): CatalogScopeResolution {
+async function resolveCatalogScope(
+  headers: IncomingHttpHeaders,
+  catalogState: CatalogState,
+): Promise<CatalogScopeResolution> {
   const storeId = exactHeader(headers["x-zapna-store-id"]);
   const outletId = exactHeader(headers["x-zapna-outlet-id"]);
   if (!storeId || !outletId) {
@@ -299,8 +302,17 @@ function resolveCatalogScope(headers: IncomingHttpHeaders, catalogState: Catalog
     };
   }
 
-  const persisted = catalogState.readScope(storeId, outletId);
-  if (persisted) return { ok: true, products: persisted };
+  try {
+    const persisted = await catalogState.readScope(storeId, outletId);
+    if (persisted) return { ok: true, products: persisted.products };
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      code: "catalog_persistence_unavailable",
+      detail: "Catalog persistence is unavailable for this store and outlet scope",
+    };
+  }
 
   const legacy = LEGACY_T01_SCOPES.find(
     (candidate) => candidate.storeId === storeId && candidate.outletId === outletId,
@@ -350,7 +362,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
   app.get<{ Querystring: CategoryListQuery }>(
     "/v1/catalog/categories",
     async (request, reply) => {
-      const scope = resolveCatalogScope(request.headers, catalogState);
+      const scope = await resolveCatalogScope(request.headers, catalogState);
       if (!scope.ok) {
         return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
       }
@@ -391,7 +403,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
   app.get<{ Querystring: CatalogListQuery }>(
     "/v1/catalog/products",
     async (request, reply) => {
-      const scope = resolveCatalogScope(request.headers, catalogState);
+      const scope = await resolveCatalogScope(request.headers, catalogState);
       if (!scope.ok) {
         return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
       }
@@ -440,7 +452,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
   app.get<{ Params: CatalogProductParams }>(
     "/v1/catalog/products/:product_id",
     async (request, reply) => {
-      const scope = resolveCatalogScope(request.headers, catalogState);
+      const scope = await resolveCatalogScope(request.headers, catalogState);
       if (!scope.ok) {
         return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
       }
