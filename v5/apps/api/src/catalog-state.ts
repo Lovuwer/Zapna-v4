@@ -295,7 +295,7 @@ export function createPostgresCatalogState(
                 ${product.id},
                 ${listingIndex},
                 ${listing.source.sourceProductIdentity},
-                ${tx.json(listing)}
+                ${tx.json({ ...listing })}
               )
             `;
           }
