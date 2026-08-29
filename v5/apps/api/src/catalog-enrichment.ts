@@ -62,8 +62,15 @@ type AcceptRequest = Readonly<{
   acceptReadyCategories?: unknown;
 }>;
 
+type AttentionReviewRequest = Readonly<{
+  kind?: unknown;
+  sourceProductIdentity?: unknown;
+  decision?: unknown;
+  categoryId?: unknown;
+}>;
+
 type Params = Readonly<{ storeId: string; outletId: string }>;
-type AcceptParams = Params & Readonly<{ proposalId: string }>;
+type ProposalParams = Params & Readonly<{ proposalId: string }>;
 
 type ProductEvidence = Readonly<{
   productRef: string;
@@ -104,6 +111,7 @@ type NameProposal = Readonly<{
   displayName: string;
   confidence: number;
   status: ProposalStatus;
+  canAcceptProposal: boolean;
   reason?: string;
 }>;
 
@@ -142,6 +150,18 @@ type Coordinates = Readonly<{
   parseRunId: string;
   parseRunVersion: number;
 }>;
+
+type ParsedAttentionReview =
+  | Readonly<{
+      kind: "name";
+      sourceProductIdentity: string;
+      decision: "accept_proposal" | "keep_source";
+    }>
+  | Readonly<{
+      kind: "category";
+      sourceProductIdentity: string;
+      categoryId: string;
+    }>;
 
 type LoadResult =
   | Readonly<{ ok: true; products: readonly ProductEvidence[] }>
@@ -217,7 +237,7 @@ export function registerCatalogEnrichmentRoutes(
       const sourceCategoryByValue = new Map(
         provider.sourceCategories.map((proposal) => [proposal.sourceCategory, proposal]),
       );
-      const individualCategoryByRef = new Map(
+      const initialIndividualByRef = new Map(
         provider.individualCategories.map((proposal) => [proposal.productRef, proposal]),
       );
 
@@ -231,6 +251,7 @@ export function registerCatalogEnrichmentRoutes(
           displayName: proposal.displayName,
           confidence: proposal.confidence,
           status: ready ? "ready" : "attention",
+          canAcceptProposal: supported,
           ...(!ready
             ? {
                 reason: supported
@@ -259,27 +280,52 @@ export function registerCatalogEnrichmentRoutes(
         };
       });
 
-      const individualCategories: IndividualCategoryProposal[] = loaded.products
-        .filter((product) => product.sourceCategory === null)
-        .map((product) => {
-          const proposal = individualCategoryByRef.get(product.productRef)!;
-          const validTaxonomy = proposal.categoryId !== null && hasPhase1TaxonomyCategory(proposal.categoryId);
-          const ready = proposal.confidence >= READY_CONFIDENCE && validTaxonomy;
-          return {
-            sourceProductIdentity: product.sourceProductIdentity,
-            sourceName: product.sourceName,
-            categoryId: validTaxonomy ? proposal.categoryId : null,
-            confidence: proposal.confidence,
-            status: ready ? "ready" : "attention",
-            ...(!ready
-              ? {
-                  reason: proposal.categoryId === null || !validTaxonomy
-                    ? "No existing Phase 1 taxonomy category was safe to choose for this product."
-                    : "The product category is not confident enough for bulk acceptance.",
-                }
-              : {}),
-          };
-        });
+      const insufficientSourceCategories = new Set(
+        sourceCategories
+          .filter((proposal) => proposal.status === "attention")
+          .map((proposal) => proposal.sourceCategory),
+      );
+      const fallbackProducts = loaded.products.filter(
+        (product) => product.sourceCategory !== null && insufficientSourceCategories.has(product.sourceCategory),
+      );
+
+      let fallbackIndividual: readonly ProviderIndividualCategory[] = [];
+      if (fallbackProducts.length > 0) {
+        try {
+          fallbackIndividual = await reviewInsufficientCategoriesWithGemini(fallbackProducts);
+        } catch (error) {
+          const problem = providerProblem(error);
+          return reply.code(problem.statusCode).send({ code: problem.code, title: problem.title });
+        }
+      }
+
+      const individualByRef = new Map<string, ProviderIndividualCategory>([
+        ...initialIndividualByRef,
+        ...fallbackIndividual.map((proposal) => [proposal.productRef, proposal] as const),
+      ]);
+      const individualProducts = loaded.products.filter(
+        (product) => product.sourceCategory === null || insufficientSourceCategories.has(product.sourceCategory),
+      );
+      const individualCategories: IndividualCategoryProposal[] = individualProducts.map((product) => {
+        const proposal = individualByRef.get(product.productRef);
+        if (!proposal) throw new Error("catalog enrichment lost an individual category decision");
+        const validTaxonomy = proposal.categoryId !== null && hasPhase1TaxonomyCategory(proposal.categoryId);
+        const ready = proposal.confidence >= READY_CONFIDENCE && validTaxonomy;
+        return {
+          sourceProductIdentity: product.sourceProductIdentity,
+          sourceName: product.sourceName,
+          categoryId: validTaxonomy ? proposal.categoryId : null,
+          confidence: proposal.confidence,
+          status: ready ? "ready" : "attention",
+          ...(!ready
+            ? {
+                reason: proposal.categoryId === null || !validTaxonomy
+                  ? "No existing Phase 1 taxonomy category was safe to choose for this product."
+                  : "The product category is not confident enough for bulk acceptance.",
+              }
+            : {}),
+        };
+      });
 
       const proposalId = randomUUID();
       const record: ProposalRecord = {
@@ -298,7 +344,103 @@ export function registerCatalogEnrichmentRoutes(
     },
   );
 
-  app.post<{ Params: AcceptParams; Body: AcceptRequest }>(
+  app.post<{ Params: ProposalParams; Body: AttentionReviewRequest }>(
+    "/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/review-attention",
+    async (request, reply) => {
+      const review = parseAttentionReview(request.body);
+      if (!review) {
+        return reply.code(400).send({
+          code: "catalog.enrichment_attention_review_invalid",
+          title: "Review one uncertain name or product category using the choices shown in the catalog review.",
+        });
+      }
+
+      const proposal = proposals.get(request.params.proposalId);
+      if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
+        return reply.code(404).send({
+          code: "catalog.enrichment_proposal_not_found",
+          title: "The catalog enrichment proposal was not found for this store and outlet.",
+        });
+      }
+
+      if (review.kind === "name") {
+        const current = proposal.names.find(
+          (item) => item.sourceProductIdentity === review.sourceProductIdentity && item.status === "attention",
+        );
+        if (!current) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_attention_name_not_found",
+            title: "That product name is no longer waiting for review.",
+          });
+        }
+        if (review.decision === "accept_proposal" && !current.canAcceptProposal) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_name_unsupported",
+            title: "This AI name changes the source meaning. Keep the source name instead of accepting unsupported wording.",
+          });
+        }
+
+        const reviewedName: NameProposal = review.decision === "keep_source"
+          ? {
+              sourceProductIdentity: current.sourceProductIdentity,
+              sourceName: current.sourceName,
+              displayName: current.sourceName,
+              confidence: 1,
+              status: "ready",
+              canAcceptProposal: true,
+            }
+          : {
+              sourceProductIdentity: current.sourceProductIdentity,
+              sourceName: current.sourceName,
+              displayName: current.displayName,
+              confidence: current.confidence,
+              status: "ready",
+              canAcceptProposal: true,
+            };
+        const updated: ProposalRecord = {
+          ...proposal,
+          names: proposal.names.map((item) =>
+            item.sourceProductIdentity === review.sourceProductIdentity ? reviewedName : item,
+          ),
+        };
+        proposals.set(proposal.proposalId, updated);
+        return reply.send(proposalResponse(updated));
+      }
+
+      if (!hasPhase1TaxonomyCategory(review.categoryId)) {
+        return reply.code(400).send({
+          code: "catalog.enrichment_taxonomy_category_invalid",
+          title: "Choose an existing Phase 1 Zapna category for this product.",
+        });
+      }
+      const current = proposal.individualCategories.find(
+        (item) => item.sourceProductIdentity === review.sourceProductIdentity && item.status === "attention",
+      );
+      if (!current) {
+        return reply.code(409).send({
+          code: "catalog.enrichment_attention_category_not_found",
+          title: "That product category is no longer waiting for review.",
+        });
+      }
+      const reviewedCategory: IndividualCategoryProposal = {
+        sourceProductIdentity: current.sourceProductIdentity,
+        sourceName: current.sourceName,
+        categoryId: review.categoryId,
+        confidence: 1,
+        status: "ready",
+      };
+      const updated: ProposalRecord = {
+        ...proposal,
+        individualCategories: proposal.individualCategories.map((item) =>
+          item.sourceProductIdentity === review.sourceProductIdentity ? reviewedCategory : item,
+        ),
+      };
+      proposals.set(proposal.proposalId, updated);
+      return reply.send(proposalResponse(updated));
+    },
+  );
+
+  app.post<{ Params: ProposalParams; Body: AcceptRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/accept-ready",
     async (request, reply) => {
       if (!validAcceptRequest(request.body)) {
@@ -334,9 +476,8 @@ export function registerCatalogEnrichmentRoutes(
 
       const presentations = proposal.products.flatMap((product) => {
         const name = namesByIdentity.get(product.sourceProductIdentity);
-        const categoryId = product.sourceCategory === null
-          ? individualByIdentity.get(product.sourceProductIdentity)
-          : sourceCategoryByValue.get(product.sourceCategory);
+        const categoryId = individualByIdentity.get(product.sourceProductIdentity) ??
+          (product.sourceCategory === null ? undefined : sourceCategoryByValue.get(product.sourceCategory));
         if (!name || !categoryId) return [];
         return [{
           sourceProductIdentity: product.sourceProductIdentity,
@@ -396,6 +537,11 @@ function proposalResponse(record: ProposalRecord) {
     mappingProfileId: record.mappingProfileId,
     parseRunId: record.parseRunId,
     parseRunVersion: record.parseRunVersion,
+    taxonomy: PHASE1_TAXONOMY.map((category) => ({
+      categoryId: category.categoryId,
+      displayName: category.displayName,
+      parentCategoryId: category.parentCategoryId ?? null,
+    })),
     names: {
       summary: { ready: readyNames.length, attention: attentionNames.length },
       examples: record.names.slice(0, 5),
@@ -416,9 +562,7 @@ function proposalResponse(record: ProposalRecord) {
 function parseCoordinates(input: ProposalRequest): Coordinates | null {
   if (!isRecord(input)) return null;
   const keys = Object.keys(input).sort();
-  if (keys.length !== 3 || keys[0] !== "mappingProfileId" || keys[1] !== "parseRunId" || keys[2] !== "parseRunVersion") {
-    return null;
-  }
+  if (keys.length !== 3 || keys[0] !== "mappingProfileId" || keys[1] !== "parseRunId" || keys[2] !== "parseRunVersion") return null;
   if (typeof input.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
   if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
@@ -437,6 +581,31 @@ function validAcceptRequest(input: AcceptRequest): boolean {
     keys[1] === "acceptReadyNames" &&
     input.acceptReadyNames === true &&
     input.acceptReadyCategories === true;
+}
+
+function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionReview | null {
+  if (!isRecord(input) || typeof input.kind !== "string" || typeof input.sourceProductIdentity !== "string" || !input.sourceProductIdentity.trim()) return null;
+  if (input.kind === "name") {
+    const keys = Object.keys(input).sort();
+    if (keys.length !== 3 || keys[0] !== "decision" || keys[1] !== "kind" || keys[2] !== "sourceProductIdentity") return null;
+    if (input.decision !== "accept_proposal" && input.decision !== "keep_source") return null;
+    return {
+      kind: "name",
+      sourceProductIdentity: input.sourceProductIdentity.trim(),
+      decision: input.decision,
+    };
+  }
+  if (input.kind === "category") {
+    const keys = Object.keys(input).sort();
+    if (keys.length !== 3 || keys[0] !== "categoryId" || keys[1] !== "kind" || keys[2] !== "sourceProductIdentity") return null;
+    if (typeof input.categoryId !== "string" || !input.categoryId.trim()) return null;
+    return {
+      kind: "category",
+      sourceProductIdentity: input.sourceProductIdentity.trim(),
+      categoryId: input.categoryId.trim(),
+    };
+  }
+  return null;
 }
 
 async function loadProducts(
@@ -515,28 +684,46 @@ function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: stri
 }
 
 async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<ProviderResult> {
+  const sourceCategories = [...new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []))].sort();
+  const providerInput = {
+    products: products.map((product) => ({
+      productRef: product.productRef,
+      sourceName: product.sourceName,
+      ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
+    })),
+    sourceCategories,
+    allowedTaxonomy: taxonomyProviderInput(),
+  };
+  const parsed = await geminiJson(
+    "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Use null when uncertain. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], and individualCategories [{productRef,categoryId,confidence}] for every product without a source category.",
+    providerInput,
+  );
+  return parseProviderResult(parsed, products, sourceCategories);
+}
+
+async function reviewInsufficientCategoriesWithGemini(
+  products: readonly ProductEvidence[],
+): Promise<readonly ProviderIndividualCategory[]> {
+  const parsed = await geminiJson(
+    "The source-category mapping for these supermarket products was unavailable or insufficient. Classify each supplied product individually using only the existing supplied taxonomy. Do not create taxonomy nodes. Use null when the product itself is uncertain. Return JSON with individualCategories [{productRef,categoryId,confidence}] for every supplied product.",
+    {
+      products: products.map((product) => ({
+        productRef: product.productRef,
+        sourceName: product.sourceName,
+        ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
+      })),
+      allowedTaxonomy: taxonomyProviderInput(),
+    },
+  );
+  return parseIndividualCategoryResult(parsed, products);
+}
+
+async function geminiJson(systemInstruction: string, providerInput: Readonly<Record<string, unknown>>): Promise<unknown> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
   if (!apiKey || !model) {
     throw new ProviderError(503, "catalog.enrichment_provider_unconfigured", "Catalog enrichment with Gemini is not configured.");
   }
-
-  const sourceCategories = [...new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []))].sort();
-  const safeProducts = products.map((product) => ({
-    productRef: product.productRef,
-    sourceName: product.sourceName,
-    ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
-  }));
-  const providerInput = {
-    products: safeProducts,
-    sourceCategories,
-    allowedTaxonomy: PHASE1_TAXONOMY.map((category) => ({
-      categoryId: category.categoryId,
-      displayName: category.displayName,
-      parentCategoryId: category.parentCategoryId ?? null,
-    })),
-  };
-
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
@@ -546,39 +733,38 @@ async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<P
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify({
-        systemInstruction: {
-          parts: [{
-            text: "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category before classifying individual products that have no source category. Never create taxonomy nodes. Use null when uncertain. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], and individualCategories [{productRef,categoryId,confidence}] for every product without a source category.",
-          }],
-        },
+        systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify(providerInput) }] }],
         generationConfig: { responseMimeType: "application/json" },
       }),
     },
   );
-
   if (!response.ok) {
     throw new ProviderError(502, "catalog.enrichment_provider_failed", "Catalog enrichment with Gemini did not complete.");
   }
   const responseBody = await response.json() as unknown;
   const text = geminiText(responseBody);
-  if (!text) {
-    throw new ProviderError(502, "catalog.enrichment_provider_invalid_response", "Catalog enrichment with Gemini returned an invalid response.");
-  }
-  return parseProviderResult(text, products, sourceCategories);
-}
-
-function parseProviderResult(
-  text: string,
-  products: readonly ProductEvidence[],
-  sourceCategories: readonly string[],
-): ProviderResult {
-  let parsed: unknown;
+  if (!text) throw invalidProviderResponse();
   try {
-    parsed = JSON.parse(text) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     throw invalidProviderResponse();
   }
+}
+
+function taxonomyProviderInput() {
+  return PHASE1_TAXONOMY.map((category) => ({
+    categoryId: category.categoryId,
+    displayName: category.displayName,
+    parentCategoryId: category.parentCategoryId ?? null,
+  }));
+}
+
+function parseProviderResult(
+  parsed: unknown,
+  products: readonly ProductEvidence[],
+  sourceCategories: readonly string[],
+): ProviderResult {
   if (!isRecord(parsed) || !Array.isArray(parsed.names) || !Array.isArray(parsed.sourceCategories) || !Array.isArray(parsed.individualCategories)) {
     throw invalidProviderResponse();
   }
@@ -614,23 +800,41 @@ function parseProviderResult(
   }
   if (seenSourceCategories.size !== categoryValues.size) throw invalidProviderResponse();
 
-  const seenIndividuals = new Set<string>();
-  const individualCategories: ProviderIndividualCategory[] = [];
-  for (const value of parsed.individualCategories) {
-    if (!isRecord(value) || typeof value.productRef !== "string" || !productsWithoutCategory.has(value.productRef) || seenIndividuals.has(value.productRef) ||
+  const individualCategories = parseIndividualCategoryValues(parsed.individualCategories, productsWithoutCategory);
+  return { names, sourceCategories: mappedSourceCategories, individualCategories };
+}
+
+function parseIndividualCategoryResult(
+  parsed: unknown,
+  products: readonly ProductEvidence[],
+): readonly ProviderIndividualCategory[] {
+  if (!isRecord(parsed) || !Array.isArray(parsed.individualCategories)) throw invalidProviderResponse();
+  return parseIndividualCategoryValues(
+    parsed.individualCategories,
+    new Set(products.map((product) => product.productRef)),
+  );
+}
+
+function parseIndividualCategoryValues(
+  values: readonly unknown[],
+  expectedRefs: ReadonlySet<string>,
+): readonly ProviderIndividualCategory[] {
+  const seen = new Set<string>();
+  const result: ProviderIndividualCategory[] = [];
+  for (const value of values) {
+    if (!isRecord(value) || typeof value.productRef !== "string" || !expectedRefs.has(value.productRef) || seen.has(value.productRef) ||
       !nullableCategoryId(value.categoryId) || !validConfidence(value.confidence)) {
       throw invalidProviderResponse();
     }
-    seenIndividuals.add(value.productRef);
-    individualCategories.push({
+    seen.add(value.productRef);
+    result.push({
       productRef: value.productRef,
       categoryId: value.categoryId as string | null,
       confidence: value.confidence,
     });
   }
-  if (seenIndividuals.size !== productsWithoutCategory.size) throw invalidProviderResponse();
-
-  return { names, sourceCategories: mappedSourceCategories, individualCategories };
+  if (seen.size !== expectedRefs.size) throw invalidProviderResponse();
+  return result;
 }
 
 function nullableCategoryId(value: unknown): boolean {
@@ -642,16 +846,21 @@ function validConfidence(value: unknown): value is number {
 }
 
 function nameSupportedBySource(sourceName: string, displayName: string): boolean {
-  return canonicalName(sourceName) === canonicalName(displayName);
+  const displayCanonical = canonicalName(displayName);
+  if (canonicalName(sourceName) === displayCanonical) return true;
+
+  const petPackagingPattern = /\bpet\b(?=\s*\d+(?:[.,]\d+)?\s*(?:ml|l)\b)/iu;
+  if (!petPackagingPattern.test(sourceName)) return false;
+  return canonicalName(sourceName.replace(petPackagingPattern, " ")) === displayCanonical;
 }
 
 function canonicalName(value: string): string {
   return value
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/\bpet\b/g, " ")
-    .replace(/\bgrams?\b|\bgms?\b|\bgm\b/g, "g")
-    .replace(/\bmillilit(?:er|re)s?\b/g, "ml")
-    .replace(/[^a-z0-9]+/g, "");
+    .replace(/(\p{N})\s*(?:grams?|gms?|gm)\b/gu, "$1g")
+    .replace(/(\p{N})\s*(?:millilit(?:er|re)s?)\b/gu, "$1ml")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function geminiText(input: unknown): string | null {
