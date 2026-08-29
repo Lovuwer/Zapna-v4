@@ -57,6 +57,27 @@ describe("catalog enrichment review", () => {
     expect(onAcceptReady).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps ordinary name acceptance available even when every category needs attention", () => {
+    const onAcceptReady = vi.fn();
+    const namesReadyCategoriesUncertain: CatalogEnrichmentProposal = {
+      ...proposal,
+      categories: {
+        ...proposal.categories,
+        summary: { ready: 0, attention: 1 },
+        sourceCategoryMappings: [
+          { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.55, status: "attention", reason: "No existing Phase 1 taxonomy category was safe to choose." },
+        ],
+        individualMappings: [],
+      },
+    };
+    render(<CatalogEnrichmentPanel enabled state={{ proposal: namesReadyCategoriesUncertain }} onReview={() => {}} onAcceptReady={onAcceptReady} />);
+
+    const accept = screen.getByRole("button", { name: /accept 2 ready names/i });
+    expect(accept).toBeEnabled();
+    fireEvent.click(accept);
+    expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
   it("explains that commerce truth is excluded before review", () => {
     const onReview = vi.fn();
     render(<CatalogEnrichmentPanel enabled state={{}} onReview={onReview} onAcceptReady={() => {}} />);
