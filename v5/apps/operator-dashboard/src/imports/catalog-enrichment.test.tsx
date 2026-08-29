@@ -1,0 +1,163 @@
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { CatalogEnrichmentPanel } from "./catalog-enrichment-panel";
+import type { CatalogEnrichmentProposal } from "./catalog-enrichment";
+
+afterEach(cleanup);
+
+const proposal: CatalogEnrichmentProposal = {
+  proposalId: "proposal-1",
+  mappingProfileId: "profile-1",
+  parseRunId: "parse-1",
+  parseRunVersion: 7,
+  taxonomy: [
+    { categoryId: "chips-namkeens", displayName: "Chips and Namkeens", parentCategoryId: "snacks-drinks" },
+    { categoryId: "sweet-corner", displayName: "Sweet Corner", parentCategoryId: "snacks-drinks" },
+  ],
+  names: {
+    summary: { ready: 2, attention: 1 },
+    examples: [
+      { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", displayName: "Coca-Cola 750 ml", confidence: 0.99, status: "ready", canAcceptProposal: true },
+      { sourceProductIdentity: "1003", sourceName: "LOCAL MIX", displayName: "Local Mix Organic", confidence: 0.99, status: "attention", canAcceptProposal: false, reason: "The proposed customer name adds or changes source meaning and needs review." },
+    ],
+    attention: [
+      { sourceProductIdentity: "1003", sourceName: "LOCAL MIX", displayName: "Local Mix Organic", confidence: 0.99, status: "attention", canAcceptProposal: false, reason: "The proposed customer name adds or changes source meaning and needs review." },
+    ],
+  },
+  categories: {
+    summary: { ready: 2, attention: 1 },
+    sourceCategoryMappings: [
+      { sourceCategory: "COOLDRINK", categoryId: "cold-drinks-juices", confidence: 0.99, status: "ready" },
+      { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.55, status: "attention", reason: "No existing Phase 1 taxonomy category was safe to choose." },
+    ],
+    individualMappings: [
+      { sourceProductIdentity: "1004", sourceName: "MYSORE PAK 200GM", categoryId: "sweet-corner", confidence: 0.95, status: "ready" },
+    ],
+    attention: [
+      { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.55, status: "attention", reason: "No existing Phase 1 taxonomy category was safe to choose." },
+    ],
+  },
+};
+
+describe("catalog enrichment review", () => {
+  it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
+    const onAcceptReady = vi.fn();
+    const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
+
+    expect(screen.getByRole("heading", { name: /review names and categories/i })).toBeTruthy();
+    expect(screen.getByText("COCACOLA PET 750ML")).toBeTruthy();
+    expect(screen.getByText("Coca-Cola 750 ml")).toBeTruthy();
+    expect(container.textContent).toContain("2 ready");
+    expect(container.textContent).toContain("1 attention");
+    expect(screen.getByText("COOLDRINK")).toBeTruthy();
+    expect(screen.getByText("cold-drinks-juices")).toBeTruthy();
+    expect(screen.getByText("Uncategorized")).toBeTruthy();
+    expect(screen.getByText(/adds or changes source meaning/i)).toBeTruthy();
+    expect(screen.getByText(/uncertain names and categories stay out of bulk acceptance/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /accept 2 ready names/i }));
+    expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps ordinary name acceptance available even when every category needs attention", () => {
+    const onAcceptReady = vi.fn();
+    const namesReadyCategoriesUncertain: CatalogEnrichmentProposal = {
+      ...proposal,
+      categories: {
+        ...proposal.categories,
+        summary: { ready: 0, attention: 1 },
+        sourceCategoryMappings: [
+          { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.55, status: "attention", reason: "No existing Phase 1 taxonomy category was safe to choose." },
+        ],
+        individualMappings: [],
+      },
+    };
+    render(<CatalogEnrichmentPanel enabled state={{ proposal: namesReadyCategoriesUncertain }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
+
+    const accept = screen.getByRole("button", { name: /accept 2 ready names/i });
+    expect(accept).toBeEnabled();
+    fireEvent.click(accept);
+    expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that commerce truth is excluded before review", () => {
+    const onReview = vi.fn();
+    render(<CatalogEnrichmentPanel enabled state={{}} onReview={onReview} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
+
+    expect(screen.getByText(/item code, gtin, price, mrp, stock/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /review names and categories/i }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the operator directly resolve uncertain names and source categories", () => {
+    const onReviewAttention = vi.fn();
+    render(
+      <CatalogEnrichmentPanel
+        enabled
+        state={{ proposal }}
+        onReview={() => {}}
+        onAcceptReady={() => {}}
+        onReviewAttention={onReviewAttention}
+      />,
+    );
+
+    const useProposal = screen.getByRole("button", { name: /use proposed name for local mix/i });
+    expect(useProposal).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /keep source name for local mix/i }));
+    expect(onReviewAttention).toHaveBeenCalledWith({
+      kind: "name",
+      sourceProductIdentity: "1003",
+      decision: "keep_source",
+    });
+
+    fireEvent.change(screen.getByRole("combobox", { name: /category for local mix/i }), {
+      target: { value: "chips-namkeens" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /apply category for local mix/i }));
+    expect(onReviewAttention).toHaveBeenCalledWith({
+      kind: "source_category",
+      sourceCategory: "LOCAL MIX",
+      categoryId: "chips-namkeens",
+    });
+  });
+
+  it("lets the operator resolve an uncertain per-product category from the fixed taxonomy", () => {
+    const onReviewAttention = vi.fn();
+    const individualAttention: CatalogEnrichmentProposal = {
+      ...proposal,
+      categories: {
+        summary: { ready: 2, attention: 1 },
+        sourceCategoryMappings: proposal.categories.sourceCategoryMappings.filter((item) => item.status === "ready"),
+        individualMappings: [{
+          sourceProductIdentity: "1005",
+          sourceName: "MYSTERY SNACK 100GM",
+          categoryId: null,
+          confidence: 0.45,
+          status: "attention",
+          reason: "No existing Phase 1 taxonomy category was safe to choose for this product.",
+        }],
+        attention: [{
+          sourceProductIdentity: "1005",
+          sourceName: "MYSTERY SNACK 100GM",
+          categoryId: null,
+          confidence: 0.45,
+          status: "attention",
+          reason: "No existing Phase 1 taxonomy category was safe to choose for this product.",
+        }],
+      },
+    };
+    render(<CatalogEnrichmentPanel enabled state={{ proposal: individualAttention }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: /category for mystery snack 100gm/i }), {
+      target: { value: "chips-namkeens" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /apply category for mystery snack 100gm/i }));
+    expect(onReviewAttention).toHaveBeenCalledWith({
+      kind: "category",
+      sourceProductIdentity: "1005",
+      categoryId: "chips-namkeens",
+    });
+  });
+});

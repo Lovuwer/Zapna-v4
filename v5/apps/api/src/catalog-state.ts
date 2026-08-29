@@ -6,6 +6,7 @@ export type StoreListingSourceFacts = Readonly<{
   itemCode: string | null;
   barcode: string | null;
   rawName: string;
+  rawCategory: string | null;
   sellingPricePaise: number;
   mrpPaise: number | null;
   stockQuantity: number;

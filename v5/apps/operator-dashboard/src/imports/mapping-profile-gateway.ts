@@ -44,6 +44,7 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
       scope: { storeId: input.storeId, outletId: input.outletId },
       pageSize: input.pageSize,
       ...(input.cursor ? { cursor: input.cursor } : {}),
+      ...(input.includeRaw === true ? { includeRaw: true } : {}),
     });
     if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
 
@@ -55,12 +56,19 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
           for (const [sourceRef, value] of Object.entries(row.normalized_values)) {
             if (typeof value === "string") normalizedValues[sourceRef] = value;
           }
+          const rawValues: Record<string, string> = {};
+          if (row.raw_values) {
+            for (const [sourceRef, value] of Object.entries(row.raw_values)) {
+              if (typeof value === "string") rawValues[sourceRef] = value;
+            }
+          }
           return {
             stagedRowId: row.staged_row_id,
             sourceSheetName: row.source_sheet_name,
             rowNumber: row.source_row_number,
             rowHash: row.row_hash,
             normalizedValues,
+            ...(row.raw_values ? { rawValues } : {}),
             issueCodes: row.parser_errors.map((error) => error.code),
           };
         }),

@@ -83,6 +83,36 @@ describe("operator generated client boundary", () => {
     expect(requests[0].credentials).toBe("include");
   });
 
+  it("requests raw staged values only when the caller explicitly needs source evidence", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {
+            rows: [],
+            page: { limit: 25, next_cursor: "", has_more: false, sort: "source_sheet_name,source_row_number,staged_row_id" },
+          },
+          meta: { api_version: "v1", request_id: "request-raw-1", served_at: new Date().toISOString() }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.listParseRows({
+      parseRunId: "11111111-1111-4111-8111-111111111111",
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      pageSize: 25,
+      includeRaw: true,
+    });
+
+    const url = new URL(requests[0].url);
+    expect(url.pathname).toBe("/v1/imports/parse-runs/11111111-1111-4111-8111-111111111111/rows");
+    expect(url.searchParams.get("include_raw")).toBe("true");
+  });
+
   it("reads persisted operator orders through the protected generated route", async () => {
     const requests: Request[] = [];
     const client = createOperatorDashboardApiClient({

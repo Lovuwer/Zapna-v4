@@ -102,6 +102,50 @@ test("ready Source SKUs publish while invalid rows stay unpublished and customer
   }
 });
 
+test("publication requests raw staged evidence while keeping customer display normalized", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const normalizedRows = [
+    ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+  ] as const;
+  const rawRows = [
+    ["100482", "8901234567890", "COCACOLA PET 750ML", "45.00", "42.00", "17"],
+  ] as const;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(normalizedRows, {}, rawRows, true),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const publish = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: PARSE_RUN_VERSION,
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      },
+    });
+    assert.equal(publish.statusCode, 201);
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.products[0]?.name, "Coca-Cola 750ml");
+    assert.doesNotMatch(JSON.stringify(browse.json()), /COCACOLA PET 750ML/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("staged parser issueCodes remain blocking while unrelated valid rows can publish", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
@@ -352,6 +396,8 @@ function publicationPayload(
 function stagedBackend(
   rows: readonly (readonly string[])[],
   issueCodesByRow: Readonly<Record<number, readonly string[]>> = {},
+  rawRows: readonly (readonly string[])[] = rows,
+  expectIncludeRaw = false,
 ): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
@@ -368,12 +414,13 @@ function stagedBackend(
         },
       };
     },
-    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor, includeRaw }) => {
       assert.equal(parseRunId, PARSE_RUN_ID);
       assert.equal(storeId, "store-1");
       assert.equal(outletId, "outlet-1");
       assert.equal(pageSize, 100);
       assert.equal(cursor, undefined);
+      if (expectIncludeRaw) assert.equal(includeRaw, true);
       return {
         ok: true,
         data: {
@@ -384,6 +431,9 @@ function stagedBackend(
             rowHash: `row-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
               values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
+            ),
+            rawValues: Object.fromEntries(
+              (rawRows[index] ?? values).map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
             ),
             issueCodes: issueCodesByRow[index] ?? [],
           })),

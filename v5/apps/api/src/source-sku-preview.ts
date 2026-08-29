@@ -104,6 +104,7 @@ export type SourceSkuPreviewStagedRow = Readonly<{
   rowNumber: number;
   rowHash: string;
   normalizedValues: Readonly<Record<string, string>>;
+  rawValues?: Readonly<Record<string, string>>;
   issueCodes: readonly string[];
 }>;
 
@@ -135,6 +136,7 @@ export type SourceSkuPreviewBackend = Readonly<{
     parseRunId: string;
     pageSize: number;
     cursor?: string;
+    includeRaw?: boolean;
     headers: IncomingHttpHeaders;
   }>): Promise<SourceSkuPreviewBackendResult<Readonly<{
     items: readonly SourceSkuPreviewStagedRow[];
