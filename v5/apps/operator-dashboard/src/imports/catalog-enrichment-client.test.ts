@@ -28,6 +28,17 @@ describe("catalog enrichment client", () => {
       parseRunVersion: 7,
     });
     expect(proposed.ok).toBe(true);
+    expect(proposed.ok ? proposed.data : null).toMatchObject({
+      references: {
+        summary: { matching: 0, conflicts: 1 },
+        conflicts: [{
+          sourceProductIdentity: "1002",
+          status: "conflict",
+          gtin: "3017624010701",
+          reason: "The OFF product identity conflicts with the trusted store product evidence.",
+        }],
+      },
+    });
 
     const firstInit = fetch.mock.calls[0]?.[1];
     expect(JSON.parse(String(firstInit?.body))).toEqual({
@@ -164,6 +175,23 @@ function proposalPayload() {
           reason: "Needs family review.",
         },
       ],
+    },
+    references: {
+      summary: { matching: 0, conflicts: 1 },
+      examples: [],
+      conflicts: [{
+        sourceProductIdentity: "1002",
+        status: "conflict",
+        gtin: "3017624010701",
+        metadata: { name: "Nutella", brand: "Ferrero", quantity: "350 g" },
+        provenance: {
+          source: "Open Food Facts",
+          sourceRecordId: "3017624010701",
+          dataLicense: "ODbL-1.0",
+          attribution: "Open Food Facts contributors",
+        },
+        reason: "The OFF product identity conflicts with the trusted store product evidence.",
+      }],
     },
   };
 }

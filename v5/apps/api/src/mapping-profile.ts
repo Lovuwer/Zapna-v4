@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { CatalogState } from "./catalog-state.js";
 import { registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
+import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
@@ -162,7 +163,11 @@ const NUMERIC_TARGETS = new Set<MappingTargetField>([
   "stock_quantity",
 ]);
 
-export function registerMappingProfileRoutes(app: FastifyInstance, catalogState: CatalogState): void {
+export function registerMappingProfileRoutes(
+  app: FastifyInstance,
+  catalogState: CatalogState,
+  gtinReferenceLookup?: GtinReferenceLookup,
+): void {
   const proposals = new Map<string, ProposalRecord>();
   const profiles = new Map<string, ProfileRecord>();
   const confirmedProposalIds = new Set<string>();
@@ -375,7 +380,7 @@ export function registerMappingProfileRoutes(app: FastifyInstance, catalogState:
     return record.profile;
   };
   registerSourceSkuPreviewRoutes(app, getProfile);
-  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState);
+  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }
 

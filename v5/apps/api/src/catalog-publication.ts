@@ -12,6 +12,7 @@ import type {
   CatalogState,
 } from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import type { OpenFoodFactsReferenceCandidate } from "./open-food-facts-reference.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -59,12 +60,19 @@ type TrustedPresentation = Readonly<{
   sourceProductIdentity: string;
   categoryId: string;
   displayName: string | null;
+  brand?: string;
+  openFoodFactsReference?: OpenFoodFactsReferenceCandidate;
   productFamily: Readonly<{
     productId: string;
     displayName: string;
     variantLabel: string;
     packBaseQuantity?: number;
   }> | null;
+}>;
+
+type FamilyProductPresentation = Readonly<{
+  product: CanonicalProductPresentation;
+  openFoodFactsReference?: OpenFoodFactsReferenceCandidate;
 }>;
 
 type ParsedPublicationRequest = Readonly<{
@@ -189,6 +197,10 @@ export function registerCatalogPublicationRoutes(
           sourceProductIdentity: presentation.sourceProductIdentity,
           categoryId: presentation.categoryId,
           displayName: presentation.displayName,
+          ...(presentation.brand ? { brand: presentation.brand } : {}),
+          ...(presentation.openFoodFactsReference
+            ? { openFoodFactsReference: presentation.openFoodFactsReference }
+            : {}),
           productFamily: presentation.productFamily,
         }));
       } else if (parsed.presentations) {
@@ -339,10 +351,14 @@ function familyProductPresentations(
   rows: readonly PreparedRow[],
   presentations: ReadonlyMap<string, TrustedPresentation>,
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
-): ReadonlyMap<string, CanonicalProductPresentation> {
+): ReadonlyMap<string, FamilyProductPresentation> {
   const candidates = new Map<string, Readonly<{
     sourceProductIdentity: string;
-    product: CanonicalProductPresentation;
+    presentation: FamilyProductPresentation;
+  }>>();
+  const imageCandidates = new Map<string, Readonly<{
+    sourceProductIdentity: string;
+    reference: OpenFoodFactsReferenceCandidate;
   }>>();
   for (const row of rows) {
     if (row.errors.length > 0 || !row.sourceProductIdentity) continue;
@@ -351,23 +367,50 @@ function familyProductPresentations(
     if (!presentation || !family) continue;
     const placement = categoryPlacement(presentation.categoryId);
     if (!placement) continue;
+    if (presentation.openFoodFactsReference?.image) {
+      const currentImage = imageCandidates.get(family.productId);
+      if (!currentImage || currentImage.sourceProductIdentity.localeCompare(row.sourceProductIdentity) > 0) {
+        imageCandidates.set(family.productId, {
+          sourceProductIdentity: row.sourceProductIdentity,
+          reference: presentation.openFoodFactsReference,
+        });
+      }
+    }
     const current = candidates.get(family.productId);
     if (current && current.sourceProductIdentity.localeCompare(row.sourceProductIdentity) <= 0) continue;
     candidates.set(family.productId, {
       sourceProductIdentity: row.sourceProductIdentity,
-      product: {
-        id: family.productId,
-        name: family.displayName,
-        images: [],
-        categoryId: placement.rootCategoryId,
-        ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
-        ...(row.brand ? { brand: row.brand } : {}),
+      presentation: {
+        product: {
+          id: family.productId,
+          name: family.displayName,
+          images: [],
+          categoryId: placement.rootCategoryId,
+          ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
+          ...(row.brand
+            ? { brand: row.brand }
+            : presentation.brand
+              ? { brand: presentation.brand }
+              : {}),
+        },
       },
     });
   }
 
-  const result = new Map<string, CanonicalProductPresentation>(
-    [...candidates].map(([productId, candidate]) => [productId, candidate.product] as const),
+  const result = new Map<string, FamilyProductPresentation>(
+    [...candidates].map(([productId, candidate]) => {
+      const imageReference = imageCandidates.get(productId)?.reference;
+      return [
+        productId,
+        {
+          product: {
+            ...candidate.presentation.product,
+            images: imageReference?.image ? [imageReference.image.url] : [],
+          },
+          ...(imageReference ? { openFoodFactsReference: imageReference } : {}),
+        },
+      ] as const;
+    }),
   );
   const verified = [...canonicalVariants.values()]
     .filter((variant) => variant.verificationState === "Verified")
@@ -375,16 +418,58 @@ function familyProductPresentations(
   const anchoredProductIds = new Set<string>();
   for (const variant of verified) {
     if (anchoredProductIds.has(variant.product.id)) continue;
-    result.set(variant.product.id, variant.product);
+    const candidate = result.get(variant.product.id);
+    const useValidatedOffImage =
+      variant.product.images.length === 0 &&
+      candidate?.openFoodFactsReference?.image !== undefined &&
+      candidate.product.images.length > 0;
+    result.set(
+      variant.product.id,
+      useValidatedOffImage
+        ? {
+            product: { ...variant.product, images: candidate.product.images },
+            openFoodFactsReference: candidate.openFoodFactsReference,
+          }
+        : { product: variant.product },
+    );
     anchoredProductIds.add(variant.product.id);
   }
   return result;
 }
 
+function openFoodFactsCanonicalProvenance(
+  structuredCandidate: OpenFoodFactsReferenceCandidate | undefined,
+  imageCandidate: OpenFoodFactsReferenceCandidate | undefined,
+): Pick<Extract<CanonicalCatalogDecision, { type: "verify" }>["provenance"], "openFoodFacts"> | Record<never, never> {
+  const structuredData = structuredCandidate
+    ? {
+        ...structuredCandidate.provenance,
+        ...(structuredCandidate.name ? { name: structuredCandidate.name } : {}),
+        ...(structuredCandidate.brand ? { brand: structuredCandidate.brand } : {}),
+        ...(structuredCandidate.quantity ? { quantity: structuredCandidate.quantity } : {}),
+      }
+    : undefined;
+  const image = imageCandidate?.image
+    ? {
+        ...imageCandidate.provenance,
+        url: imageCandidate.image.url,
+        imageSource: imageCandidate.image.source,
+        imageLicense: imageCandidate.image.license,
+      }
+    : undefined;
+  if (!structuredData && !image) return {};
+  return {
+    openFoodFacts: {
+      ...(structuredData ? { structuredData } : {}),
+      ...(image ? { image } : {}),
+    },
+  };
+}
+
 function publicationRow(
   row: PreparedRow,
   presentations: ReadonlyMap<string, TrustedPresentation>,
-  familyProducts: ReadonlyMap<string, CanonicalProductPresentation>,
+  familyProducts: ReadonlyMap<string, FamilyProductPresentation>,
   products: CatalogProductRecord[],
   existingListings: ReadonlyMap<string, ExistingListingLocation>,
   recurringSnapshot: boolean,
@@ -474,7 +559,8 @@ function publicationRow(
 
   const placement = categoryPlacement(presentation.categoryId)!;
   const productId = presentation.productFamily?.productId ?? randomUUID();
-  const familyProduct = presentation.productFamily ? familyProducts.get(productId) : undefined;
+  const familyProductPresentation = presentation.productFamily ? familyProducts.get(productId) : undefined;
+  const familyProduct = familyProductPresentation?.product;
   const listingId = randomUUID();
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
@@ -523,6 +609,9 @@ function publicationRow(
     const existingFamily = products[existingFamilyIndex]!;
     product = {
       ...existingFamily,
+      ...(existingFamily.images.length === 0 && familyProduct?.images.length
+        ? { images: familyProduct.images }
+        : {}),
       variants: [...existingFamily.variants, listing],
     };
     products[existingFamilyIndex] = product;
@@ -531,10 +620,16 @@ function publicationRow(
       ...(familyProduct ?? {
         id: productId,
         name: productName,
-        images: [],
+        images: presentation.openFoodFactsReference?.image
+          ? [presentation.openFoodFactsReference.image.url]
+          : [],
         categoryId: placement.rootCategoryId,
         ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
-        ...(row.brand ? { brand: row.brand } : {}),
+        ...(row.brand
+          ? { brand: row.brand }
+          : presentation.brand
+            ? { brand: presentation.brand }
+            : {}),
       }),
       etaMins: 0,
       variants: [listing],
@@ -553,6 +648,12 @@ function publicationRow(
       provenance: {
         source: "operator_confirmed_catalog_publication",
         sourceProductIdentity,
+        ...openFoodFactsCanonicalProvenance(
+          presentation.openFoodFactsReference,
+          presentation.productFamily
+            ? familyProductPresentation?.openFoodFactsReference
+            : presentation.openFoodFactsReference,
+        ),
       },
       canonicalVariant: {
         canonicalVariantId: randomUUID(),
@@ -950,6 +1051,9 @@ function reusedCanonicalPublicationRow(
     const existingProduct = products[existingProductIndex]!;
     products[existingProductIndex] = {
       ...canonicalVariant.product,
+      images: canonicalVariant.product.images.length > 0
+        ? canonicalVariant.product.images
+        : existingProduct.images,
       etaMins: 0,
       variants: [...existingProduct.variants, listing],
     };

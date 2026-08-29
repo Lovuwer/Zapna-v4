@@ -74,6 +74,26 @@ export type CanonicalCatalogDecision =
       provenance: Readonly<{
         source: "operator_confirmed_catalog_publication";
         sourceProductIdentity: string;
+        openFoodFacts?: Readonly<{
+          structuredData?: Readonly<{
+            source: "Open Food Facts";
+            sourceRecordId: string;
+            dataLicense: string;
+            attribution: string;
+            name?: string;
+            brand?: string;
+            quantity?: string;
+          }>;
+          image?: Readonly<{
+            source: "Open Food Facts";
+            sourceRecordId: string;
+            dataLicense: string;
+            attribution: string;
+            url: string;
+            imageSource: "Open Food Facts";
+            imageLicense: string;
+          }>;
+        }>;
       }>;
     }>
   | Readonly<{
@@ -168,6 +188,7 @@ export function createCatalogState(): CatalogState {
     outletId: string;
     source: "operator_confirmed_catalog_publication";
     sourceProductIdentity: string;
+    openFoodFacts?: Extract<CanonicalCatalogDecision, { type: "verify" }>["provenance"]["openFoodFacts"];
   }>>();
   return {
     async readScope(storeId, outletId) {
