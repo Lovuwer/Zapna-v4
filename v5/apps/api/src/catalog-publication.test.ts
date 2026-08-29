@@ -7,8 +7,8 @@ import {
   type SourceSkuPreviewBackend,
 } from "./app.js";
 
-const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK"];
-const TARGETS = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity"];
+const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK", "BRAND"];
+const TARGETS = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity", "brand"];
 const PARSE_RUN_ID = "parse-run-publish-1";
 const PARSE_RUN_VERSION = 7;
 const OPERATOR_SCOPE = "/api/v1/stores/store-1/outlets/outlet-1/operator";
@@ -87,6 +87,17 @@ test("ready Source SKUs publish while invalid rows stay unpublished and customer
     assert.doesNotMatch(JSON.stringify(products), /100482|100488|PLU-42/);
     assert.doesNotMatch(JSON.stringify(products), /Broken Cola/);
 
+    const priceAscending = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?sort=price_asc",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(priceAscending.statusCode, 200);
+    assert.deepEqual(
+      priceAscending.json().data.products.map((product: { name: string }) => product.name),
+      ["Store-made Bread", "Coca-Cola 750ml"],
+    );
+
     const detail = await app.inject({
       method: "GET",
       url: `/v1/catalog/products/${encodeURIComponent(cola.id)}`,
@@ -95,6 +106,187 @@ test("ready Source SKUs publish while invalid rows stay unpublished and customer
     assert.equal(detail.statusCode, 200);
     assert.equal(detail.json().data.product.id, cola.id);
     assert.equal(detail.json().data.product.variants[0].id, cola.variants[0].id);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden case 44: customer catalog preserves the imported search/sort/filter contract", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const rows = [
+    ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"],
+    ["100488", "PLU-42", "Store-made Bread", "30", "25", "0", "Premium Bakery"],
+    ["100490", "8901234567892", "Premium Tea", "150", "120", "4", "Mountain Leaf"],
+  ] as const;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const publish = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [
+          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+          { sourceProductIdentity: "100488", categoryId: "grocery-kitchen" },
+          { sourceProductIdentity: "100490", categoryId: "tea-coffee-milk-drinks" },
+        ],
+      }),
+    });
+    assert.equal(publish.statusCode, 201);
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.total, 3);
+    assert.deepEqual(
+      browse.json().data.facets.brands.map((option: { value: string }) => option.value),
+      ["Coca-Cola", "Mountain Leaf", "Premium Bakery"],
+    );
+    assert.deepEqual(
+      browse.json().data.facets.priceCaps.map((option: { value: number }) => option.value),
+      [2500, 4200, 12000],
+    );
+    assert.ok(
+      browse.json().data.facets.priceCaps.every((option: { label: string }) => option.label.includes("₹")),
+    );
+    assert.deepEqual(browse.json().data.browse[0], { value: null, label: "All", count: 3 });
+    assert.deepEqual(
+      browse.json().data.browse.find((option: { value: string | null }) => option.value === "tea-coffee-milk-drinks"),
+      { value: "tea-coffee-milk-drinks", label: "Tea, Coffee and Milk drinks", count: 1 },
+    );
+    assert.equal(
+      browse.json().data.products.find((product: { name: string }) => product.name === "Coca-Cola 750ml")?.brand,
+      "Coca-Cola",
+    );
+
+    const displayNameSearch = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Store-made&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(displayNameSearch.statusCode, 200);
+    assert.deepEqual(
+      displayNameSearch.json().data.products.map((product: { name: string }) => product.name),
+      ["Store-made Bread"],
+    );
+
+    const brandSearch = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Mountain%20Leaf&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(brandSearch.statusCode, 200);
+    assert.deepEqual(
+      brandSearch.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea"],
+    );
+
+    const rootCategory = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?category_id=snacks-drinks",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(rootCategory.statusCode, 200);
+    assert.deepEqual(
+      rootCategory.json().data.products.map((product: { name: string }) => product.name),
+      ["Coca-Cola 750ml", "Premium Tea"],
+    );
+
+    const subcategory = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?category_id=tea-coffee-milk-drinks",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(subcategory.statusCode, 200);
+    assert.deepEqual(
+      subcategory.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea"],
+    );
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?sort=price_desc",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea", "Coca-Cola 750ml", "Store-made Bread"],
+    );
+
+    const discount = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?sort=discount",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(discount.statusCode, 200);
+    assert.deepEqual(
+      discount.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea", "Store-made Bread", "Coca-Cola 750ml"],
+    );
+
+    const brand = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?brand=Mountain%20Leaf",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(brand.statusCode, 200);
+    assert.deepEqual(
+      brand.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea"],
+    );
+
+    const maximumPrice = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?max_price=4200",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(maximumPrice.statusCode, 200);
+    assert.deepEqual(
+      maximumPrice.json().data.products.map((product: { name: string }) => product.name),
+      ["Coca-Cola 750ml", "Store-made Bread"],
+    );
+
+    const inStock = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(inStock.statusCode, 200);
+    assert.deepEqual(
+      inStock.json().data.products.map((product: { name: string }) => product.name),
+      ["Coca-Cola 750ml", "Premium Tea"],
+    );
+
+    const bestseller = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?bestseller=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(bestseller.statusCode, 200);
+    assert.deepEqual(bestseller.json().data.products, []);
+
+    const relevance = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Premium&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(relevance.statusCode, 200);
+    assert.deepEqual(
+      relevance.json().data.products.map((product: { name: string }) => product.name),
+      ["Premium Tea", "Store-made Bread"],
+    );
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -139,6 +331,24 @@ test("publication requests raw staged evidence while keeping customer display no
     assert.equal(browse.statusCode, 200);
     assert.equal(browse.json().data.products[0]?.name, "Coca-Cola 750ml");
     assert.doesNotMatch(JSON.stringify(browse.json()), /COCACOLA PET 750ML/);
+
+    const sourceNameSearch = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=COCACOLA%20PET",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(sourceNameSearch.statusCode, 200);
+    assert.equal(sourceNameSearch.json().data.products[0]?.name, "Coca-Cola 750ml");
+    assert.doesNotMatch(JSON.stringify(sourceNameSearch.json()), /COCACOLA PET 750ML/);
+
+    const barcodeSearch = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=8901234567890",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(barcodeSearch.statusCode, 200);
+    assert.equal(barcodeSearch.json().data.products[0]?.name, "Coca-Cola 750ml");
+    assert.doesNotMatch(JSON.stringify(barcodeSearch.json()), /8901234567890/);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();

@@ -12,7 +12,38 @@ const CATEGORY_PAGE_SIZE = 200;
 const PRODUCT_PAGE_SIZE = 100;
 const MAX_CATALOG_PAGES = 100;
 
-export type ProductSort = 'price_asc' | 'price_desc' | 'discount';
+export type ProductSort = 'relevance' | 'price_asc' | 'price_desc' | 'discount';
+
+export interface CatalogBrowseOption {
+  value: string | null;
+  label: string;
+  count: number;
+}
+
+export interface CatalogBrandFacetOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface CatalogPriceCapOption {
+  value: number;
+  label: string;
+}
+
+export interface CatalogProductPage {
+  products: Product[];
+  total: number;
+  browse: CatalogBrowseOption[];
+  facets: {
+    brands: CatalogBrandFacetOption[];
+    priceCaps: CatalogPriceCapOption[];
+  };
+  page: {
+    has_more: boolean;
+    next_cursor: string | null;
+  };
+}
 
 export class CatalogApiError extends Error {
   override name = 'CatalogApiError';
@@ -39,13 +70,7 @@ type CatalogScopeHeaders = {
 };
 
 interface NativeProductPageResponse {
-  data: {
-    products: Product[];
-    page: {
-      has_more: boolean;
-      next_cursor: string | null;
-    };
-  };
+  data: CatalogProductPage;
 }
 
 interface NativeProductDetailResponse {
@@ -71,6 +96,11 @@ interface NativeProductCatalogClient {
           cursor?: string;
           category_id?: string;
           search?: string;
+          sort?: ProductSort;
+          brand?: string;
+          max_price?: number;
+          bestseller?: boolean;
+          in_stock?: boolean;
         };
       };
     },
@@ -191,7 +221,7 @@ export function hasPriceDrop(product: Product): boolean {
 }
 
 export function sortProducts(products: Product[], sort?: ProductSort): Product[] {
-  if (!sort) return products;
+  if (!sort || sort === 'relevance') return products;
   return [...products].sort((left, right) => {
     if (sort === 'price_asc') {
       return (left.variants[0]?.price ?? 0) - (right.variants[0]?.price ?? 0);
@@ -219,34 +249,59 @@ export function selectCategoryProducts(
 async function listProducts(options: {
   categoryId?: string;
   search?: string;
+  sort?: ProductSort;
+  brand?: string;
+  maxPrice?: number;
+  bestseller?: boolean;
+  inStock?: boolean;
 } = {}): Promise<Product[]> {
-  const scope = currentCatalogScope();
   const rows: Product[] = [];
   let cursor: string | undefined;
   for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
-    const result = await nativeProductCatalogClient().GET('/v1/catalog/products', {
-      params: {
-        header: scopeHeaders(scope),
-        query: {
-          limit: PRODUCT_PAGE_SIZE,
-          ...(cursor ? { cursor } : {}),
-          ...(options.categoryId ? { category_id: options.categoryId } : {}),
-          ...(options.search ? { search: options.search } : {}),
-        },
-      },
-    });
-    if (result.error !== undefined || result.data === undefined) {
-      throw new CatalogApiError('request_failed', result.response.status);
-    }
-    rows.push(...result.data.data.products);
-    if (!result.data.data.page.has_more) {
+    const page = await fetchProductPage({ ...options, cursor });
+    rows.push(...page.products);
+    if (!page.page.has_more) {
       return rows;
     }
-    const nextCursor = result.data.data.page.next_cursor;
-    if (!nextCursor) throw new CatalogApiError('request_failed', result.response.status);
+    const nextCursor = page.page.next_cursor;
+    if (!nextCursor) throw new CatalogApiError('request_failed');
     cursor = nextCursor;
   }
   throw new CatalogApiError('pagination_limit');
+}
+
+async function fetchProductPage(options: {
+  categoryId?: string;
+  search?: string;
+  sort?: ProductSort;
+  brand?: string;
+  maxPrice?: number;
+  bestseller?: boolean;
+  inStock?: boolean;
+  limit?: number;
+  cursor?: string;
+} = {}): Promise<CatalogProductPage> {
+  const scope = currentCatalogScope();
+  const result = await nativeProductCatalogClient().GET('/v1/catalog/products', {
+    params: {
+      header: scopeHeaders(scope),
+      query: {
+        limit: options.limit ?? PRODUCT_PAGE_SIZE,
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+        ...(options.categoryId ? { category_id: options.categoryId } : {}),
+        ...(options.search ? { search: options.search } : {}),
+        ...(options.sort ? { sort: options.sort } : {}),
+        ...(options.brand ? { brand: options.brand } : {}),
+        ...(options.maxPrice !== undefined ? { max_price: options.maxPrice } : {}),
+        ...(options.bestseller !== undefined ? { bestseller: options.bestseller } : {}),
+        ...(options.inStock !== undefined ? { in_stock: options.inStock } : {}),
+      },
+    },
+  });
+  if (result.error !== undefined || result.data === undefined) {
+    throw new CatalogApiError('request_failed', result.response.status);
+  }
+  return result.data.data;
 }
 
 export async function getCategoryProducts(
@@ -254,10 +309,7 @@ export async function getCategoryProducts(
   options?: { subcategoryId?: string; sort?: ProductSort },
 ): Promise<Product[]> {
   const selectedCategory = options?.subcategoryId ?? categoryId;
-  return sortProducts(
-    await listProducts({ categoryId: selectedCategory }),
-    options?.sort,
-  );
+  return listProducts({ categoryId: selectedCategory, sort: options?.sort });
 }
 
 export function getAllProducts(): Promise<Product[]> {
@@ -266,7 +318,46 @@ export function getAllProducts(): Promise<Product[]> {
 
 export function searchProducts(query: string): Promise<Product[]> {
   const search = query.trim();
-  return search ? listProducts({ search }) : Promise.resolve([]);
+  return search ? listProducts({ search, sort: 'relevance' }) : Promise.resolve([]);
+}
+
+export async function searchProductPage(
+  query: string,
+  options: {
+    offset?: number;
+    limit?: number;
+    categoryId?: string | null;
+    sort?: ProductSort;
+    brand?: string | null;
+    maxPrice?: number | null;
+    bestseller?: boolean;
+    inStock?: boolean;
+  } = {},
+): Promise<CatalogProductPage> {
+  const search = query.trim();
+  if (!search) {
+    return {
+      products: [],
+      total: 0,
+      browse: [],
+      facets: { brands: [], priceCaps: [] },
+      page: { has_more: false, next_cursor: null },
+    };
+  }
+  const offset = Math.max(0, options.offset ?? 0);
+  return fetchProductPage({
+    search,
+    limit: Math.max(1, options.limit ?? PRODUCT_PAGE_SIZE),
+    ...(offset > 0 ? { cursor: String(offset) } : {}),
+    ...(options.categoryId ? { categoryId: options.categoryId } : {}),
+    ...(options.sort ? { sort: options.sort } : {}),
+    ...(options.brand ? { brand: options.brand } : {}),
+    ...(options.maxPrice !== null && options.maxPrice !== undefined
+      ? { maxPrice: options.maxPrice }
+      : {}),
+    ...(options.bestseller !== undefined ? { bestseller: options.bestseller } : {}),
+    ...(options.inStock !== undefined ? { inStock: options.inStock } : {}),
+  });
 }
 
 export async function getProduct(id: string): Promise<Product> {
