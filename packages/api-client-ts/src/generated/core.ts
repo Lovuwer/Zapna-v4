@@ -2715,6 +2715,8 @@ export interface components {
             store_id: string;
             /** Format: uuid */
             upload_id: string;
+            source_sheet_name?: string;
+            header_row_number?: number;
         };
         CreateMappingProfileRequest: {
             /**

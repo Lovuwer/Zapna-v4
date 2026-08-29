@@ -21,6 +21,20 @@ import (
 	"golang.org/x/text/transform"
 )
 
+func TestCSVHonorsOperatorSelectedHeaderRow(t *testing.T) {
+	content := []byte("Report title,,\nGenerated,,\nItemDesc,Rate,Bal\nChosen tea,20,2\n")
+	consumer := &recordingParsedRowConsumer{retain: true}
+	result, err := ParseCSV(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, CSVParseOptions{
+		Identity: csvTestIdentity(t), Consumer: consumer, HeaderRowNumber: 3,
+	})
+	if err != nil || result.RowCountStaged != 1 || len(consumer.rows) != 1 {
+		t.Fatalf("result=%#v rows=%#v err=%v", result, consumer.rows, err)
+	}
+	if consumer.rows[0].SourceRow != 4 || consumer.rows[0].RawValues[0] != "Chosen tea" {
+		t.Fatalf("selected row=%#v", consumer.rows[0])
+	}
+}
+
 func TestCSVFixturesParseCleanAndCommonHeaders(t *testing.T) {
 	clean := parseCSVFixture(t, "clean.csv")
 	if clean.RowCountTotal != 2 || clean.RowCountStaged != 2 || clean.RowCountError != 0 || len(clean.Rows) != 2 {

@@ -12,7 +12,8 @@ import type {
   MappingProviderMode,
   PortResult,
   SafeStagedRow,
-  ServerIssuedStepUpProof
+  ServerIssuedStepUpProof,
+  ParseTableSelection
 } from "./import-control-room-port";
 import type {
   ImportControlRoomProblem,
@@ -42,7 +43,7 @@ export type ImportControlRoomAction =
   | "record_row_decision";
 
 export type ImportControlRoomIntent =
-  | Readonly<{ type: "upload"; file: File; importKind: ImportKind }>
+  | Readonly<{ type: "upload"; file: File; importKind: ImportKind; tableSelection: ParseTableSelection }>
   | Readonly<{ type: "refresh" }>
   | Readonly<{ type: "start_parse" }>
   | Readonly<{ type: "start_mapping"; providerMode: MappingProviderMode }>
@@ -117,6 +118,7 @@ export type ControllerResources = {
   importKind?: ImportKind;
   parseRunVersion?: number;
   stockMutationMode?: "apply_stock" | "catalog_only";
+  tableSelection?: ParseTableSelection;
 };
 
 type ExtendedPort = ImportControlRoomPort & {
@@ -214,7 +216,7 @@ export class ImportControlRoomController {
     this.publish(this.model.projection, true, generation);
     try {
       switch (intent.type) {
-        case "upload": return await this.upload(intent.file, intent.importKind);
+        case "upload": return await this.upload(intent.file, intent.importKind, intent.tableSelection);
         case "refresh": return await this.refresh(false);
         case "start_parse": return await this.startParse();
         case "start_mapping": return await this.startMapping(intent.providerMode);
@@ -255,7 +257,7 @@ export class ImportControlRoomController {
     this.publish({ kind: "empty", serverVersion: 0 }, false, generation);
   }
 
-  private async upload(file: File, importKind: ImportKind, generation = this.refreshGeneration) {
+  private async upload(file: File, importKind: ImportKind, tableSelection: ParseTableSelection, generation = this.refreshGeneration) {
     if (!this.uploadReplay || this.uploadReplay.file !== file || this.uploadReplay.importKind !== importKind) {
       const contentSha256 = await sha256(file);
       if (!this.isActive(generation)) return;
@@ -275,6 +277,7 @@ export class ImportControlRoomController {
     if (!result.ok) return this.publish(problemProjection(result), false, generation);
     this.resources.uploadId = result.data.uploadId;
     this.resources.importKind = importKind;
+    this.resources.tableSelection = tableSelection;
     this.uploadReplay = undefined;
     this.publish(uploadProjection(result.data.uploadId, result.data.state), false, generation);
     if (!this.isActive(generation)) return;
@@ -292,10 +295,11 @@ export class ImportControlRoomController {
   }
 
   private async startParse(generation = this.refreshGeneration) {
-    if (!this.isActive(generation) || !this.resources.uploadId || !this.resources.importKind) return;
+    if (!this.isActive(generation) || !this.resources.uploadId || !this.resources.importKind || !this.resources.tableSelection) return;
     const result = await this.extendedPort.createParseRun({
       uploadId: this.resources.uploadId,
       importKind: this.resources.importKind,
+      tableSelection: this.resources.tableSelection,
       idempotencyKey: newIdempotencyKey(),
       signal: this.signal
     });

@@ -75,7 +75,10 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   };
   adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
   adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
-  adapter.createParseRun = async (input) => parseRunResult(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }));
+  adapter.createParseRun = async (input) => parseRunResult(await api.createParseRun({
+    uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal,
+    sourceSheetName: input.tableSelection.sourceSheetName, headerRowNumber: input.tableSelection.headerRowNumber
+  }));
   adapter.readParseRunSummary = async (input) => parseRunResult(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }));
   adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
   adapter.createMappingRun = async (input) => result(await api.createMappingRun({ parseRunId: input.parseRunId, mode: input.providerMode, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapMappingRun);

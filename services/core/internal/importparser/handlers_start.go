@@ -35,9 +35,16 @@ var (
 )
 
 type ParseRunCreateInput struct {
-	UploadID string `json:"upload_id"`
-	StoreID  string `json:"store_id"`
-	OutletID string `json:"outlet_id"`
+	UploadID        string `json:"upload_id"`
+	StoreID         string `json:"store_id"`
+	OutletID        string `json:"outlet_id"`
+	SourceSheetName string `json:"source_sheet_name,omitempty"`
+	HeaderRowNumber uint64 `json:"header_row_number,omitempty"`
+}
+
+type ParseTableSelection struct {
+	SourceSheetName string `json:"source_sheet_name"`
+	HeaderRowNumber uint64 `json:"header_row_number"`
 }
 
 type ParseRunStartCommand struct {
@@ -82,6 +89,7 @@ type ParseRunJob struct {
 	ParseRunID     string
 	RequestRef     string
 	IdempotencyRef string
+	TableSelection *ParseTableSelection
 }
 
 type ParseRunStartStore interface {
@@ -299,6 +307,7 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 			ParseRunID:     result.ParseRunID,
 			RequestRef:     audit.HashValue("request_id", command.Request.RequestID),
 			IdempotencyRef: audit.SafeIdempotencyReference(completion.Key),
+			TableSelection: parseTableSelection(command.Input, sourceFormat),
 		}
 		if err := tx.EnqueueParseRun(ctx, job); err != nil {
 			transactionErr = err
@@ -360,7 +369,26 @@ func (starter *ParseRunStarter) validate(command ParseRunStartCommand) error {
 			return ErrParseRunRequestValidation
 		}
 	}
+	if (command.Input.SourceSheetName == "") != (command.Input.HeaderRowNumber == 0) {
+		return ErrParseRunRequestValidation
+	}
+	if command.Input.SourceSheetName != "" {
+		if command.Input.SourceSheetName != strings.TrimSpace(command.Input.SourceSheetName) || len(command.Input.SourceSheetName) > 200 || command.Input.HeaderRowNumber > 25 {
+			return ErrParseRunRequestValidation
+		}
+	}
 	return nil
+}
+
+func parseTableSelection(input ParseRunCreateInput, format SourceFormat) *ParseTableSelection {
+	if input.SourceSheetName == "" || input.HeaderRowNumber == 0 {
+		return nil
+	}
+	sheet := input.SourceSheetName
+	if format == SourceFormatCSV {
+		sheet = csvSourceSheet
+	}
+	return &ParseTableSelection{SourceSheetName: sheet, HeaderRowNumber: input.HeaderRowNumber}
 }
 
 type parseRunCreateEnvelope struct {

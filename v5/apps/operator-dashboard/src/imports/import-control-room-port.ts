@@ -271,6 +271,11 @@ export type Page<T> = {
   readonly nextCursor?: string;
 };
 
+export type ParseTableSelection = Readonly<{
+  sourceSheetName: string;
+  headerRowNumber: number;
+}>;
+
 export interface ImportControlRoomPort {
   createUpload(input: IdempotentMutationControl & {
     readonly importKind: ImportKind;
@@ -282,7 +287,7 @@ export interface ImportControlRoomPort {
   }): Promise<PortResult<UploadSummary>>;
   finalizeUpload(input: IdempotentMutationControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
   readUploadMetadata(input: RequestControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
-  createParseRun(input: IdempotentMutationControl & { readonly uploadId: string; readonly importKind: ImportKind }): Promise<PortResult<ParseRunSummary>>;
+  createParseRun(input: IdempotentMutationControl & { readonly uploadId: string; readonly importKind: ImportKind; readonly tableSelection: ParseTableSelection }): Promise<PortResult<ParseRunSummary>>;
   readParseRunSummary(input: RequestControl & { readonly parseRunId: string }): Promise<PortResult<ParseRunSummary>>;
   listParseRows(input: PageRequest & { readonly parseRunId: string }): Promise<PortResult<Page<SafeStagedRow>>>;
   createMappingRun(input: IdempotentMutationControl & {

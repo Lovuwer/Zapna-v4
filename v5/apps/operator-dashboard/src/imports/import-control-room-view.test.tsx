@@ -138,7 +138,7 @@ describe("import control room view", () => {
     expect(intents).toEqual([]);
 
     fireEvent.click(confirmButton);
-    expect(intents).toEqual([{ type: "upload", file, importKind: "fresh_produce_sheet" }]);
+    expect(intents).toEqual([{ type: "upload", file, importKind: "fresh_produce_sheet", tableSelection: { sourceSheetName: "Stock South", headerRowNumber: 1 } }]);
   });
 
   it("renders repair state without revealing raw evidence", () => {

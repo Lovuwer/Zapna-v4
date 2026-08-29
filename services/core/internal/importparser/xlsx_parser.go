@@ -17,10 +17,12 @@ type XLSXInput struct {
 }
 
 type XLSXParseOptions struct {
-	Identity ParserIdentity
-	Limits   ParserLimits
-	Consumer ParsedRowConsumer
-	tempRoot string
+	Identity        ParserIdentity
+	Limits          ParserLimits
+	Consumer        ParsedRowConsumer
+	SourceSheetName string
+	HeaderRowNumber uint64
+	tempRoot        string
 }
 
 type XLSXParseResult struct {
@@ -104,12 +106,19 @@ func parseXLSX(ctx context.Context, input XLSXInput, kind ImportKind, kindAware 
 		return XLSXParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
 	}
 	result.SourceSheets = slices.Clone(sheets)
-	for _, sheet := range sheets {
+	selectedSheets := sheets
+	if options.SourceSheetName != "" {
+		if !slices.Contains(sheets, options.SourceSheetName) {
+			return XLSXParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
+		}
+		selectedSheets = []string{options.SourceSheetName}
+	}
+	for _, sheet := range selectedSheets {
 		visible, err := workbook.GetSheetVisible(sheet)
 		if err != nil || !visible {
 			return XLSXParseResult{}, unsafeXLSXProblem()
 		}
-		if err := parseXLSXSheet(parseContext, workbook, sheet, kind, kindAware, options.Identity, limits, &result, transaction); err != nil {
+		if err := parseXLSXSheet(parseContext, workbook, sheet, kind, kindAware, options.Identity, limits, options.HeaderRowNumber, &result, transaction); err != nil {
 			return XLSXParseResult{}, err
 		}
 	}
@@ -160,7 +169,7 @@ func readBoundedXLSX(ctx context.Context, reader io.ReadSeeker, maxBytes int64) 
 	return output.Bytes(), nil
 }
 
-func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, kind ImportKind, kindAware bool, identity ParserIdentity, limits ParserLimits, result *XLSXParseResult, transaction parsedRowTransaction) (returnErr error) {
+func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, kind ImportKind, kindAware bool, identity ParserIdentity, limits ParserLimits, headerRowNumber uint64, result *XLSXParseResult, transaction parsedRowTransaction) (returnErr error) {
 	rows, err := workbook.Rows(sheet)
 	if err != nil {
 		return unsafeXLSXProblem()
@@ -187,7 +196,13 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 			return newCSVError(CSVErrorCellLimitExceeded, ErrorReasonCellLimitExceeded, uint64(result.RowCountTotal), physicalRow, 1) // #nosec G115 -- row count is non-negative and capped at 50,000
 		}
 		if !headerFound {
-			if recordIsBlank(values) {
+			if headerRowNumber > 0 && uint64(physicalRow) < headerRowNumber {
+				continue
+			}
+			if recordIsBlank(values) || (headerRowNumber > 0 && uint64(physicalRow) != headerRowNumber) {
+				if headerRowNumber > 0 {
+					return newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
+				}
 				continue
 			}
 			if kindAware {
@@ -232,6 +247,9 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 		} else {
 			result.RowCountStaged++
 		}
+	}
+	if !headerFound {
+		return newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
 	}
 	if err := rows.Error(); err != nil {
 		return unsafeXLSXProblem()
