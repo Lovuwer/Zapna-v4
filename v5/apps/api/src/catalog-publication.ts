@@ -70,6 +70,11 @@ type ParsedPublicationRequest = Readonly<{
 
 type PublicationIssue = CatalogPublicationIssue;
 
+type ExistingListingLocation = Readonly<{
+  productIndex: number;
+  variantIndex: number;
+}>;
+
 type PreparedRow = Readonly<{
   sourceRowNumber: number;
   sourceProductIdentity: string | null;
@@ -131,7 +136,11 @@ export function registerCatalogPublicationRoutes(
         if (existingScope.publicationKey === publicationKey) {
           return reply.code(201).send(existingScope.result);
         }
-        return reply.code(409).send(recurringSnapshotUnsupported());
+      } else if (!parsed.enrichmentReviewId && parsed.presentations === null) {
+        return reply.code(400).send({
+          code: "catalog.publication_invalid",
+          title: "Choose reviewed customer presentation before publishing the first store catalog.",
+        });
       }
 
       const profile = getProfile({
@@ -174,11 +183,13 @@ export function registerCatalogPublicationRoutes(
           categoryId: presentation.categoryId,
           displayName: presentation.displayName,
         }));
-      } else {
+      } else if (parsed.presentations) {
         trustedPresentations = parsed.presentations!.map((presentation) => ({
           ...presentation,
           displayName: null,
         }));
+      } else {
+        trustedPresentations = [];
       }
 
       const backend = readDecoratedBackend(app);
@@ -221,12 +232,17 @@ export function registerCatalogPublicationRoutes(
           title: "Catalog persistence is unavailable. The existing catalog was not changed.",
         });
       }
-      const products: CatalogProductRecord[] = [];
+      const products: CatalogProductRecord[] = existingScope
+        ? structuredClone([...existingScope.products])
+        : [];
+      const existingListings = indexExistingListings(products);
       const canonicalDecisions: CanonicalCatalogDecision[] = [];
       const publicationRows = loaded.rows.map((row) => publicationRow(
         row,
         presentations,
         products,
+        existingListings,
+        existingScope !== null,
         canonicalVariants,
         canonicalDecisions,
       ));
@@ -252,6 +268,32 @@ export function registerCatalogPublicationRoutes(
         rows,
       };
 
+      if (existingScope) {
+        try {
+          const persisted = await catalogState.replaceScopeIfCurrent(
+            request.params.storeId,
+            request.params.outletId,
+            existingScope.publicationKey,
+            { publicationKey, products, result },
+          );
+          if (!persisted.replaced) {
+            if (persisted.record.publicationKey === publicationKey) {
+              return reply.code(201).send(persisted.record.result);
+            }
+            return reply.code(409).send({
+              code: "catalog.publication_changed",
+              title: "The store catalog changed while this publication was applying. Refresh the import and try again.",
+            });
+          }
+          return reply.code(201).send(persisted.record.result);
+        } catch {
+          return reply.code(503).send({
+            code: "catalog.persistence_unavailable",
+            title: "Catalog persistence is unavailable. The existing catalog was not changed.",
+          });
+        }
+      }
+
       let persisted: Awaited<ReturnType<CatalogState["publishFirstScope"]>>;
       try {
         persisted = await catalogState.publishFirstScope(
@@ -269,7 +311,10 @@ export function registerCatalogPublicationRoutes(
 
       if (!persisted.created) {
         if (persisted.record.publicationKey !== publicationKey) {
-          return reply.code(409).send(recurringSnapshotUnsupported());
+          return reply.code(409).send({
+            code: "catalog.publication_changed",
+            title: "The store catalog changed while this publication was applying. Refresh the import and try again.",
+          });
         }
         return reply.code(201).send(persisted.record.result);
       }
@@ -283,6 +328,8 @@ function publicationRow(
   row: PreparedRow,
   presentations: ReadonlyMap<string, TrustedPresentation>,
   products: CatalogProductRecord[],
+  existingListings: ReadonlyMap<string, ExistingListingLocation>,
+  recurringSnapshot: boolean,
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
   canonicalDecisions: CanonicalCatalogDecision[],
 ) {
@@ -297,6 +344,23 @@ function publicationRow(
   }
 
   const sourceProductIdentity = row.sourceProductIdentity!;
+  const existing = existingListings.get(sourceProductIdentity);
+  if (existing) return updateKnownPublicationRow(row, products, existing);
+
+  if (recurringSnapshot) {
+    return {
+      sourceRowNumber: row.sourceRowNumber,
+      sourceProductIdentity,
+      status: "unpublished" as const,
+      errors: [{
+        code: "catalog.recurring_new_product_pending",
+        field: "sourceProductIdentity",
+        message: "This Source SKU is new to the store catalog and remains pending without blocking known inventory updates.",
+      }],
+      warnings: row.warnings,
+    };
+  }
+
   const presentation = presentations.get(sourceProductIdentity);
   const gtin = row.barcode ? normalizeTrustworthyGtin(row.barcode) : undefined;
   const persistedCanonicalVariant = gtin ? canonicalVariants.get(gtin) ?? null : null;
@@ -435,6 +499,81 @@ function publicationRow(
     ...(verificationState ? { verificationState } : {}),
     productId,
     listingId,
+    errors: [],
+    warnings: row.warnings,
+  };
+}
+
+function indexExistingListings(
+  products: readonly CatalogProductRecord[],
+): ReadonlyMap<string, ExistingListingLocation> {
+  const index = new Map<string, ExistingListingLocation>();
+  for (const [productIndex, product] of products.entries()) {
+    for (const [variantIndex, variant] of product.variants.entries()) {
+      const identity = variant.source?.sourceProductIdentity;
+      if (!identity) continue;
+      index.set(identity, { productIndex, variantIndex });
+    }
+  }
+  return index;
+}
+
+function updateKnownPublicationRow(
+  row: PreparedRow,
+  products: CatalogProductRecord[],
+  location: ExistingListingLocation,
+) {
+  const product = products[location.productIndex];
+  const listing = product?.variants[location.variantIndex];
+  if (!product || !listing?.source) {
+    throw new Error("known Source SKU lost its persisted Store Listing identity");
+  }
+
+  const sellingPricePaise = row.sellingPricePaise!;
+  const sourceMrpPaise = row.mrpPaise;
+  const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
+  const stockQuantity = row.stockQuantity!;
+  const onlineStockQuantity = row.onlineStockQuantity!;
+  const inStock = onlineStockQuantity > 0;
+  const {
+    displayOriginalPrice: _previousOriginalPrice,
+    displayDiscount: _previousDiscount,
+    ...stableListing
+  } = listing;
+  const variants = [...product.variants];
+  variants[location.variantIndex] = {
+    ...stableListing,
+    price: sellingPricePaise,
+    mrp: customerMrpPaise,
+    displayPrice: formatPaise(sellingPricePaise),
+    ...(sourceMrpPaise !== null && sourceMrpPaise > sellingPricePaise
+      ? {
+          displayOriginalPrice: formatPaise(sourceMrpPaise),
+          displayDiscount: `${Math.round(((sourceMrpPaise - sellingPricePaise) * 100) / sourceMrpPaise)}% OFF`,
+        }
+      : {}),
+    inStock,
+    source: {
+      sourceProductIdentity: row.sourceProductIdentity!,
+      itemCode: row.itemCode,
+      barcode: row.barcode,
+      rawName: row.rawName ?? listing.source.rawName,
+      rawCategory: row.rawCategory,
+      sellingPricePaise,
+      mrpPaise: sourceMrpPaise,
+      stockQuantity,
+      onlineStockQuantity,
+      available: inStock,
+    },
+  };
+  products[location.productIndex] = { ...product, variants };
+
+  return {
+    sourceRowNumber: row.sourceRowNumber,
+    sourceProductIdentity: row.sourceProductIdentity!,
+    status: "published" as const,
+    productId: product.id,
+    listingId: listing.id,
     errors: [],
     warnings: row.warnings,
   };
@@ -1065,9 +1204,13 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
   if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
 
-  const hasReview = typeof input.enrichmentReviewId === "string" && input.enrichmentReviewId.trim().length > 0;
+  if (input.enrichmentReviewId !== undefined &&
+    (typeof input.enrichmentReviewId !== "string" || input.enrichmentReviewId.trim().length === 0)) return null;
+  if (input.presentations !== undefined && !Array.isArray(input.presentations)) return null;
+
+  const hasReview = typeof input.enrichmentReviewId === "string";
   const hasPresentations = Array.isArray(input.presentations);
-  if (hasReview === hasPresentations) return null;
+  if (hasReview && hasPresentations) return null;
 
   if (hasReview) {
     return {
@@ -1079,10 +1222,20 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
     };
   }
 
-  if (!Array.isArray(input.presentations) || input.presentations.length > MAX_ROWS) return null;
+  if (!hasPresentations) {
+    return {
+      mappingProfileId: input.mappingProfileId.trim(),
+      parseRunId: input.parseRunId.trim(),
+      parseRunVersion: input.parseRunVersion,
+      presentations: null,
+      enrichmentReviewId: null,
+    };
+  }
+
+  if (input.presentations!.length > MAX_ROWS) return null;
   const presentations: Presentation[] = [];
   const seen = new Set<string>();
-  for (const value of input.presentations) {
+  for (const value of input.presentations!) {
     if (!isRecord(value)) return null;
     if (Object.keys(value).some((key) => key !== "sourceProductIdentity" && key !== "categoryId")) return null;
     if (typeof value.sourceProductIdentity !== "string" || !value.sourceProductIdentity.trim()) return null;
@@ -1114,6 +1267,17 @@ function exactPublicationKey(input: ParsedPublicationRequest): string {
       .digest("hex");
   }
 
+  if (input.presentations === null) {
+    return createHash("sha256")
+      .update(JSON.stringify({
+        version: "v5-t10",
+        mappingProfileId: input.mappingProfileId,
+        parseRunId: input.parseRunId,
+        parseRunVersion: input.parseRunVersion,
+      }))
+      .digest("hex");
+  }
+
   const presentations = [...input.presentations!].sort((left, right) => {
     if (left.sourceProductIdentity < right.sourceProductIdentity) return -1;
     if (left.sourceProductIdentity > right.sourceProductIdentity) return 1;
@@ -1130,13 +1294,6 @@ function exactPublicationKey(input: ParsedPublicationRequest): string {
       presentations,
     }))
     .digest("hex");
-}
-
-function recurringSnapshotUnsupported(): Readonly<{ code: string; title: string }> {
-  return {
-    code: "catalog.recurring_snapshot_unsupported",
-    title: "A first catalog is already published for this store and outlet. Recurring snapshot updates are handled by later catalog-sync tickets; the existing catalog was not changed.",
-  };
 }
 
 function sourceValue(values: readonly string[], index: number | undefined): string | null {

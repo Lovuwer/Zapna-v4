@@ -821,6 +821,8 @@ test("automatic GTIN reuse fails closed when canonical trust changes before the 
       }
       return durableState.publishFirstScope(storeId, outletId, record, decisions);
     },
+    replaceScopeIfCurrent: (storeId, outletId, expectedPublicationKey, record) =>
+      durableState.replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record),
     close: () => durableState.close(),
   };
   const backend = stagedBackend(new Map([

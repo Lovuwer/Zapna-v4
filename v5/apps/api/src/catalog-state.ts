@@ -128,6 +128,12 @@ export type CatalogState = Readonly<{
     record: CatalogScopeRecord,
     canonicalDecisions?: readonly CanonicalCatalogDecision[],
   ): Promise<Readonly<{ created: boolean; record: CatalogScopeRecord }>>;
+  replaceScopeIfCurrent(
+    storeId: string,
+    outletId: string,
+    expectedPublicationKey: string,
+    record: CatalogScopeRecord,
+  ): Promise<Readonly<{ replaced: boolean; record: CatalogScopeRecord }>>;
   close(): Promise<void>;
 }>;
 
@@ -219,6 +225,17 @@ export function createCatalogState(): CatalogState {
       }
       scopes.set(key, stored);
       return { created: true, record: cloneRecord(stored) };
+    },
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+      const key = scopeKey(storeId, outletId);
+      const current = scopes.get(key);
+      if (!current) throw new Error("catalog scope does not exist");
+      if (current.publicationKey !== expectedPublicationKey) {
+        return { replaced: false, record: cloneRecord(current) };
+      }
+      const stored = cloneRecord(record);
+      scopes.set(key, stored);
+      return { replaced: true, record: cloneRecord(stored) };
     },
     async close() {},
   };
@@ -552,6 +569,79 @@ export function createPostgresCatalogState(
       }
 
       return { created: true, record: cloneRecord(record) };
+    },
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+      const db = await ensureSchema();
+      const replaced = await db.begin(async (tx) => {
+        const updated = await tx<Readonly<{ publication_key: string }>[]>`
+          UPDATE zapna_v5_catalog_publications
+          SET publication_key = ${record.publicationKey},
+              result_json = ${tx.json(record.result)}
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND publication_key = ${expectedPublicationKey}
+          RETURNING publication_key
+        `;
+        if (updated.length === 0) return false;
+
+        for (const [productIndex, product] of record.products.entries()) {
+          const { variants, ...presentation } = product;
+          await tx`
+            INSERT INTO zapna_v5_catalog_products (
+              store_id,
+              outlet_id,
+              product_id,
+              sort_index,
+              presentation_json
+            ) VALUES (
+              ${storeId},
+              ${outletId},
+              ${product.id},
+              ${productIndex},
+              ${tx.json(presentation)}
+            )
+            ON CONFLICT (store_id, outlet_id, product_id) DO UPDATE SET
+              sort_index = EXCLUDED.sort_index,
+              presentation_json = EXCLUDED.presentation_json
+          `;
+
+          for (const [listingIndex, listing] of variants.entries()) {
+            if (!listing.source) {
+              throw new Error("published Store Listing is missing private source identity facts");
+            }
+            await tx`
+              INSERT INTO zapna_v5_store_listings (
+                store_id,
+                outlet_id,
+                listing_id,
+                product_id,
+                sort_index,
+                source_product_identity,
+                listing_json
+              ) VALUES (
+                ${storeId},
+                ${outletId},
+                ${listing.id},
+                ${product.id},
+                ${listingIndex},
+                ${listing.source.sourceProductIdentity},
+                ${tx.json({ ...listing })}
+              )
+              ON CONFLICT (store_id, outlet_id, listing_id) DO UPDATE SET
+                product_id = EXCLUDED.product_id,
+                sort_index = EXCLUDED.sort_index,
+                source_product_identity = EXCLUDED.source_product_identity,
+                listing_json = EXCLUDED.listing_json
+            `;
+          }
+        }
+        return true;
+      });
+      if (replaced) return { replaced: true, record: cloneRecord(record) };
+
+      const current = await readScopeWith(db, storeId, outletId);
+      if (!current) throw new Error("catalog scope does not exist");
+      return { replaced: false, record: cloneRecord(current) };
     },
     async close() {
       if (!sql) return;
