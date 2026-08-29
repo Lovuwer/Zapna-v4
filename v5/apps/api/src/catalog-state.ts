@@ -12,6 +12,7 @@ export type StoreListingSourceFacts = Readonly<{
   stockQuantity: number;
   onlineStockQuantity: number;
   available: boolean;
+  missingFromCompleteSnapshot?: boolean;
 }>;
 
 export interface CatalogVariantRecord {
@@ -116,7 +117,7 @@ export type CatalogPublicationIssue = Readonly<{
 export type CatalogPublicationRowRecord = Readonly<{
   sourceRowNumber: number;
   sourceProductIdentity: string | null;
-  status: "published" | "unpublished";
+  status: "published" | "unpublished" | "not_updated";
   verificationState?: CatalogVerificationState;
   productId?: string;
   listingId?: string;
@@ -129,6 +130,8 @@ export type CatalogPublicationResultRecord = Readonly<{
     total: number;
     published: number;
     unpublished: number;
+    notUpdated?: number;
+    madeUnavailable?: number;
   }>;
   rows: readonly CatalogPublicationRowRecord[];
 }>;
@@ -153,6 +156,7 @@ export type CatalogState = Readonly<{
     outletId: string,
     expectedPublicationKey: string,
     record: CatalogScopeRecord,
+    canonicalDecisions?: readonly CanonicalCatalogDecision[],
   ): Promise<Readonly<{ replaced: boolean; record: CatalogScopeRecord }>>;
   close(): Promise<void>;
 }>;
@@ -190,6 +194,50 @@ export function createCatalogState(): CatalogState {
     sourceProductIdentity: string;
     openFoodFacts?: Extract<CanonicalCatalogDecision, { type: "verify" }>["provenance"]["openFoodFacts"];
   }>>();
+  const nextCanonicalState = (
+    storeId: string,
+    outletId: string,
+    canonicalDecisions: readonly CanonicalCatalogDecision[],
+  ) => {
+    const nextCanonicalVariants = new Map(canonicalVariants);
+    const nextCanonicalProvenance = new Map(canonicalProvenance);
+    for (const decision of orderedCanonicalDecisions(canonicalDecisions)) {
+      if (decision.type === "verify") {
+        if (nextCanonicalVariants.has(decision.canonicalVariant.gtin)) {
+          throw new Error("canonical GTIN changed while publishing; retry against the winning canonical record");
+        }
+        nextCanonicalVariants.set(decision.canonicalVariant.gtin, structuredClone(decision.canonicalVariant));
+        nextCanonicalProvenance.set(decision.canonicalVariant.gtin, {
+          storeId,
+          outletId,
+          ...decision.provenance,
+        });
+        continue;
+      }
+      const current = nextCanonicalVariants.get(decision.gtin);
+      if (
+        !current ||
+        current.canonicalVariantId !== decision.canonicalVariantId ||
+        current.verificationState !== "Verified"
+      ) {
+        throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+      }
+      if (decision.type === "quarantine") {
+        nextCanonicalVariants.set(decision.gtin, { ...current, verificationState: "Quarantined" });
+      }
+    }
+    return { nextCanonicalVariants, nextCanonicalProvenance };
+  };
+  const commitCanonicalState = (next: ReturnType<typeof nextCanonicalState>) => {
+    canonicalVariants.clear();
+    for (const [gtin, canonicalVariant] of next.nextCanonicalVariants) {
+      canonicalVariants.set(gtin, canonicalVariant);
+    }
+    canonicalProvenance.clear();
+    for (const [gtin, provenance] of next.nextCanonicalProvenance) {
+      canonicalProvenance.set(gtin, provenance);
+    }
+  };
   return {
     async readScope(storeId, outletId) {
       const record = scopes.get(scopeKey(storeId, outletId));
@@ -209,52 +257,21 @@ export function createCatalogState(): CatalogState {
       if (existing) return { created: false, record: cloneRecord(existing) };
 
       const stored = cloneRecord(record);
-      const nextCanonicalVariants = new Map(canonicalVariants);
-      const nextCanonicalProvenance = new Map(canonicalProvenance);
-      for (const decision of orderedCanonicalDecisions(canonicalDecisions)) {
-        if (decision.type === "verify") {
-          if (nextCanonicalVariants.has(decision.canonicalVariant.gtin)) {
-            throw new Error("canonical GTIN changed while publishing; retry against the winning canonical record");
-          }
-          nextCanonicalVariants.set(decision.canonicalVariant.gtin, structuredClone(decision.canonicalVariant));
-          nextCanonicalProvenance.set(decision.canonicalVariant.gtin, {
-              storeId,
-              outletId,
-              ...decision.provenance,
-          });
-          continue;
-        }
-        const current = nextCanonicalVariants.get(decision.gtin);
-        if (
-          !current ||
-          current.canonicalVariantId !== decision.canonicalVariantId ||
-          current.verificationState !== "Verified"
-        ) {
-          throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
-        }
-        if (decision.type === "quarantine") {
-          nextCanonicalVariants.set(decision.gtin, { ...current, verificationState: "Quarantined" });
-        }
-      }
-      canonicalVariants.clear();
-      for (const [gtin, canonicalVariant] of nextCanonicalVariants) {
-        canonicalVariants.set(gtin, canonicalVariant);
-      }
-      canonicalProvenance.clear();
-      for (const [gtin, provenance] of nextCanonicalProvenance) {
-        canonicalProvenance.set(gtin, provenance);
-      }
+      const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
+      commitCanonicalState(next);
       scopes.set(key, stored);
       return { created: true, record: cloneRecord(stored) };
     },
-    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
       const key = scopeKey(storeId, outletId);
       const current = scopes.get(key);
       if (!current) throw new Error("catalog scope does not exist");
       if (current.publicationKey !== expectedPublicationKey) {
         return { replaced: false, record: cloneRecord(current) };
       }
+      const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       const stored = cloneRecord(record);
+      commitCanonicalState(next);
       scopes.set(key, stored);
       return { replaced: true, record: cloneRecord(stored) };
     },
@@ -593,7 +610,7 @@ export function createPostgresCatalogState(
 
       return { created: true, record: cloneRecord(record) };
     },
-    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
       const db = await ensureSchema();
       const replaced = await db.begin(async (tx) => {
         const updated = await tx<Readonly<{ publication_key: string }>[]>`
@@ -606,6 +623,60 @@ export function createPostgresCatalogState(
           RETURNING publication_key
         `;
         if (updated.length === 0) return false;
+
+        for (const decision of orderedCanonicalDecisions(canonicalDecisions)) {
+          if (decision.type === "verify") {
+            const canonicalVariant = decision.canonicalVariant;
+            const insertedCanonical = await tx<Readonly<{ normalized_gtin: string }>[]>`
+              INSERT INTO zapna_v5_canonical_variants (
+                normalized_gtin,
+                canonical_variant_id,
+                verification_state,
+                public_product_json,
+                public_variant_json,
+                private_provenance_json
+              ) VALUES (
+                ${canonicalVariant.gtin},
+                ${canonicalVariant.canonicalVariantId},
+                ${canonicalVariant.verificationState},
+                ${tx.json(canonicalVariant.product)},
+                ${tx.json(canonicalVariant.variant)},
+                ${tx.json({ storeId, outletId, ...decision.provenance })}
+              )
+              ON CONFLICT (normalized_gtin) DO NOTHING
+              RETURNING normalized_gtin
+            `;
+            if (insertedCanonical.length === 0) {
+              throw new Error("canonical GTIN changed while publishing; retry against the winning canonical record");
+            }
+            continue;
+          }
+          const locked = await tx<CanonicalVariantRow[]>`
+            SELECT
+              canonical_variant_id,
+              normalized_gtin,
+              verification_state,
+              public_product_json,
+              public_variant_json
+            FROM zapna_v5_canonical_variants
+            WHERE normalized_gtin = ${decision.gtin}
+            FOR UPDATE
+          `;
+          const current = locked[0];
+          if (
+            !current ||
+            current.canonical_variant_id !== decision.canonicalVariantId ||
+            current.verification_state !== "Verified"
+          ) {
+            throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+          }
+          if (decision.type === "reuse") continue;
+          await tx`
+            UPDATE zapna_v5_canonical_variants
+            SET verification_state = 'Quarantined'
+            WHERE normalized_gtin = ${decision.gtin}
+          `;
+        }
 
         for (const [productIndex, product] of record.products.entries()) {
           const { variants, ...presentation } = product;

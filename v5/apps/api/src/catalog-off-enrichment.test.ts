@@ -813,7 +813,10 @@ test("validated OFF images fill an image-less Verified family but never replace 
   }
 });
 
-function stagedBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBackend {
+function stagedBackend(
+  rows: readonly (readonly string[])[],
+  sourceColumns: readonly string[] = HEADERS,
+): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId }) => ({
       ok: true,
@@ -828,6 +831,7 @@ function stagedBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBa
           items: rows.map((values, index) => ({
             stagedRowId: `${storeId}-row-${index + 1}`,
             sourceSheetName: "Stock",
+            sourceColumns,
             rowNumber: index + 2,
             rowHash: `${storeId}-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(values.map((value, column) => [`column:${column + 1}`, value])),

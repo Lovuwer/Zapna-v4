@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
-import type { HumanConfirmedMappingProfile } from "./mapping-profile-review";
+import type { HumanConfirmedMappingProfile, MappingProfileProposal } from "./mapping-profile-review";
 import type { SourceSkuPreviewResponse } from "./source-sku-preview";
 
 afterEach(cleanup);
@@ -44,6 +44,27 @@ const profile: HumanConfirmedMappingProfile = {
     { sourceHeader: "SELLINGPRICE", targetField: "selling_price_paise", ignored: false },
     { sourceHeader: "STOCK", targetField: "stock_quantity", ignored: false }
   ]
+};
+
+const freshProposal: MappingProfileProposal = {
+  proposalId: "proposal-fresh",
+  mappingRows: [{
+    sourceHeader: "ITEMCODE",
+    examples: ["100482"],
+    valueShape: "text",
+    suggestedField: "item_code",
+    providerSuggestedField: "item_code",
+    explanation: "Stable item code.",
+    providerExplanation: "Stable item code.",
+    needsReview: false,
+    canIgnore: true,
+  }],
+  sourceProductIdentity: {
+    recommendedSourceHeader: "ITEMCODE",
+    recommendation: "Recommended: Item Code",
+    explanation: "Stable source identity.",
+    example: "100482",
+  },
 };
 
 const preview: SourceSkuPreviewResponse = {
@@ -102,5 +123,57 @@ describe("validated Source SKU preview", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(onPreview).toHaveBeenCalledWith("offset:100");
+  });
+
+  it("returns a drifted trusted profile to the AI-assisted mapping review flow", () => {
+    const onReview = vi.fn();
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={() => {}}
+      mappingProfileReview={{ state: { confirmed: profile }, onSample: () => {}, onReview, onConfirm: () => {} }}
+      sourceSkuPreview={{
+        enabled: true,
+        state: {
+          problem: {
+            code: "mapping.profile_drift_requires_review",
+            title: "The inventory shape changed. Review the mapping again.",
+            retryable: false,
+            mappingReviewRequired: true,
+          },
+        },
+        onPreview: () => {},
+      }}
+    />);
+
+    expect(screen.getByText(/inventory shape changed/i)).toBeTruthy();
+    const review = screen.getByRole("button", { name: /review mapping with ai/i });
+    expect(review).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /understand what sample data will be sent/i }));
+    expect(review).toBeEnabled();
+    fireEvent.click(review);
+    expect(onReview).toHaveBeenCalledWith(true);
+  });
+
+  it("shows a fresh mapping proposal even while the old preview drift problem is still present", () => {
+    render(<ImportControlRoomView
+      model={model}
+      onIntent={() => {}}
+      mappingProfileReview={{ state: { proposal: freshProposal }, onSample: () => {}, onReview: () => {}, onConfirm: () => {} }}
+      sourceSkuPreview={{
+        enabled: true,
+        state: {
+          problem: {
+            code: "mapping.profile_drift_requires_review",
+            title: "The inventory shape changed. Review the mapping again.",
+            retryable: false,
+            mappingReviewRequired: true,
+          },
+        },
+        onPreview: () => {},
+      }}
+    />);
+
+    expect(screen.getByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /review the sample-data disclosure/i })).toBeNull();
   });
 });

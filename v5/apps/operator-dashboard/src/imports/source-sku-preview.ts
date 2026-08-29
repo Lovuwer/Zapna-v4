@@ -52,6 +52,7 @@ export type SourceSkuPreviewProblem = Readonly<{
   code: string;
   title: string;
   retryable: boolean;
+  mappingReviewRequired?: true;
 }>;
 
 export type SourceSkuPreviewViewState = Readonly<{
@@ -270,7 +271,15 @@ function nonNegativeInteger(value: unknown): value is number {
 
 function problem(payload: unknown, status: number): SourceSkuPreviewResult<never> {
   if (isRecord(payload) && typeof payload.code === "string" && typeof payload.title === "string") {
-    return { ok: false, problem: { code: payload.code, title: payload.title, retryable: status >= 500 } };
+    return {
+      ok: false,
+      problem: {
+        code: payload.code,
+        title: payload.title,
+        retryable: status >= 500,
+        ...(payload.mappingReviewRequired === true ? { mappingReviewRequired: true as const } : {}),
+      },
+    };
   }
   return { ok: false, problem: { code: "system.dependency_unready", title: "The Source SKU preview request failed.", retryable: status >= 500 } };
 }

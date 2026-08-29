@@ -20,11 +20,19 @@ import type {
   SourceSkuPreviewParseRunSummary,
   SourceSkuPreviewStagedRow,
 } from "./source-sku-preview.js";
+import {
+  bindCurrentSourceColumns,
+  hasStrongCommerceTypeDrift,
+  hasStrongIdentityDrift,
+  inferredSourceHeaderRowNumber,
+  sameSourceColumns,
+} from "./source-column-shape.js";
 
 export type CatalogPublicationMappingProfile = Readonly<{
   mappingProfileId: string;
   sourceShape: Readonly<{
     sheetName: string;
+    headerRowNumber: number;
     headers: readonly string[];
   }>;
   sourceProductIdentity: Readonly<{
@@ -49,6 +57,8 @@ type PublicationRequest = Readonly<{
   parseRunVersion?: unknown;
   presentations?: unknown;
   enrichmentReviewId?: unknown;
+  disappearanceConfirmationToken?: unknown;
+  massDisappearanceConfirmationToken?: unknown;
 }>;
 
 type Presentation = Readonly<{
@@ -81,6 +91,8 @@ type ParsedPublicationRequest = Readonly<{
   parseRunVersion: number;
   presentations: readonly Presentation[] | null;
   enrichmentReviewId: string | null;
+  disappearanceConfirmationToken: string | null;
+  massDisappearanceConfirmationToken: string | null;
 }>;
 
 type PublicationIssue = CatalogPublicationIssue;
@@ -232,7 +244,42 @@ export function registerCatalogPublicationRoutes(
         return reply.code(loaded.problem.statusCode).send({
           code: loaded.problem.code,
           title: loaded.problem.title,
+          ...(loaded.problem.code === "mapping.profile_drift_requires_review"
+            ? { mappingReviewRequired: true }
+            : {}),
         });
+      }
+
+      const products: CatalogProductRecord[] = existingScope
+        ? structuredClone([...existingScope.products])
+        : [];
+      const existingListings = indexExistingListings(products);
+      const disappearance = existingScope
+        ? recurringDisappearancePlan(existingScope.publicationKey, parsed, loaded.rows, products, existingListings)
+        : null;
+      if (disappearance) {
+        const ordinaryConfirmed = parsed.disappearanceConfirmationToken === disappearance.confirmationToken;
+        const massConfirmed = !disappearance.suspiciousMassDisappearance ||
+          parsed.massDisappearanceConfirmationToken === disappearance.massDisappearanceConfirmationToken;
+        if (!ordinaryConfirmed || !massConfirmed) {
+          return reply.code(409).send({
+            code: disappearance.suspiciousMassDisappearance
+              ? "catalog.recurring_mass_disappearance_confirmation_required"
+              : "catalog.recurring_disappearance_confirmation_required",
+            title: disappearance.suspiciousMassDisappearance
+              ? "This complete snapshot would make most existing listings unavailable. Review the mass disappearance before applying it."
+              : "Review the listings missing from this complete snapshot before making them unavailable.",
+            disappearance: {
+              count: disappearance.items.length,
+              consequence: "Confirming this complete snapshot will make these Store Listings unavailable while preserving their catalog identity and history.",
+              suspiciousMassDisappearance: disappearance.suspiciousMassDisappearance,
+              confirmationToken: disappearance.confirmationToken,
+              ...(disappearance.massDisappearanceConfirmationToken
+                ? { massDisappearanceConfirmationToken: disappearance.massDisappearanceConfirmationToken }
+                : {}),
+            },
+          });
+        }
       }
 
       const presentations = new Map(
@@ -253,10 +300,6 @@ export function registerCatalogPublicationRoutes(
           title: "Catalog persistence is unavailable. The existing catalog was not changed.",
         });
       }
-      const products: CatalogProductRecord[] = existingScope
-        ? structuredClone([...existingScope.products])
-        : [];
-      const existingListings = indexExistingListings(products);
       const canonicalDecisions: CanonicalCatalogDecision[] = [];
       const familyProducts = familyProductPresentations(loaded.rows, presentations, canonicalVariants);
       const publicationRows = loaded.rows.map((row) => publicationRow(
@@ -282,11 +325,16 @@ export function registerCatalogPublicationRoutes(
           ? { ...row, verificationState: "Quarantined" as const }
           : row;
       });
+      if (disappearance) markMissingListingsUnavailable(products, disappearance.items);
       const result: CatalogPublicationResultRecord = {
         summary: {
           total: rows.length,
           published: rows.filter((row) => row.status === "published").length,
           unpublished: rows.filter((row) => row.status === "unpublished").length,
+          ...(rows.some((row) => row.status === "not_updated")
+            ? { notUpdated: rows.filter((row) => row.status === "not_updated").length }
+            : {}),
+          ...(disappearance ? { madeUnavailable: disappearance.items.length } : {}),
         },
         rows,
       };
@@ -298,6 +346,7 @@ export function registerCatalogPublicationRoutes(
             request.params.outletId,
             existingScope.publicationKey,
             { publicationKey, products, result },
+            canonicalDecisions,
           );
           if (!persisted.replaced) {
             if (persisted.record.publicationKey === publicationKey) {
@@ -476,7 +525,11 @@ function publicationRow(
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
   canonicalDecisions: CanonicalCatalogDecision[],
 ) {
+  const existing = row.sourceProductIdentity
+    ? existingListings.get(row.sourceProductIdentity)
+    : undefined;
   if (row.errors.length > 0) {
+    if (existing) return notUpdatedKnownPublicationRow(row, products, existing);
     return {
       sourceRowNumber: row.sourceRowNumber,
       sourceProductIdentity: row.sourceProductIdentity,
@@ -487,22 +540,7 @@ function publicationRow(
   }
 
   const sourceProductIdentity = row.sourceProductIdentity!;
-  const existing = existingListings.get(sourceProductIdentity);
   if (existing) return updateKnownPublicationRow(row, products, existing);
-
-  if (recurringSnapshot) {
-    return {
-      sourceRowNumber: row.sourceRowNumber,
-      sourceProductIdentity,
-      status: "unpublished" as const,
-      errors: [{
-        code: "catalog.recurring_new_product_pending",
-        field: "sourceProductIdentity",
-        message: "This Source SKU is new to the store catalog and remains pending without blocking known inventory updates.",
-      }],
-      warnings: row.warnings,
-    };
-  }
 
   const presentation = presentations.get(sourceProductIdentity);
   const gtin = row.barcode ? normalizeTrustworthyGtin(row.barcode) : undefined;
@@ -542,6 +580,19 @@ function publicationRow(
       });
     }
     return reusedCanonicalPublicationRow(row, canonicalVariant, products);
+  }
+  if (recurringSnapshot && !presentation) {
+    return {
+      sourceRowNumber: row.sourceRowNumber,
+      sourceProductIdentity,
+      status: "unpublished" as const,
+      errors: [{
+        code: "catalog.recurring_new_product_pending",
+        field: "sourceProductIdentity",
+        message: "This Source SKU is new to the store catalog and remains pending without blocking known inventory updates.",
+      }],
+      warnings: row.warnings,
+    };
   }
   if (!presentation) {
     return {
@@ -684,6 +735,27 @@ function publicationRow(
   };
 }
 
+function notUpdatedKnownPublicationRow(
+  row: PreparedRow,
+  products: readonly CatalogProductRecord[],
+  location: ExistingListingLocation,
+) {
+  const product = products[location.productIndex];
+  const listing = product?.variants[location.variantIndex];
+  if (!product || !listing?.source) {
+    throw new Error("known Source SKU lost its persisted Store Listing identity");
+  }
+  return {
+    sourceRowNumber: row.sourceRowNumber,
+    sourceProductIdentity: row.sourceProductIdentity!,
+    status: "not_updated" as const,
+    productId: product.id,
+    listingId: listing.id,
+    errors: row.errors,
+    warnings: row.warnings,
+  };
+}
+
 function indexExistingListings(
   products: readonly CatalogProductRecord[],
 ): ReadonlyMap<string, ExistingListingLocation> {
@@ -696,6 +768,92 @@ function indexExistingListings(
     }
   }
   return index;
+}
+
+type DisappearanceItem = Readonly<{
+  sourceProductIdentity: string;
+  location: ExistingListingLocation;
+}>;
+
+type RecurringDisappearancePlan = Readonly<{
+  items: readonly DisappearanceItem[];
+  suspiciousMassDisappearance: boolean;
+  confirmationToken: string;
+  massDisappearanceConfirmationToken: string | null;
+}>;
+
+function recurringDisappearancePlan(
+  currentPublicationKey: string,
+  parsed: ParsedPublicationRequest,
+  rows: readonly PreparedRow[],
+  products: readonly CatalogProductRecord[],
+  existingListings: ReadonlyMap<string, ExistingListingLocation>,
+): RecurringDisappearancePlan | null {
+  const present = new Set(
+    rows
+      .map((row) => row.sourceProductIdentity)
+      .filter((identity): identity is string => identity !== null),
+  );
+  const items: DisappearanceItem[] = [];
+  let eligibleExistingCount = 0;
+  for (const [sourceProductIdentity, location] of existingListings) {
+    const listing = products[location.productIndex]?.variants[location.variantIndex];
+    if (!listing?.source || listing.source.missingFromCompleteSnapshot === true) continue;
+    eligibleExistingCount += 1;
+    if (present.has(sourceProductIdentity)) continue;
+    items.push({ sourceProductIdentity, location });
+  }
+  if (items.length === 0) return null;
+
+  items.sort((left, right) => left.sourceProductIdentity.localeCompare(right.sourceProductIdentity));
+  const remainingExistingCount = eligibleExistingCount - items.length;
+  const suspiciousMassDisappearance = items.length >= 2 && items.length > remainingExistingCount;
+  const confirmationToken = createHash("sha256")
+    .update(JSON.stringify({
+      version: "v5-t11-disappearance",
+      currentPublicationKey,
+      mappingProfileId: parsed.mappingProfileId,
+      parseRunId: parsed.parseRunId,
+      parseRunVersion: parsed.parseRunVersion,
+      missingSourceProductIdentities: items.map((item) => item.sourceProductIdentity),
+    }))
+    .digest("hex");
+  const massDisappearanceConfirmationToken = suspiciousMassDisappearance
+    ? createHash("sha256")
+        .update(`v5-t11-mass-disappearance:${confirmationToken}`)
+        .digest("hex")
+    : null;
+  return {
+    items,
+    suspiciousMassDisappearance,
+    confirmationToken,
+    massDisappearanceConfirmationToken,
+  };
+}
+
+function markMissingListingsUnavailable(
+  products: CatalogProductRecord[],
+  items: readonly DisappearanceItem[],
+): void {
+  for (const item of items) {
+    const product = products[item.location.productIndex];
+    const listing = product?.variants[item.location.variantIndex];
+    if (!product || !listing?.source) {
+      throw new Error("disappeared Source SKU lost its persisted Store Listing identity");
+    }
+    const variants = [...product.variants];
+    variants[item.location.variantIndex] = {
+      ...listing,
+      inStock: false,
+      source: {
+        ...listing.source,
+        onlineStockQuantity: 0,
+        available: false,
+        missingFromCompleteSnapshot: true,
+      },
+    };
+    products[item.location.productIndex] = { ...product, variants };
+  }
 }
 
 function updateKnownPublicationRow(
@@ -1114,17 +1272,33 @@ async function loadValidatedRows(
   if (!stagedResult.ok) return stagedResult;
 
   const selected = stagedResult.rows.filter((row) => row.sourceSheetName === profile.sourceShape.sheetName);
-  if (selected.length === 0) {
-    return failure(409, "source_sku.source_shape_mismatch", "The staged inventory does not contain rows for the confirmed source sheet.");
+  if (selected.length === 0) return mappingDriftFailure();
+  if (inferredSourceHeaderRowNumber(selected) !== profile.sourceShape.headerRowNumber) {
+    return mappingDriftFailure();
   }
 
-  const columnCount = profile.sourceShape.headers.length;
+  const currentSourceColumns = selected[0]!.sourceColumns;
+  if (selected.some((row) => !sameSourceColumns(row.sourceColumns, currentSourceColumns))) {
+    return mappingDriftFailure();
+  }
+  const binding = bindCurrentSourceColumns(
+    profile.sourceShape.headers,
+    relevantSourceHeaders(profile),
+    currentSourceColumns,
+  );
+  if (!binding.ok) return mappingDriftFailure();
+
   const inputRows = selected.map((row) => {
     const values: string[] = [];
     const rawValues: string[] = [];
-    for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
-      values.push(row.normalizedValues[`column:${columnIndex}`] ?? "");
-      rawValues.push(row.rawValues![`column:${columnIndex}`] ?? "");
+    for (const currentColumnIndex of binding.profileColumnIndexes) {
+      if (currentColumnIndex < 0) {
+        values.push("");
+        rawValues.push("");
+        continue;
+      }
+      values.push(row.normalizedValues[`column:${currentColumnIndex + 1}`] ?? "");
+      rawValues.push(row.rawValues![`column:${currentColumnIndex + 1}`] ?? "");
     }
     return {
       sourceRowNumber: row.rowNumber,
@@ -1133,6 +1307,10 @@ async function loadValidatedRows(
       issueCodes: row.issueCodes,
     };
   });
+
+  if (hasStrongCommerceTypeDrift(profile, inputRows) || hasStrongIdentityDrift(profile, inputRows)) {
+    return mappingDriftFailure();
+  }
 
   const columns = columnIndexes(profile);
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
@@ -1372,6 +1550,7 @@ function validSummary(summary: SourceSkuPreviewParseRunSummary, parseRunId: stri
 function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
   return typeof row.stagedRowId === "string" && row.stagedRowId.length > 0 &&
     typeof row.sourceSheetName === "string" && row.sourceSheetName.trim().length > 0 &&
+    Array.isArray(row.sourceColumns) && row.sourceColumns.every((column) => typeof column === "string") &&
     Number.isSafeInteger(row.rowNumber) && row.rowNumber >= 1 &&
     typeof row.rowHash === "string" && row.rowHash.length > 0 &&
     isRecord(row.normalizedValues) &&
@@ -1383,6 +1562,15 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
     row.issueCodes.every((code) => typeof code === "string" && code.trim().length > 0);
 }
 
+function relevantSourceHeaders(profile: CatalogPublicationMappingProfile): readonly string[] {
+  return [...new Set([
+    profile.sourceProductIdentity.sourceHeader,
+    ...profile.mappings
+      .filter((mapping) => !mapping.ignored && mapping.targetField !== null)
+      .map((mapping) => mapping.sourceHeader),
+  ])];
+}
+
 function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRequest | null {
   if (typeof input?.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
@@ -1391,6 +1579,17 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   if (input.enrichmentReviewId !== undefined &&
     (typeof input.enrichmentReviewId !== "string" || input.enrichmentReviewId.trim().length === 0)) return null;
   if (input.presentations !== undefined && !Array.isArray(input.presentations)) return null;
+  if (input.disappearanceConfirmationToken !== undefined &&
+    (typeof input.disappearanceConfirmationToken !== "string" || input.disappearanceConfirmationToken.trim().length === 0)) return null;
+  if (input.massDisappearanceConfirmationToken !== undefined &&
+    (typeof input.massDisappearanceConfirmationToken !== "string" || input.massDisappearanceConfirmationToken.trim().length === 0)) return null;
+
+  const disappearanceConfirmationToken = typeof input.disappearanceConfirmationToken === "string"
+    ? input.disappearanceConfirmationToken.trim()
+    : null;
+  const massDisappearanceConfirmationToken = typeof input.massDisappearanceConfirmationToken === "string"
+    ? input.massDisappearanceConfirmationToken.trim()
+    : null;
 
   const hasReview = typeof input.enrichmentReviewId === "string";
   const hasPresentations = Array.isArray(input.presentations);
@@ -1403,6 +1602,8 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
       parseRunVersion: input.parseRunVersion,
       presentations: null,
       enrichmentReviewId: (input.enrichmentReviewId as string).trim(),
+      disappearanceConfirmationToken,
+      massDisappearanceConfirmationToken,
     };
   }
 
@@ -1413,6 +1614,8 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
       parseRunVersion: input.parseRunVersion,
       presentations: null,
       enrichmentReviewId: null,
+      disappearanceConfirmationToken,
+      massDisappearanceConfirmationToken,
     };
   }
 
@@ -1435,6 +1638,8 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
     parseRunVersion: input.parseRunVersion,
     presentations,
     enrichmentReviewId: null,
+    disappearanceConfirmationToken,
+    massDisappearanceConfirmationToken,
   };
 }
 
@@ -1599,6 +1804,17 @@ function incompatibleContract(): Readonly<{ ok: false; problem: SourceSkuPreview
       statusCode: 503,
       code: "contract.incompatible",
       title: "The staged inventory service returned an incompatible parse projection.",
+    },
+  };
+}
+
+function mappingDriftFailure(): Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }> {
+  return {
+    ok: false,
+    problem: {
+      statusCode: 409,
+      code: "mapping.profile_drift_requires_review",
+      title: "The inventory export shape materially changed. Create and human-confirm a fresh Mapping Profile before applying this snapshot.",
     },
   };
 }

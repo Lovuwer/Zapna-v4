@@ -550,6 +550,94 @@ test("golden 24 and 32 reuse the confirmed profile to update known Store Listing
   }
 });
 
+test("golden 25 and 45 keep a malformed-present known row Not updated while valid recurring rows continue", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+        ["100483", "8901234567891", "Pepsi 1L", "80.00", "72.00", "9"],
+      ],
+    }],
+    ["parse-run-malformed-present", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "4oops", "N/A"],
+        ["100483", "8901234567891", "Pepsi 1L", "80.00", "70.00", "3"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [
+          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+          { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
+        ],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+    const colaListingId = first.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
+    ).listingId;
+
+    const recurring = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-malformed-present",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(recurring.statusCode, 201);
+    assert.deepEqual(recurring.json().summary, {
+      total: 2,
+      published: 1,
+      unpublished: 0,
+      notUpdated: 1,
+    });
+    const notUpdated = recurring.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
+    );
+    assert.equal(notUpdated.status, "not_updated");
+    assert.equal(notUpdated.listingId, colaListingId);
+    assert.ok(notUpdated.errors.some((issue: { field: string }) => issue.field === "sellingPrice"));
+    assert.ok(notUpdated.errors.some((issue: { field: string }) => issue.field === "stock"));
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    const cola = browse.json().data.products.find((product: { name: string }) => product.name === "Coca-Cola 750ml");
+    const pepsi = browse.json().data.products.find((product: { name: string }) => product.name === "Pepsi 1L");
+    assert.equal(cola.variants[0].price, 4200);
+    assert.equal(cola.variants[0].inStock, true);
+    assert.equal(pepsi.variants[0].price, 7000);
+    assert.equal(pepsi.variants[0].inStock, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("golden 33 keeps unknown new rows pending without blocking known recurring updates", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
@@ -626,6 +714,845 @@ test("golden 33 keeps unknown new rows pending without blocking known recurring 
     assert.equal(browse.json().data.products[0].id, firstPublishedRow.productId);
     assert.equal(browse.json().data.products[0].variants[0].price, 4300);
     assert.equal(browse.json().data.products[0].variants[0].mrp, 4700);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 26 immediately reuses Verified canonical metadata for a new recurring Source SKU", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-run-known-gtin-new-sku", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "41.00", "10"],
+        ["100499", "8901234567890", "COCACOLA PET 750ML", "45.00", "40.00", "6"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const enrichmentReviewId = await createAcceptedEnrichmentReview(
+      app,
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: PARSE_RUN_VERSION,
+        enrichmentReviewId,
+      },
+    });
+    assert.equal(first.statusCode, 201);
+    const canonicalProductId = first.json().rows[0].productId;
+    const originalListingId = first.json().rows[0].listingId;
+    assert.equal(first.json().rows[0].verificationState, "Verified");
+
+    globalThis.fetch = async () => {
+      throw new Error("Gemini must not be needed for a new row with a Verified GTIN");
+    };
+    const recurring = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-known-gtin-new-sku",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(recurring.statusCode, 201);
+    assert.deepEqual(recurring.json().summary, { total: 2, published: 2, unpublished: 0 });
+    const reused = recurring.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100499",
+    );
+    assert.equal(reused.status, "published");
+    assert.equal(reused.verificationState, "Verified");
+    assert.equal(reused.productId, canonicalProductId);
+    assert.notEqual(reused.listingId, originalListingId);
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.products.length, 1);
+    assert.equal(browse.json().data.products[0].id, canonicalProductId);
+    assert.equal(browse.json().data.products[0].name, "Coca-Cola 750ml");
+    assert.equal(browse.json().data.products[0].variants.length, 2);
+    assert.doesNotMatch(JSON.stringify(browse.json()), /100499|COCACOLA PET/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 26 enriches unknown recurring GTINs while no-GTIN rows stay store-local", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-run-new-enrichment", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "41.00", "10"],
+        ["100499", "8901234567999", "New Bottled Drink 750ml", "55.00", "50.00", "6"],
+        ["100500", "PLU-500", "Store-made Lemonade", "35.00", "30.00", "4"],
+      ],
+    }],
+    ["parse-run-reuse-enriched-gtin", {
+      version: PARSE_RUN_VERSION + 2,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "41.00", "9"],
+        ["100499", "8901234567999", "New Bottled Drink 750ml", "55.00", "49.00", "5"],
+        ["100500", "PLU-500", "Store-made Lemonade", "35.00", "30.00", "3"],
+        ["100599", "8901234567999", "NEW BOTTLED DRINK PET 750ML", "55.00", "48.00", "2"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const pending = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-new-enrichment",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(pending.statusCode, 201);
+    assert.deepEqual(pending.json().summary, { total: 3, published: 1, unpublished: 2 });
+    for (const identity of ["100499", "100500"]) {
+      const row = pending.json().rows.find(
+        (candidate: { sourceProductIdentity: string }) => candidate.sourceProductIdentity === identity,
+      );
+      assert.equal(row.status, "unpublished");
+      assert.equal(row.errors[0].code, "catalog.recurring_new_product_pending");
+    }
+
+    const enrichmentReviewId = await createAcceptedEnrichmentReview(
+      app,
+      mappingProfileId,
+      "parse-run-new-enrichment",
+      PARSE_RUN_VERSION + 1,
+    );
+    const enriched = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-new-enrichment",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+        enrichmentReviewId,
+      },
+    });
+    assert.equal(enriched.statusCode, 201);
+    assert.deepEqual(enriched.json().summary, { total: 3, published: 3, unpublished: 0 });
+    const canonical = enriched.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100499",
+    );
+    const storeLocal = enriched.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100500",
+    );
+    assert.equal(canonical.verificationState, "Verified");
+    assert.equal(storeLocal.verificationState, undefined);
+    assert.notEqual(canonical.productId, storeLocal.productId);
+
+    globalThis.fetch = async () => {
+      throw new Error("Verified recurring GTIN enrichment must be reusable without Gemini");
+    };
+    const reused = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-reuse-enriched-gtin",
+        parseRunVersion: PARSE_RUN_VERSION + 2,
+      },
+    });
+    assert.equal(reused.statusCode, 201);
+    const reusedCanonical = reused.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100599",
+    );
+    assert.equal(reusedCanonical.status, "published");
+    assert.equal(reusedCanonical.verificationState, "Verified");
+    assert.equal(reusedCanonical.productId, canonical.productId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 27 and 45 surface a genuinely absent listing before a confirmed complete snapshot makes it unavailable", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+        ["100483", "8901234567891", "Pepsi 1L", "80.00", "72.00", "9"],
+        ["100484", "PLU-42", "Store-made Bread", "30.00", "28.00", "5"],
+      ],
+    }],
+    ["parse-run-one-absent", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "10"],
+        ["100484", "PLU-42", "Store-made Bread", "30.00", "27.00", "3"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [
+          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+          { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
+          { sourceProductIdentity: "100484", categoryId: "grocery-kitchen" },
+        ],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+    const firstRows = first.json().rows;
+    const missingBefore = firstRows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100483",
+    );
+
+    const preview = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-one-absent",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(preview.statusCode, 409);
+    assert.equal(preview.json().code, "catalog.recurring_disappearance_confirmation_required");
+    assert.equal(preview.json().disappearance.count, 1);
+    assert.equal(preview.json().disappearance.suspiciousMassDisappearance, false);
+    assert.match(preview.json().disappearance.consequence, /unavailable/i);
+    assert.equal(typeof preview.json().disappearance.confirmationToken, "string");
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    const unchangedCola = unchanged.json().data.products.find((product: { name: string }) => product.name === "Coca-Cola 750ml");
+    const unchangedPepsi = unchanged.json().data.products.find((product: { name: string }) => product.name === "Pepsi 1L");
+    assert.equal(unchangedCola.variants[0].price, 4200);
+    assert.equal(unchangedPepsi.soldOut, false);
+
+    const confirmed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-one-absent",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+        disappearanceConfirmationToken: preview.json().disappearance.confirmationToken,
+      },
+    });
+    assert.equal(confirmed.statusCode, 201);
+    assert.equal(confirmed.json().summary.madeUnavailable, 1);
+    assert.equal(confirmed.json().rows.some((row: { status: string }) => row.status === "not_updated"), false);
+
+    const applied = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(applied.statusCode, 200);
+    const appliedCola = applied.json().data.products.find((product: { name: string }) => product.name === "Coca-Cola 750ml");
+    const appliedPepsi = applied.json().data.products.find((product: { name: string }) => product.name === "Pepsi 1L");
+    assert.equal(appliedCola.variants[0].price, 4000);
+    assert.equal(appliedPepsi.id, missingBefore.productId);
+    assert.equal(appliedPepsi.variants[0].id, missingBefore.listingId);
+    assert.equal(appliedPepsi.soldOut, true);
+    assert.equal(appliedPepsi.variants[0].inStock, false);
+
+    const exactRetryWithoutToken = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-one-absent",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(exactRetryWithoutToken.statusCode, 201);
+    assert.deepEqual(exactRetryWithoutToken.json(), confirmed.json());
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 28 blocks suspicious mass disappearance until the stronger exact-snapshot confirmation is supplied", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const firstRows = [
+    ["100481", "8901234567889", "Cola A 750ml", "45.00", "42.00", "10"],
+    ["100482", "8901234567890", "Cola B 750ml", "45.00", "42.00", "10"],
+    ["100483", "8901234567891", "Cola C 750ml", "45.00", "42.00", "10"],
+    ["100484", "8901234567892", "Cola D 750ml", "45.00", "42.00", "10"],
+    ["100485", "8901234567893", "Cola E 750ml", "45.00", "42.00", "10"],
+  ] as const;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, { version: PARSE_RUN_VERSION, rows: firstRows }],
+    ["parse-run-mass-disappearance", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [["100481", "8901234567889", "Cola A 750ml", "45.00", "40.00", "8"]],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: firstRows.map((row) => ({
+          sourceProductIdentity: row[0],
+          categoryId: "cold-drinks-juices",
+        })),
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const anomaly = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-mass-disappearance",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(anomaly.statusCode, 409);
+    assert.equal(anomaly.json().code, "catalog.recurring_mass_disappearance_confirmation_required");
+    assert.equal(anomaly.json().disappearance.count, 4);
+    assert.equal(anomaly.json().disappearance.suspiciousMassDisappearance, true);
+    assert.equal(typeof anomaly.json().disappearance.confirmationToken, "string");
+    assert.equal(typeof anomaly.json().disappearance.massDisappearanceConfirmationToken, "string");
+
+    const ordinaryConfirmationOnly = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-mass-disappearance",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+        disappearanceConfirmationToken: anomaly.json().disappearance.confirmationToken,
+      },
+    });
+    assert.equal(ordinaryConfirmationOnly.statusCode, 409);
+    assert.equal(ordinaryConfirmationOnly.json().code, "catalog.recurring_mass_disappearance_confirmation_required");
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    assert.equal(unchanged.json().data.products.length, 5);
+
+    const confirmed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-mass-disappearance",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+        disappearanceConfirmationToken: anomaly.json().disappearance.confirmationToken,
+        massDisappearanceConfirmationToken: anomaly.json().disappearance.massDisappearanceConfirmationToken,
+      },
+    });
+    assert.equal(confirmed.statusCode, 201);
+    assert.equal(confirmed.json().summary.madeUnavailable, 4);
+
+    const applied = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(applied.statusCode, 200);
+    assert.equal(applied.json().data.products.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 30 material mapped-column drift requires a fresh deterministic Gemini and human mapping confirmation", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const driftedHeaders = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "ONHAND", "BRAND"] as const;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+    sourceColumns?: readonly string[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"]],
+    }],
+    ["parse-run-drifted-stock-header", {
+      version: PARSE_RUN_VERSION + 1,
+      sourceColumns: driftedHeaders,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "8", "Coca-Cola"]],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const drifted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-drifted-stock-header",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(drifted.statusCode, 409);
+    assert.equal(drifted.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(drifted.json().mappingReviewRequired, true);
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    assert.equal(unchanged.json().data.products[0].variants[0].price, 4200);
+    assert.equal(unchanged.json().data.products[0].variants[0].source, undefined);
+
+    const proposal = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: driftedHeaders,
+        rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "8", "Coca-Cola"]],
+      },
+    });
+    assert.equal(proposal.statusCode, 201, proposal.body);
+    const onHand = proposal.json().mappingRows.find((row: { sourceHeader: string }) => row.sourceHeader === "ONHAND");
+    assert.equal(onHand.suggestedField, null);
+    assert.equal(onHand.providerSuggestedField, "stock_quantity");
+    assert.equal(onHand.needsReview, true);
+
+    const rejectedWithoutHuman = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/mapping-profiles`,
+      payload: {
+        proposalId: proposal.json().proposalId,
+        humanConfirmed: false,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: driftedHeaders.map((sourceHeader) => ({
+          sourceHeader,
+          targetField: sourceHeader === "ONHAND"
+            ? "stock_quantity"
+            : TARGETS[HEADERS.indexOf(sourceHeader as (typeof HEADERS)[number])],
+        })),
+      },
+    });
+    assert.equal(rejectedWithoutHuman.statusCode, 400);
+    assert.equal(rejectedWithoutHuman.json().code, "mapping.human_confirmation_required");
+
+    const remapped = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/mapping-profiles`,
+      payload: {
+        proposalId: proposal.json().proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: driftedHeaders.map((sourceHeader) => ({
+          sourceHeader,
+          targetField: sourceHeader === "ONHAND"
+            ? "stock_quantity"
+            : TARGETS[HEADERS.indexOf(sourceHeader as (typeof HEADERS)[number])],
+        })),
+      },
+    });
+    assert.equal(remapped.statusCode, 201, remapped.body);
+    assert.notEqual(remapped.json().mappingProfileId, mappingProfileId);
+
+    const applied = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId: remapped.json().mappingProfileId,
+        parseRunId: "parse-run-drifted-stock-header",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(applied.statusCode, 201, applied.body);
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.json().data.products[0].variants[0].price, 4000);
+    assert.equal(browse.json().data.products[0].variants[0].inStock, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("recurring publication rejects the same headers when the authoritative header row changed", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+    firstDataRowNumber?: number;
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"]],
+    }],
+    ["parse-run-header-row-drift", {
+      version: PARSE_RUN_VERSION + 1,
+      firstDataRowNumber: 6,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "8", "Coca-Cola"]],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const drifted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-header-row-drift",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(drifted.statusCode, 409);
+    assert.equal(drifted.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(drifted.json().mappingReviewRequired, true);
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    assert.equal(unchanged.json().data.products[0].variants[0].price, 4200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 31 ignores an added irrelevant column while rebinding mapped columns by current header", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringHeaders = ["ITEMCODE", "COMMENT", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK", "BRAND"] as const;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+    sourceColumns?: readonly string[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"]],
+    }],
+    ["parse-run-extra-irrelevant-column", {
+      version: PARSE_RUN_VERSION + 1,
+      sourceColumns: recurringHeaders,
+      rows: [["100482", "promo-only", "8901234567890", "COCACOLA PET 750ML", "45.00", "40.00", "6", "Coca-Cola"]],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    globalThis.fetch = async () => {
+      throw new Error("an irrelevant added column must not reopen Gemini mapping review");
+    };
+    const recurring = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-extra-irrelevant-column",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(recurring.statusCode, 201, recurring.body);
+    assert.deepEqual(recurring.json().summary, { total: 1, published: 1, unpublished: 0 });
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.products[0].name, "Coca-Cola 750ml");
+    assert.equal(browse.json().data.products[0].variants[0].price, 4000);
+    assert.equal(browse.json().data.products[0].variants[0].mrp, 4500);
+    assert.equal(browse.json().data.products[0].variants[0].inStock, true);
+    assert.doesNotMatch(JSON.stringify(browse.json()), /promo-only|COCACOLA PET/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("material recurring commerce type drift reopens Mapping Profile review instead of treating every row as malformed", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const baselineRows = [
+    ["100481", "8901234567889", "Cola A", "45.00", "42.00", "10", "Brand"],
+    ["100482", "8901234567890", "Cola B", "45.00", "42.00", "10", "Brand"],
+    ["100483", "8901234567891", "Cola C", "45.00", "42.00", "10", "Brand"],
+    ["100484", "8901234567892", "Cola D", "45.00", "42.00", "10", "Brand"],
+  ] as const;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, { version: PARSE_RUN_VERSION, rows: baselineRows }],
+    ["parse-run-stock-type-drift", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100481", "8901234567889", "Cola A", "45.00", "42.00", "plenty", "Brand"],
+        ["100482", "8901234567890", "Cola B", "45.00", "42.00", "none", "Brand"],
+        ["100483", "8901234567891", "Cola C", "45.00", "42.00", "unknown", "Brand"],
+        ["100484", "8901234567892", "Cola D", "45.00", "42.00", "few", "Brand"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: baselineRows.map((row) => ({
+          sourceProductIdentity: row[0],
+          categoryId: "cold-drinks-juices",
+        })),
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const drifted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-stock-type-drift",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(drifted.statusCode, 409);
+    assert.equal(drifted.json().code, "mapping.profile_drift_requires_review");
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    assert.equal(unchanged.json().data.products.length, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("material recurring source-identity drift reopens Mapping Profile review before disappearance logic", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const baselineRows = [
+    ["100481", "8901234567889", "Cola A", "45.00", "42.00", "10", "Brand"],
+    ["100482", "8901234567890", "Cola B", "45.00", "42.00", "10", "Brand"],
+    ["100483", "8901234567891", "Cola C", "45.00", "42.00", "10", "Brand"],
+    ["100484", "8901234567892", "Cola D", "45.00", "42.00", "10", "Brand"],
+  ] as const;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, { version: PARSE_RUN_VERSION, rows: baselineRows }],
+    ["parse-run-identity-drift", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["", "8901234567889", "Cola A", "45.00", "40.00", "8", "Brand"],
+        ["", "8901234567890", "Cola B", "45.00", "40.00", "8", "Brand"],
+        ["", "8901234567891", "Cola C", "45.00", "40.00", "8", "Brand"],
+        ["", "8901234567892", "Cola D", "45.00", "40.00", "8", "Brand"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: baselineRows.map((row) => ({
+          sourceProductIdentity: row[0],
+          categoryId: "cold-drinks-juices",
+        })),
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    const drifted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-identity-drift",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(drifted.statusCode, 409);
+    assert.equal(drifted.json().code, "mapping.profile_drift_requires_review");
+
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(unchanged.statusCode, 200);
+    assert.equal(unchanged.json().data.products.length, 4);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -723,6 +1650,114 @@ test("overlapping recurring snapshots use the catalog publication key as an opti
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
     await app.close();
+  }
+});
+
+test("Postgres recurring replacement persists a newly Verified GTIN for reuse by another store", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const runToken = `${process.pid}-${Date.now()}`;
+  const firstScope = { storeId: `store-pg-recurring-a-${runToken}`, outletId: `outlet-pg-recurring-a-${runToken}` };
+  const secondScope = { storeId: `store-pg-recurring-b-${runToken}`, outletId: `outlet-pg-recurring-b-${runToken}` };
+  const firstOperatorScope = `/api/v1/stores/${firstScope.storeId}/outlets/${firstScope.outletId}/operator`;
+  const secondOperatorScope = `/api/v1/stores/${secondScope.storeId}/outlets/${secondScope.outletId}/operator`;
+  const gtinSeed = Date.now() % 1_000_000_000;
+  const seedGtin = testGtin13(`890${String(gtinSeed).padStart(9, "0")}`);
+  const recurringGtin = testGtin13(`890${String((gtinSeed + 1) % 1_000_000_000).padStart(9, "0")}`);
+  const firstSnapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>([
+    ["parse-pg-recurring-seed", {
+      version: 1,
+      rows: [["pg-seed", seedGtin, "Seed Cola 750ml", "45.00", "42.00", "10", "Seed Brand"]],
+    }],
+    ["parse-pg-recurring-new", {
+      version: 2,
+      rows: [
+        ["pg-seed", seedGtin, "Seed Cola 750ml", "45.00", "40.00", "8", "Seed Brand"],
+        ["pg-new", recurringGtin, "Recurring Verified Drink 1L", "80.00", "75.00", "3", "New Brand"],
+      ],
+    }],
+  ]);
+  const firstApp = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(firstSnapshots, firstScope),
+    catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+  });
+  let secondApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const firstProfile = await createConfirmedProfile(firstApp, firstOperatorScope);
+    const seeded = await firstApp.inject({
+      method: "POST",
+      url: `${firstOperatorScope}/catalog-publications`,
+      payload: {
+        mappingProfileId: firstProfile,
+        parseRunId: "parse-pg-recurring-seed",
+        parseRunVersion: 1,
+        presentations: [{ sourceProductIdentity: "pg-seed", categoryId: "cold-drinks-juices" }],
+      },
+    });
+    assert.equal(seeded.statusCode, 201, seeded.body);
+
+    const enrichmentReviewId = await createAcceptedEnrichmentReview(
+      firstApp,
+      firstProfile,
+      "parse-pg-recurring-new",
+      2,
+      firstOperatorScope,
+    );
+    const recurring = await firstApp.inject({
+      method: "POST",
+      url: `${firstOperatorScope}/catalog-publications`,
+      payload: {
+        mappingProfileId: firstProfile,
+        parseRunId: "parse-pg-recurring-new",
+        parseRunVersion: 2,
+        enrichmentReviewId,
+      },
+    });
+    assert.equal(recurring.statusCode, 201, recurring.body);
+    const verified = recurring.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "pg-new",
+    );
+    assert.equal(verified?.verificationState, "Verified");
+    assert.equal(verified?.status, "published");
+
+    await firstApp.close();
+
+    const secondSnapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>([
+      ["parse-pg-reuse", {
+        version: 1,
+        rows: [["other-store-sku", recurringGtin, "Recurring Verified Drink 1L", "80.00", "74.00", "5", "New Brand"]],
+      }],
+    ]);
+    secondApp = buildApp({
+      authorizeMappingProfile: async () => ({ ok: true }),
+      sourceSkuPreviewBackend: recurringStagedBackend(secondSnapshots, secondScope),
+      catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+    });
+    const secondProfile = await createConfirmedProfile(secondApp, secondOperatorScope);
+    const reused = await secondApp.inject({
+      method: "POST",
+      url: `${secondOperatorScope}/catalog-publications`,
+      payload: {
+        mappingProfileId: secondProfile,
+        parseRunId: "parse-pg-reuse",
+        parseRunVersion: 1,
+        presentations: [],
+      },
+    });
+    assert.equal(reused.statusCode, 201, reused.body);
+    assert.equal(reused.json().rows[0].status, "published");
+    assert.equal(reused.json().rows[0].verificationState, "Verified");
+    assert.equal(reused.json().rows[0].productId, verified.productId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (secondApp) await secondApp.close();
+    else await firstApp.close().catch(() => {});
   }
 });
 
@@ -841,6 +1876,7 @@ function stagedBackend(
           items: rows.map((values, index) => ({
             stagedRowId: `staged-${index + 1}`,
             sourceSheetName: "Stock",
+            sourceColumns: HEADERS,
             rowNumber: index + 2,
             rowHash: `row-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
@@ -861,12 +1897,15 @@ function recurringStagedBackend(
   snapshots: ReadonlyMap<string, Readonly<{
     version: number;
     rows: readonly (readonly string[])[];
+    sourceColumns?: readonly string[];
+    firstDataRowNumber?: number;
   }>>,
+  scope: Readonly<{ storeId: string; outletId: string }> = { storeId: "store-1", outletId: "outlet-1" },
 ): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
-      assert.equal(storeId, "store-1");
-      assert.equal(outletId, "outlet-1");
+      assert.equal(storeId, scope.storeId);
+      assert.equal(outletId, scope.outletId);
       const snapshot = snapshots.get(parseRunId);
       assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
       return {
@@ -880,8 +1919,8 @@ function recurringStagedBackend(
       };
     },
     listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
-      assert.equal(storeId, "store-1");
-      assert.equal(outletId, "outlet-1");
+      assert.equal(storeId, scope.storeId);
+      assert.equal(outletId, scope.outletId);
       assert.equal(pageSize, 100);
       assert.equal(cursor, undefined);
       const snapshot = snapshots.get(parseRunId);
@@ -892,7 +1931,8 @@ function recurringStagedBackend(
           items: snapshot.rows.map((values, index) => ({
             stagedRowId: `${parseRunId}-staged-${index + 1}`,
             sourceSheetName: "Stock",
-            rowNumber: index + 2,
+            sourceColumns: snapshot.sourceColumns ?? HEADERS,
+            rowNumber: (snapshot.firstDataRowNumber ?? 2) + index,
             rowHash: `${parseRunId}-row-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
               values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
@@ -920,11 +1960,11 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
     readCanonicalVariants: (gtins) => state.readCanonicalVariants(gtins),
     publishFirstScope: (storeId, outletId, record, decisions) =>
       state.publishFirstScope(storeId, outletId, record, decisions),
-    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, decisions) {
       arrivals += 1;
       if (arrivals === 2) release();
       await bothArrived;
-      return state.replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record);
+      return state.replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, decisions);
     },
     close: () => state.close(),
   };
@@ -940,23 +1980,58 @@ function stubGemini(): {
   process.env.GEMINI_MODEL = "gemini-test";
 
   return {
-    fetch: async () => new Response(JSON.stringify({
-      candidates: [{
-        content: {
-          parts: [{
-            text: JSON.stringify({
-              mappings: HEADERS.map((sourceHeader, index) => ({
-                sourceHeader,
-                targetField: TARGETS[index],
-                confidence: 0.99,
-                explanation: "The source column matches this commerce fact.",
-              })),
-              uncertainties: [],
-            }),
-          }],
-        },
-      }],
-    }), { status: 200, headers: { "content-type": "application/json" } }),
+    fetch: async (_input, init) => {
+      const request = typeof init?.body === "string" ? JSON.parse(init.body) as {
+        systemInstruction?: { parts?: readonly { text?: string }[] };
+        contents?: readonly { parts?: readonly { text?: string }[] }[];
+      } : {};
+      const systemInstruction = request.systemInstruction?.parts?.[0]?.text ?? "";
+      let responseText: string;
+      if (systemInstruction.includes("supermarket presentation metadata only")) {
+        const providerInput = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as {
+          products?: readonly { productRef: string; sourceName: string }[];
+        };
+        const products = providerInput.products ?? [];
+        responseText = JSON.stringify({
+          names: products.map((product) => ({
+            productRef: product.productRef,
+            displayName: product.sourceName,
+            confidence: 0.99,
+          })),
+          sourceCategories: [],
+          individualCategories: products.map((product) => ({
+            productRef: product.productRef,
+            categoryId: "cold-drinks-juices",
+            confidence: 0.99,
+          })),
+          families: products.map((product) => ({
+            displayName: product.sourceName,
+            confidence: 0.99,
+            members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+          })),
+        });
+      } else {
+        const providerInput = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as {
+          headers?: readonly string[];
+        };
+        const providerHeaders = providerInput.headers ?? HEADERS;
+        const targetByHeader = new Map(HEADERS.map((sourceHeader, index) => [sourceHeader, TARGETS[index]]));
+        responseText = JSON.stringify({
+          mappings: providerHeaders.map((sourceHeader) => ({
+            sourceHeader,
+            targetField: sourceHeader === "ONHAND"
+              ? "stock_quantity"
+              : targetByHeader.get(sourceHeader) ?? null,
+            confidence: 0.99,
+            explanation: "The source column matches this commerce fact.",
+          })),
+          uncertainties: [],
+        });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: responseText }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
     restoreEnvironment() {
       if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = originalApiKey;
@@ -966,10 +2041,44 @@ function stubGemini(): {
   };
 }
 
-async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise<string> {
+function testGtin13(prefix12: string): string {
+  assert.match(prefix12, /^\d{12}$/);
+  let sum = 0;
+  for (let index = prefix12.length - 1, weight = 3; index >= 0; index -= 1, weight = weight === 3 ? 1 : 3) {
+    sum += Number(prefix12[index]) * weight;
+  }
+  return `${prefix12}${(10 - (sum % 10)) % 10}`;
+}
+
+async function createAcceptedEnrichmentReview(
+  app: ReturnType<typeof buildApp>,
+  mappingProfileId: string,
+  parseRunId: string,
+  parseRunVersion: number,
+  operatorScope = OPERATOR_SCOPE,
+): Promise<string> {
+  const proposal = await app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-enrichment-proposals`,
+    payload: { mappingProfileId, parseRunId, parseRunVersion },
+  });
+  assert.equal(proposal.statusCode, 201, proposal.body);
+  const accepted = await app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-enrichment-proposals/${proposal.json().proposalId}/accept-ready`,
+    payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+  });
+  assert.equal(accepted.statusCode, 201, accepted.body);
+  return accepted.json().enrichmentReviewId as string;
+}
+
+async function createConfirmedProfile(
+  app: ReturnType<typeof buildApp>,
+  operatorScope = OPERATOR_SCOPE,
+): Promise<string> {
   const proposalResponse = await app.inject({
     method: "POST",
-    url: `${OPERATOR_SCOPE}/mapping-profile-proposals`,
+    url: `${operatorScope}/mapping-profile-proposals`,
     payload: {
       aiSampleDisclosureAcknowledged: true,
       sheetName: "Stock",
@@ -982,7 +2091,7 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
 
   const profileResponse = await app.inject({
     method: "POST",
-    url: `${OPERATOR_SCOPE}/mapping-profiles`,
+    url: `${operatorScope}/mapping-profiles`,
     payload: {
       proposalId: proposalResponse.json().proposalId,
       humanConfirmed: true,

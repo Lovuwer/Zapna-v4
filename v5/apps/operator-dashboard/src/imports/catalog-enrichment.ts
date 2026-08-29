@@ -4,6 +4,7 @@ export type CatalogEnrichmentProblem = Readonly<{
   code: string;
   title: string;
   retryable: boolean;
+  mappingReviewRequired?: true;
 }>;
 
 export type CatalogEnrichmentNameProposal = Readonly<{
@@ -446,7 +447,15 @@ function parseSummary(input: unknown): Readonly<{ ready: number; attention: numb
 
 function problem(payload: unknown, status: number): CatalogEnrichmentResult<never> {
   if (isRecord(payload) && typeof payload.code === "string" && typeof payload.title === "string") {
-    return { ok: false, problem: { code: payload.code, title: payload.title, retryable: status >= 500 } };
+    return {
+      ok: false,
+      problem: {
+        code: payload.code,
+        title: payload.title,
+        retryable: status >= 500,
+        ...(payload.mappingReviewRequired === true ? { mappingReviewRequired: true as const } : {}),
+      },
+    };
   }
   return { ok: false, problem: { code: "system.dependency_unready", title: "The catalog enrichment request failed.", retryable: status >= 500 } };
 }

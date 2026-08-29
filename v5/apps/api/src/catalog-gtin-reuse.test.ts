@@ -1353,6 +1353,7 @@ function stagedBackend(scopes: ReadonlyMap<string, ScopeRows>): SourceSkuPreview
           items: scope.normalizedRows.map((values, index) => ({
             stagedRowId: `${storeId}-row-${index + 1}`,
             sourceSheetName: "Stock",
+            sourceColumns: HEADERS,
             rowNumber: index + 2,
             rowHash: `${storeId}-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
