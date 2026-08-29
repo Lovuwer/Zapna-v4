@@ -21,7 +21,6 @@ import { createSourceSkuPreviewClient, type SourceSkuPreviewPort, type SourceSku
 import {
   createCatalogEnrichmentClient,
   type CatalogEnrichmentAttentionReview,
-  type CatalogEnrichmentPort,
   type CatalogEnrichmentViewState,
 } from "./catalog-enrichment";
 import { CatalogEnrichmentPanel } from "./catalog-enrichment-panel";
@@ -103,7 +102,7 @@ function ConnectedImportControlRoom(props: {
   adapter: ImportControlRoomPort;
   mappingProfileReviewPort: MappingProfileReviewPort;
   sourceSkuPreviewPort: SourceSkuPreviewPort;
-  catalogEnrichmentPort: CatalogEnrichmentPort;
+  catalogEnrichmentPort: ReturnType<typeof createCatalogEnrichmentClient>;
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;

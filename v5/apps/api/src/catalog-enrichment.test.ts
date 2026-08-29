@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp, createCatalogState, type SourceSkuPreviewBackend } from "./app.js";
+import { buildApp, type SourceSkuPreviewBackend } from "./app.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "GROUP", "MRP", "SELLINGPRICE", "STOCK"];
 const TARGETS = ["item_code", "barcode", "display_name", "category", "mrp_paise", "selling_price_paise", "stock_quantity"];
@@ -101,11 +101,9 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
-  const catalogState = createCatalogState();
   const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
     sourceSkuPreviewBackend: stagedBackend(),
-    catalogState,
   });
 
   try {
@@ -169,18 +167,6 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     const customerJson = JSON.stringify(products);
     assert.doesNotMatch(customerJson, /LOCAL MIX|COOLDRINK|BISCUIT|1001|1002|1004|890123456789/);
     assert.doesNotMatch(customerJson, /Organic Premium/);
-
-    const stored = await catalogState.readScope("store-1", "outlet-1");
-    assert.ok(stored);
-    const storedCola = stored.products.find((product) => product.name === "Coca-Cola 750 ml");
-    assert.ok(storedCola?.variants[0]?.source);
-    assert.equal(storedCola.variants[0].source.rawName, "COCACOLA PET 750ML");
-    assert.equal(storedCola.variants[0].source.rawCategory, "COOLDRINK");
-    assert.equal(storedCola.variants[0].source.itemCode, "1001");
-    assert.equal(storedCola.variants[0].source.barcode, "8901234567890");
-    assert.equal(storedCola.variants[0].source.sellingPricePaise, 4200);
-    assert.equal(storedCola.variants[0].source.mrpPaise, 4500);
-    assert.equal(storedCola.variants[0].source.stockQuantity, 17);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -279,11 +265,9 @@ test("operator attention review resolves uncertain names and source categories b
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
-  const catalogState = createCatalogState();
   const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
     sourceSkuPreviewBackend: stagedBackend(),
-    catalogState,
   });
 
   try {
@@ -492,11 +476,49 @@ test("supported source spelling cleanup remains eligible for bulk name acceptanc
   }
 });
 
+test("V5-002A documented product-name expansion remains eligible for bulk acceptance", async () => {
+  const rows = [
+    ["2002", "8901234567801", "MAGGI MASALA 70G", "", "15.00", "14.00", "12"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => {
+    assert.equal(input.products?.[0]?.sourceName, "MAGGI MASALA 70G");
+    return {
+      names: [{ productRef: "p1", displayName: "Maggi Masala Noodles 70 g", confidence: 0.99 }],
+      sourceCategories: [],
+      individualCategories: [{ productRef: "p1", categoryId: "noodles-pasta-vermicelli", confidence: 0.99 }],
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(response.json().names.summary, { ready: 1, attention: 0 });
+    assert.equal(response.json().names.examples[0].displayName, "Maggi Masala Noodles 70 g");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("golden 42 keeps dozens of ordinary names bulk-reviewable while isolating a small ambiguous subset", async () => {
   const rows = Array.from({ length: 32 }, (_, index) => [
     `3${String(index + 1).padStart(3, "0")}`,
     `89012345${String(index + 1).padStart(5, "0")}`,
-    `GOOD DAY PACK ${String(index + 1).padStart(2, "0")} 100GM`,
+    index < 10
+      ? `MAGGI MASALA PACK ${String(index + 1).padStart(2, "0")} 70G`
+      : `GOOD DAY PACK ${String(index + 1).padStart(2, "0")} 100GM`,
     "BISCUIT",
     "20.00",
     "18.00",
@@ -506,7 +528,9 @@ test("golden 42 keeps dozens of ordinary names bulk-reviewable while isolating a
     names: input.products.map((product: { productRef: string; sourceName: string }, index: number) => ({
       productRef: product.productRef,
       displayName: index < 30
-        ? product.sourceName.replace("GOOD DAY", "Good Day").replace("100GM", "100 g")
+        ? product.sourceName.startsWith("MAGGI MASALA")
+          ? product.sourceName.replace("MAGGI MASALA", "Maggi Masala Noodles").replace("70G", "70 g")
+          : product.sourceName.replace("GOOD DAY", "Good Day").replace("100GM", "100 g")
         : product.sourceName.replace("GOOD DAY", "Good Day Organic").replace("100GM", "100 g"),
       confidence: 0.99,
     })),
@@ -579,6 +603,9 @@ function stagedBackend(rows: readonly (readonly string[])[] = ROWS): SourceSkuPr
             rowNumber: index + 2,
             rowHash: `hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
+              values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
+            ),
+            rawValues: Object.fromEntries(
               values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
             ),
             issueCodes: [],

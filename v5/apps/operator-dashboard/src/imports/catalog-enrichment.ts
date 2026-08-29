@@ -88,33 +88,12 @@ export type CatalogEnrichmentResult<T> =
   | Readonly<{ ok: true; data: T }>
   | Readonly<{ ok: false; problem: CatalogEnrichmentProblem }>;
 
-export type CatalogEnrichmentPort = Readonly<{
-  propose(input: Readonly<{
-    scope: Readonly<{ storeId: string; outletId: string }>;
-    mappingProfileId: string;
-    parseRunId: string;
-    parseRunVersion: number;
-    signal?: AbortSignal;
-  }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>>;
-  reviewAttention(input: Readonly<{
-    scope: Readonly<{ storeId: string; outletId: string }>;
-    proposalId: string;
-    review: CatalogEnrichmentAttentionReview;
-    signal?: AbortSignal;
-  }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>>;
-  acceptReady(input: Readonly<{
-    scope: Readonly<{ storeId: string; outletId: string }>;
-    proposalId: string;
-    signal?: AbortSignal;
-  }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentAcceptance>>;
-}>;
-
 export function createCatalogEnrichmentClient(options: Readonly<{
   authMode: OperatorAuthMode;
   authToken?: () => Promise<string | null>;
   deviceBindingProof: (signal?: AbortSignal) => Promise<string>;
   fetch?: typeof globalThis.fetch;
-}>): CatalogEnrichmentPort {
+}>) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
 
   async function request<T>(
@@ -163,7 +142,13 @@ export function createCatalogEnrichmentClient(options: Readonly<{
   }
 
   return {
-    propose: async (input) => {
+    propose: async (input: Readonly<{
+      scope: Readonly<{ storeId: string; outletId: string }>;
+      mappingProfileId: string;
+      parseRunId: string;
+      parseRunVersion: number;
+      signal?: AbortSignal;
+    }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>> => {
       const result = await request(
         `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals`,
         {
@@ -184,7 +169,12 @@ export function createCatalogEnrichmentClient(options: Readonly<{
       }
       return result;
     },
-    reviewAttention: async (input) => {
+    reviewAttention: async (input: Readonly<{
+      scope: Readonly<{ storeId: string; outletId: string }>;
+      proposalId: string;
+      review: CatalogEnrichmentAttentionReview;
+      signal?: AbortSignal;
+    }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>> => {
       const result = await request(
         `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/review-attention`,
         input.review,
@@ -197,7 +187,11 @@ export function createCatalogEnrichmentClient(options: Readonly<{
       }
       return result;
     },
-    acceptReady: (input) => request(
+    acceptReady: (input: Readonly<{
+      scope: Readonly<{ storeId: string; outletId: string }>;
+      proposalId: string;
+      signal?: AbortSignal;
+    }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentAcceptance>> => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/accept-ready`,
       { acceptReadyNames: true, acceptReadyCategories: true },
       parseAcceptance,

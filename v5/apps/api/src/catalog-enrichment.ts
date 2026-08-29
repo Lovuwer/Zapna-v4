@@ -904,7 +904,8 @@ function nameSupportedBySource(sourceName: string, displayName: string): boolean
   const petPackagingPattern = /\bpet\b(?=\s*\d+(?:[.,]\d+)?\s*(?:ml|l)\b)/iu;
   const sourceWithoutPackaging = sourceName.replace(petPackagingPattern, " ");
   if (canonicalName(sourceWithoutPackaging) === displayCanonical) return true;
-  return hasSingleSupportedSpellingCleanup(sourceWithoutPackaging, displayName);
+  if (hasSingleSupportedSpellingCleanup(sourceWithoutPackaging, displayName)) return true;
+  return matchesDocumentedNameExpansion(sourceWithoutPackaging, displayName);
 }
 
 function canonicalName(value: string): string {
@@ -950,6 +951,37 @@ function isOneCharacterSpellingCleanup(sourceToken: string, displayToken: string
     if (longer.slice(0, index) + longer.slice(index + 1) === shorter) return true;
   }
   return false;
+}
+
+const DOCUMENTED_NAME_EXPANSIONS: readonly Readonly<{
+  source: readonly string[];
+  display: readonly string[];
+}>[] = [
+  { source: ["maggi", "masala"], display: ["maggi", "masala", "noodles"] },
+  { source: ["colgate", "maxfrsh", "red"], display: ["colgate", "maxfresh", "red", "gel"] },
+];
+
+function matchesDocumentedNameExpansion(sourceName: string, displayName: string): boolean {
+  const sourceTokens = canonicalNameTokens(sourceName);
+  const displayTokens = canonicalNameTokens(displayName);
+
+  for (const expansion of DOCUMENTED_NAME_EXPANSIONS) {
+    for (let index = 0; index <= sourceTokens.length - expansion.source.length; index += 1) {
+      const sourceSegment = sourceTokens.slice(index, index + expansion.source.length);
+      if (!sameTokens(sourceSegment, expansion.source)) continue;
+      const expanded = [
+        ...sourceTokens.slice(0, index),
+        ...expansion.display,
+        ...sourceTokens.slice(index + expansion.source.length),
+      ];
+      if (sameTokens(expanded, displayTokens)) return true;
+    }
+  }
+  return false;
+}
+
+function sameTokens(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((token, index) => token === right[index]);
 }
 
 function geminiText(input: unknown): string | null {

@@ -72,6 +72,7 @@ type PreparedRow = Readonly<{
   sourceProductIdentity: string | null;
   itemCode: string | null;
   barcode: string | null;
+  sourceName: string | null;
   rawName: string | null;
   rawCategory: string | null;
   mrpPaise: number | null;
@@ -275,8 +276,9 @@ function publicationRow(
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
   const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
+  const sourceName = row.sourceName!;
   const rawName = row.rawName!;
-  const customerName = presentation.displayName ?? rawName;
+  const customerName = presentation.displayName ?? sourceName;
   const stockQuantity = row.stockQuantity!;
   const onlineStockQuantity = row.onlineStockQuantity!;
   const inStock = onlineStockQuantity > 0;
@@ -372,12 +374,15 @@ async function loadValidatedRows(
   const columnCount = profile.sourceShape.headers.length;
   const inputRows = selected.map((row) => {
     const values: string[] = [];
+    const rawValues: string[] = [];
     for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
       values.push(row.normalizedValues[`column:${columnIndex}`] ?? "");
+      rawValues.push(row.rawValues![`column:${columnIndex}`] ?? "");
     }
     return {
       sourceRowNumber: row.rowNumber,
       values,
+      rawValues,
       issueCodes: row.issueCodes,
     };
   });
@@ -413,6 +418,7 @@ function prepareRow(
   row: Readonly<{
     sourceRowNumber: number;
     values: readonly string[];
+    rawValues: readonly string[];
     issueCodes: readonly string[];
   }>,
   columns: Readonly<{
@@ -430,6 +436,7 @@ function prepareRow(
   sourceProductIdentity: string | null;
   itemCode: string | null;
   barcode: string | null;
+  sourceName: string | null;
   rawName: string | null;
   rawCategory: string | null;
   mrpPaise: number | null;
@@ -448,8 +455,9 @@ function prepareRow(
   const sourceProductIdentity = normalizedText(sourceValue(row.values, identityIndex));
   const itemCode = normalizedText(sourceValue(row.values, columns.itemCode));
   const barcode = normalizedText(sourceValue(row.values, columns.barcode));
-  const rawName = normalizedText(sourceValue(row.values, columns.displayName));
-  const rawCategory = normalizedText(sourceValue(row.values, columns.category));
+  const sourceName = normalizedText(sourceValue(row.values, columns.displayName));
+  const rawName = sourceValue(row.rawValues, columns.displayName);
+  const rawCategory = sourceValue(row.rawValues, columns.category);
   const rawMrp = sourceValue(row.values, columns.mrp);
   const rawSellingPrice = sourceValue(row.values, columns.sellingPrice);
   const rawStock = sourceValue(row.values, columns.stock);
@@ -461,7 +469,7 @@ function prepareRow(
       message: "This row has no value in the chosen product identifier column.",
     });
   }
-  if (!rawName) {
+  if (!sourceName) {
     errors.push({
       code: "catalog_import.missing_required_field",
       field: "displayName",
@@ -494,6 +502,7 @@ function prepareRow(
     sourceProductIdentity,
     itemCode,
     barcode,
+    sourceName,
     rawName,
     rawCategory,
     mrpPaise,
@@ -564,6 +573,7 @@ async function loadStagedRows(
       result = await backend.listParseRows({
         ...input,
         pageSize: STAGED_PAGE_SIZE,
+        includeRaw: true,
         ...(cursor ? { cursor } : {}),
       });
     } catch {
@@ -612,6 +622,9 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
     typeof row.rowHash === "string" && row.rowHash.length > 0 &&
     isRecord(row.normalizedValues) &&
     Object.entries(row.normalizedValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
+    isRecord(row.rawValues) &&
+    Object.entries(row.rawValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
+    Object.keys(row.normalizedValues).every((key) => typeof row.rawValues?.[key] === "string") &&
     Array.isArray(row.issueCodes) &&
     row.issueCodes.every((code) => typeof code === "string" && code.trim().length > 0);
 }
