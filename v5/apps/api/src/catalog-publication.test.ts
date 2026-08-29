@@ -4,6 +4,7 @@ import {
   buildApp,
   createCatalogState,
   createPostgresCatalogState,
+  type CatalogState,
   type SourceSkuPreviewBackend,
 } from "./app.js";
 
@@ -260,15 +261,26 @@ test("an exact publication retry reuses Product and Store Listing identities wit
   }
 });
 
-test("a later snapshot fails closed until recurring sync tickets instead of replacing the first catalog", async () => {
+test("golden 24 and 32 reuse the confirmed profile to update known Store Listings while Gemini is unavailable", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-run-publish-2", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [["100482", "8901234567890", "COCACOLA PET 750ML", "44.00", "44.00", "0"]],
+    }],
+  ]);
   const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: stagedBackend(
-      [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
-    ),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
   });
 
   try {
@@ -283,18 +295,25 @@ test("a later snapshot fails closed until recurring sync tickets instead of repl
     });
     assert.equal(first.statusCode, 201);
     const firstPublishedRow = first.json().rows[0];
+    assert.equal(firstPublishedRow.status, "published");
 
-    const unsupported = await app.inject({
+    globalThis.fetch = async () => {
+      throw new Error("Gemini is unavailable during recurring stock sync");
+    };
+
+    const recurring = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
       payload: {
-        ...firstPayload,
+        mappingProfileId,
         parseRunId: "parse-run-publish-2",
         parseRunVersion: PARSE_RUN_VERSION + 1,
       },
     });
-    assert.equal(unsupported.statusCode, 409);
-    assert.equal(unsupported.json().code, "catalog.recurring_snapshot_unsupported");
+    assert.equal(recurring.statusCode, 201);
+    assert.deepEqual(recurring.json().summary, { total: 1, published: 1, unpublished: 0 });
+    assert.equal(recurring.json().rows[0].productId, firstPublishedRow.productId);
+    assert.equal(recurring.json().rows[0].listingId, firstPublishedRow.listingId);
 
     const browse = await app.inject({
       method: "GET",
@@ -304,7 +323,192 @@ test("a later snapshot fails closed until recurring sync tickets instead of repl
     assert.equal(browse.statusCode, 200);
     assert.equal(browse.json().data.products.length, 1);
     assert.equal(browse.json().data.products[0].id, firstPublishedRow.productId);
+    assert.equal(browse.json().data.products[0].name, "Coca-Cola 750ml");
     assert.equal(browse.json().data.products[0].variants[0].id, firstPublishedRow.listingId);
+    assert.equal(browse.json().data.products[0].variants[0].price, 4400);
+    assert.equal(browse.json().data.products[0].variants[0].mrp, 4400);
+    assert.equal(browse.json().data.products[0].variants[0].displayPrice, "₹44");
+    assert.equal(browse.json().data.products[0].variants[0].displayOriginalPrice, undefined);
+    assert.equal(browse.json().data.products[0].variants[0].displayDiscount, undefined);
+    assert.equal(browse.json().data.products[0].variants[0].inStock, false);
+    assert.equal(browse.json().data.products[0].soldOut, true);
+    assert.doesNotMatch(JSON.stringify(browse.json()), /COCACOLA PET 750ML/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 33 keeps unknown new rows pending without blocking known recurring updates", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-run-publish-2", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [
+        ["100482", "8901234567890", "Coca-Cola 750ml", "47.00", "43.00", "2"],
+        ["100499", "8901234567999", "Unknown New Product", "25.00", "22.00", "6"],
+      ],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+    const firstPublishedRow = first.json().rows[0];
+
+    globalThis.fetch = async () => {
+      throw new Error("Gemini is unavailable during recurring stock sync");
+    };
+
+    const recurring = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-publish-2",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(recurring.statusCode, 201);
+    assert.deepEqual(recurring.json().summary, { total: 2, published: 1, unpublished: 1 });
+
+    const known = recurring.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
+    );
+    assert.equal(known.status, "published");
+    assert.equal(known.productId, firstPublishedRow.productId);
+    assert.equal(known.listingId, firstPublishedRow.listingId);
+
+    const pending = recurring.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100499",
+    );
+    assert.equal(pending.status, "unpublished");
+    assert.equal(pending.errors[0].code, "catalog.recurring_new_product_pending");
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.products.length, 1);
+    assert.equal(browse.json().data.products[0].id, firstPublishedRow.productId);
+    assert.equal(browse.json().data.products[0].variants[0].price, 4300);
+    assert.equal(browse.json().data.products[0].variants[0].mrp, 4700);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("overlapping recurring snapshots use the catalog publication key as an optimistic concurrency boundary", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-run-concurrent-a", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "46.00", "43.00", "8"]],
+    }],
+    ["parse-run-concurrent-b", {
+      version: PARSE_RUN_VERSION + 1,
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "47.00", "44.00", "9"]],
+    }],
+  ]);
+  const catalogState = concurrentReplacementCatalogState(createCatalogState());
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId, {
+        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+      }),
+    });
+    assert.equal(first.statusCode, 201);
+
+    globalThis.fetch = async () => {
+      throw new Error("Gemini is unavailable during recurring stock sync");
+    };
+
+    const requests = [
+      {
+        mappingProfileId,
+        parseRunId: "parse-run-concurrent-a",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+      {
+        mappingProfileId,
+        parseRunId: "parse-run-concurrent-b",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    ] as const;
+    const responses = await Promise.all(requests.map((payload) => app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload,
+    })));
+    assert.deepEqual(
+      responses.map((response) => response.statusCode).sort(),
+      [201, 409],
+    );
+    const conflict = responses.find((response) => response.statusCode === 409);
+    assert.equal(conflict?.json().code, "catalog.publication_changed");
+
+    const winnerIndex = responses.findIndex((response) => response.statusCode === 201);
+    assert.notEqual(winnerIndex, -1);
+    const winnerRetry = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: requests[winnerIndex]!,
+    });
+    assert.equal(winnerRetry.statusCode, 201);
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(
+      browse.json().data.products[0].variants[0].price,
+      winnerIndex === 0 ? 4300 : 4400,
+    );
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -440,6 +644,77 @@ function stagedBackend(
         },
       };
     },
+  };
+}
+
+function recurringStagedBackend(
+  snapshots: ReadonlyMap<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+  }>>,
+): SourceSkuPreviewBackend {
+  return {
+    readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      const snapshot = snapshots.get(parseRunId);
+      assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
+      return {
+        ok: true,
+        data: {
+          parseRunId,
+          version: snapshot.version,
+          state: "staged",
+          stagedRowCount: snapshot.rows.length,
+        },
+      };
+    },
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      assert.equal(pageSize, 100);
+      assert.equal(cursor, undefined);
+      const snapshot = snapshots.get(parseRunId);
+      assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
+      return {
+        ok: true,
+        data: {
+          items: snapshot.rows.map((values, index) => ({
+            stagedRowId: `${parseRunId}-staged-${index + 1}`,
+            sourceSheetName: "Stock",
+            rowNumber: index + 2,
+            rowHash: `${parseRunId}-row-hash-${index + 1}`,
+            normalizedValues: Object.fromEntries(
+              values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
+            ),
+            rawValues: Object.fromEntries(
+              values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
+            ),
+            issueCodes: [],
+          })),
+        },
+      };
+    },
+  };
+}
+
+function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
+  let arrivals = 0;
+  let release!: () => void;
+  const bothArrived = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  return {
+    readScope: (storeId, outletId) => state.readScope(storeId, outletId),
+    publishFirstScope: (storeId, outletId, record) => state.publishFirstScope(storeId, outletId, record),
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record) {
+      arrivals += 1;
+      if (arrivals === 2) release();
+      await bothArrived;
+      return state.replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record);
+    },
+    close: () => state.close(),
   };
 }
 
