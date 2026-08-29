@@ -23,16 +23,17 @@ export function CatalogEnrichmentPanel({
   const proposal = state.proposal;
   const readyNames = proposal?.names.summary.ready ?? 0;
   const readyCategories = proposal?.categories.summary.ready ?? 0;
+  const readyFamilies = proposal?.families.summary.confidentFamilies ?? 0;
 
   if (!proposal) {
     return <section aria-labelledby="catalog-enrichment-title">
       <p className="section-label">Customer presentation</p>
-      <h4 id="catalog-enrichment-title">Organize names and categories</h4>
-      <p className="muted-copy">Gemini reviews only trusted product names and source categories. Item Code, GTIN, price, MRP, stock, and regulatory facts stay server-owned and are not part of this review.</p>
+      <h4 id="catalog-enrichment-title">Organize names, categories and Product families</h4>
+      <p className="muted-copy">Gemini reviews only trusted product names, source categories and pack-family evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay server-owned and are not part of this review.</p>
       {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
       <div className="action-row">
         <button type="button" className="action-button" disabled={!enabled || state.busy} onClick={onReview}>
-          {state.busy ? "Reviewing…" : "Review names and categories"}
+          {state.busy ? "Reviewing…" : "Review catalog organization"}
         </button>
       </div>
     </section>;
@@ -40,13 +41,33 @@ export function CatalogEnrichmentPanel({
 
   return <section aria-labelledby="catalog-enrichment-title">
     <p className="section-label">Customer presentation</p>
-    <h4 id="catalog-enrichment-title">Review names and categories</h4>
-    <p className="muted-copy">Ready proposals can be accepted together. Uncertain names and categories stay out of bulk acceptance and remain visible for individual review.</p>
+    <h4 id="catalog-enrichment-title">Review names, categories and Product families</h4>
+    <p className="muted-copy">Ready proposals can be accepted together. Uncertain names, categories and Product families stay out of bulk acceptance and remain visible for individual review.</p>
 
     <div className="workspace-grid">
       <div><p className="section-label">Names</p><p><strong>{proposal.names.summary.ready}</strong> ready · <strong>{proposal.names.summary.attention}</strong> attention</p></div>
       <div><p className="section-label">Categories</p><p><strong>{proposal.categories.summary.ready}</strong> ready · <strong>{proposal.categories.summary.attention}</strong> attention</p></div>
     </div>
+
+    <div className="workspace-grid" aria-label="Product family summary">
+      <div><p><strong>{proposal.families.summary.sourceSkus}</strong> Source SKUs</p></div>
+      <div><p><strong>{proposal.families.summary.proposedProducts}</strong> proposed Products</p></div>
+      <div><p><strong>{proposal.families.summary.additionalVariants}</strong> additional Variant{proposal.families.summary.additionalVariants === 1 ? "" : "s"}</p></div>
+      <div><p><strong>{proposal.families.summary.confidentFamilies}</strong> confident famil{proposal.families.summary.confidentFamilies === 1 ? "y" : "ies"}</p></div>
+      <div><p><strong>{proposal.families.summary.attentionFamilies}</strong> famil{proposal.families.summary.attentionFamilies === 1 ? "y" : "ies"} needing attention</p></div>
+    </div>
+
+    {proposal.families.examples.length > 0 ? <div className="table-wrap">
+      <table>
+        <caption>Representative proposed Product families</caption>
+        <thead><tr><th scope="col">Product</th><th scope="col">Variants</th><th scope="col">Review</th></tr></thead>
+        <tbody>{proposal.families.examples.map((family) => <tr key={family.familyRef}>
+          <td>{family.displayName}</td>
+          <td>{family.members.map((member) => member.variantLabel).join(" · ")}</td>
+          <td>{family.status === "ready" ? "Ready" : "Attention"}</td>
+        </tr>)}</tbody>
+      </table>
+    </div> : null}
 
     {proposal.names.examples.length > 0 ? <div className="table-wrap">
       <table>
@@ -120,13 +141,48 @@ export function CatalogEnrichmentPanel({
       })}</ul>
     </div> : null}
 
+    {proposal.families.attention.length > 0 ? <div>
+      <p className="section-label">Family exceptions</p>
+      <ul>{proposal.families.attention.map((family) => <li key={family.familyRef}>
+        <strong>{family.displayName}</strong>: {family.members.map((member) => member.variantLabel).join(" · ")}. {family.reason ?? "Needs review."}
+        {family.members.length > 1 ? <ul>{family.members.map((member) => <li key={member.sourceProductIdentity}>
+          <span>{member.sourceName}</span>
+          {member.canSeparate ? <button
+            type="button"
+            disabled={state.busy}
+            aria-label={`Keep ${member.sourceName} separate from ${family.displayName}`}
+            onClick={() => onReviewAttention({
+              kind: "family_member",
+              familyRef: family.familyRef,
+              sourceProductIdentity: member.sourceProductIdentity,
+              decision: "keep_separate",
+            })}
+          >Keep this SKU separate</button> : <span>Confirmed canonical family member</span>}
+        </li>)}</ul> : null}
+        <div className="action-row">
+          <button
+            type="button"
+            disabled={state.busy || !family.canAcceptProposal}
+            aria-label={`Use proposed grouping for ${family.displayName}`}
+            onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "accept_proposal" })}
+          >Use proposed grouping</button>
+          <button
+            type="button"
+            disabled={state.busy}
+            aria-label={`Keep ${family.displayName} separate`}
+            onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "keep_separate" })}
+          >Keep separate</button>
+        </div>
+      </li>)}</ul>
+    </div> : null}
+
     {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
-    {state.accepted ? <p role="status">Accepted {state.accepted.accepted.names} ready names and {state.accepted.accepted.categories} ready category decisions. {state.accepted.attention.names + state.accepted.attention.categories} exceptions remain for review.</p> : null}
+    {state.accepted ? <p role="status">Accepted {state.accepted.accepted.names} ready names, {state.accepted.accepted.categories} ready category decisions, and {state.accepted.accepted.families} confident Product families. {state.accepted.attention.names + state.accepted.attention.categories + state.accepted.attention.families} exceptions remain for review.</p> : null}
 
     <div className="action-row">
       <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
-      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || readyNames === 0} onClick={onAcceptReady}>
-        Accept {readyNames} ready names and {readyCategories} ready category decisions
+      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || (readyNames === 0 && readyCategories === 0 && readyFamilies === 0)} onClick={onAcceptReady}>
+        Accept {readyNames} ready names, {readyCategories} ready category decisions, and {readyFamilies} confident families
       </button>
     </div>
   </section>;

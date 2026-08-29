@@ -118,11 +118,11 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     const accepted = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposalResponse.json().proposalId}/accept-ready`,
-      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(accepted.statusCode, 201);
-    assert.deepEqual(accepted.json().accepted, { names: 3, categories: 4, publishableProducts: 3 });
-    assert.deepEqual(accepted.json().attention, { names: 1, categories: 1 });
+    assert.deepEqual(accepted.json().accepted, { names: 3, categories: 4, families: 4, publishableProducts: 3 });
+    assert.deepEqual(accepted.json().attention, { names: 1, categories: 1, families: 0 });
 
     const publication = await app.inject({
       method: "POST",
@@ -320,11 +320,11 @@ test("operator attention review resolves uncertain names and source categories b
     const accepted = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
-      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(accepted.statusCode, 201);
-    assert.deepEqual(accepted.json().accepted, { names: 4, categories: 4, publishableProducts: 4 });
-    assert.deepEqual(accepted.json().attention, { names: 0, categories: 0 });
+    assert.deepEqual(accepted.json().accepted, { names: 4, categories: 4, families: 4, publishableProducts: 4 });
+    assert.deepEqual(accepted.json().attention, { names: 0, categories: 0, families: 0 });
 
     const publication = await app.inject({
       method: "POST",
@@ -560,11 +560,686 @@ test("golden 42 keeps dozens of ordinary names bulk-reviewable while isolating a
     const accepted = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposal.proposalId}/accept-ready`,
-      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(accepted.statusCode, 201);
-    assert.deepEqual(accepted.json().accepted, { names: 30, categories: 1, publishableProducts: 30 });
-    assert.deepEqual(accepted.json().attention, { names: 2, categories: 0 });
+    assert.deepEqual(accepted.json().accepted, { names: 30, categories: 1, families: 32, publishableProducts: 30 });
+    assert.deepEqual(accepted.json().attention, { names: 2, categories: 0, families: 0 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 17 bulk-accepts an obvious pack family and publishes distinct sellable variants", async () => {
+  const rows = [
+    ["COKE-250", "", "COCA-COLA ORIGINAL 250ML", "COOLDRINK", "25.00", "20.00", "8"],
+    ["COKE-750", "", "COCA-COLA ORIGINAL 750ML", "COOLDRINK", "50.00", "45.00", "3"],
+    ["COKE-1250", "", "COCA-COLA ORIGINAL 1.25L", "COOLDRINK", "80.00", "75.00", "0"],
+    ["COKE-ZERO-750", "", "COCA-COLA ZERO 750ML", "COOLDRINK", "55.00", "50.00", "6"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName
+        .replace("COCA-COLA", "Coca-Cola")
+        .replace("ORIGINAL", "Original")
+        .replace("ZERO", "Zero")
+        .replace("250ML", "250 ml")
+        .replace("750ML", "750 ml")
+        .replace("1.25L", "1.25 L"),
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "COOLDRINK", categoryId: "cold-drinks-juices", confidence: 0.99 }],
+    individualCategories: [],
+    families: [
+      {
+        displayName: "Coca-Cola Original",
+        confidence: 0.99,
+        members: [
+          { productRef: "p1", variantLabel: "250 ml", packBaseQuantity: 250 },
+          { productRef: "p2", variantLabel: "750 ml", packBaseQuantity: 750 },
+          { productRef: "p3", variantLabel: "1.25 L", packBaseQuantity: 1250 },
+        ],
+      },
+      {
+        displayName: "Coca-Cola Zero",
+        confidence: 0.99,
+        members: [{ productRef: "p4", variantLabel: "750 ml", packBaseQuantity: 750 }],
+      },
+    ],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201);
+    assert.deepEqual(proposed.json().families.summary, {
+      sourceSkus: 4,
+      proposedProducts: 2,
+      additionalVariants: 2,
+      confidentFamilies: 2,
+      attentionFamilies: 0,
+    });
+    assert.deepEqual(
+      proposed.json().families.examples[0].members.map((member: { variantLabel: string }) => member.variantLabel),
+      ["250 ml", "750 ml", "1.25 L"],
+    );
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(accepted.statusCode, 201);
+    assert.equal(accepted.json().accepted.families, 2);
+
+    const publication = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: PARSE_RUN_VERSION,
+        enrichmentReviewId: accepted.json().enrichmentReviewId,
+      },
+    });
+    assert.equal(publication.statusCode, 201);
+    assert.deepEqual(publication.json().summary, { total: 4, published: 4, unpublished: 0 });
+
+    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    assert.equal(browse.statusCode, 200);
+    const products = browse.json().data.products;
+    assert.equal(products.length, 2);
+    const original = products.find((product: { name: string }) => product.name === "Coca-Cola Original");
+    const zero = products.find((product: { name: string }) => product.name === "Coca-Cola Zero");
+    assert.ok(original);
+    assert.ok(zero);
+    assert.deepEqual(
+      original.variants.map((variant: { label: string }) => variant.label),
+      ["250 ml", "750 ml", "1.25 L"],
+    );
+    assert.deepEqual(
+      original.variants.map((variant: { price: number; mrp: number; inStock: boolean }) => ({
+        price: variant.price,
+        mrp: variant.mrp,
+        inStock: variant.inStock,
+      })),
+      [
+        { price: 2000, mrp: 2500, inStock: true },
+        { price: 4500, mrp: 5000, inStock: true },
+        { price: 7500, mrp: 8000, inStock: false },
+      ],
+    );
+    assert.equal(zero.variants.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("family customer text stays source-backed even when Gemini invents marketing wording", async () => {
+  const rows = [
+    ["COKE-250", "", "COCA-COLA ORIGINAL 250ML", "COOLDRINK", "25.00", "20.00", "8"],
+    ["COKE-750", "", "COCA-COLA ORIGINAL 750ML", "COOLDRINK", "50.00", "45.00", "3"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName
+        .replace("COCA-COLA", "Coca-Cola")
+        .replace("ORIGINAL", "Original")
+        .replace("250ML", "250 ml")
+        .replace("750ML", "750 ml"),
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "COOLDRINK", categoryId: "cold-drinks-juices", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Coca-Cola Original Heart Healthy Organic",
+      confidence: 0.99,
+      members: [
+        { productRef: "p1", variantLabel: "Mega Saver 250 ml" },
+        { productRef: "p2", variantLabel: "Family Value 750 ml" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(proposed.json().families.examples[0].displayName, "Coca-Cola Original");
+    assert.deepEqual(
+      proposed.json().families.examples[0].members.map((member: { variantLabel: string }) => member.variantLabel),
+      ["250 ml", "750 ml"],
+    );
+    assert.doesNotMatch(JSON.stringify(proposed.json().families), /heart healthy|organic|mega saver|family value/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("same words with incompatible pack dimensions cannot become one Product family", async () => {
+  const rows = [
+    ["MIX-250G", "", "ACME MIX 250G", "LOCAL", "25.00", "20.00", "8"],
+    ["MIX-250ML", "", "ACME MIX 250ML", "LOCAL", "50.00", "45.00", "3"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "LOCAL", categoryId: "grocery-kitchen", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Acme Mix",
+      confidence: 0.99,
+      members: [
+        { productRef: "p1", variantLabel: "250 g" },
+        { productRef: "p2", variantLabel: "250 ml" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(proposed.json().families.summary.confidentFamilies, 0);
+    assert.equal(proposed.json().families.summary.attentionFamilies, 1);
+    assert.equal(proposed.json().families.attention[0].canAcceptProposal, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("equal-total multipack configurations remain distinct valid Variants in one Product family", async () => {
+  const rows = [
+    ["MIX-2X100", "", "ACME MIX 2 X 100G", "LOCAL", "25.00", "20.00", "8"],
+    ["MIX-200", "", "ACME MIX 200G", "LOCAL", "50.00", "45.00", "3"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "LOCAL", categoryId: "grocery-kitchen", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Acme Mix",
+      confidence: 0.99,
+      members: [
+        { productRef: "p1", variantLabel: "2 × 100 g" },
+        { productRef: "p2", variantLabel: "200 g" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(rows) });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.deepEqual(proposed.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    });
+    assert.deepEqual(
+      proposed.json().families.examples[0].members.map((member: { variantLabel: string; packBaseQuantity: number }) => ({
+        variantLabel: member.variantLabel,
+        packBaseQuantity: member.packBaseQuantity,
+      })),
+      [
+        { variantLabel: "2 × 100 g", packBaseQuantity: 200 },
+        { variantLabel: "200 g", packBaseQuantity: 200 },
+      ],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 18 routes materially different flavor families to attention even when AI is confident", async () => {
+  const rows = [
+    ["CHIPS-SALTED", "", "LAYS CLASSIC SALTED 50G", "CHIPS", "20.00", "18.00", "8"],
+    ["CHIPS-MASALA", "", "LAYS INDIA MASALA 50G", "CHIPS", "20.00", "18.00", "9"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "CHIPS", categoryId: "chips-namkeens", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Lay's Chips",
+      confidence: 0.99,
+      members: [
+        { productRef: "p1", variantLabel: "50 g" },
+        { productRef: "p2", variantLabel: "50 g" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201);
+    assert.deepEqual(proposed.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 0,
+      attentionFamilies: 1,
+    });
+    assert.match(proposed.json().families.attention[0].reason, /materially different/i);
+    assert.equal(proposed.json().families.attention[0].canAcceptProposal, false);
+
+    const rejectedMerge = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: {
+        kind: "family",
+        familyRef: proposed.json().families.attention[0].familyRef,
+        decision: "accept_proposal",
+      },
+    });
+    assert.equal(rejectedMerge.statusCode, 409);
+    assert.equal(rejectedMerge.json().code, "catalog.enrichment_family_conflict_requires_separation");
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(accepted.statusCode, 201);
+    assert.equal(accepted.json().accepted.publishableProducts, 0);
+    assert.equal(accepted.json().attention.families, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("a plausible substantially-same family can be human-confirmed despite minor source spelling variation", async () => {
+  const rows = [
+    ["KETCHUP-100", "", "ACME TOMATO KETCHUP 100G", "SAUCES", "30.00", "28.00", "5"],
+    ["KETCHUP-200", "", "ACME TOMATO KETCHUPP 200G", "SAUCES", "55.00", "52.00", "3"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "SAUCES", categoryId: "grocery-kitchen", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Acme Tomato Ketchup",
+      confidence: 0.55,
+      members: [
+        { productRef: "p1", variantLabel: "100 g" },
+        { productRef: "p2", variantLabel: "200 g" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(rows) });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    const family = proposed.json().families.attention[0];
+    assert.ok(family);
+    assert.equal(family.canAcceptProposal, true);
+
+    const reviewed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: { kind: "family", familyRef: family.familyRef, decision: "accept_proposal" },
+    });
+    assert.equal(reviewed.statusCode, 200, reviewed.body);
+    assert.deepEqual(reviewed.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("family exception review can separate one Source SKU while preserving the safe remaining variant family", async () => {
+  const rows = [
+    ["MIX-1", "", "LOCAL MIX 1 PC", "LOCAL", "30.00", "28.00", "2"],
+    ["MIX-2", "", "LOCAL MIX 2 PC", "LOCAL", "55.00", "52.00", "1"],
+    ["MIX-3", "", "LOCAL MIX 3 PC", "LOCAL", "75.00", "70.00", "4"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({ productRef: product.productRef, displayName: product.sourceName, confidence: 0.99 })),
+    sourceCategories: [{ sourceCategory: "LOCAL", categoryId: "grocery-kitchen", confidence: 0.99 }],
+    individualCategories: [],
+    families: [{
+      displayName: "Local Mix",
+      confidence: 0.55,
+      members: [
+        { productRef: "p1", variantLabel: "1 pc" },
+        { productRef: "p2", variantLabel: "2 pc" },
+        { productRef: "p3", variantLabel: "3 pc" },
+      ],
+    }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(rows) });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    const family = proposed.json().families.attention[0];
+    const memberToSeparate = family.members.find((member: { variantLabel: string }) => member.variantLabel === "3 pc");
+    assert.ok(memberToSeparate);
+    assert.equal(memberToSeparate.canSeparate, true);
+
+    const reviewed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: {
+        kind: "family_member",
+        familyRef: family.familyRef,
+        sourceProductIdentity: memberToSeparate.sourceProductIdentity,
+        decision: "keep_separate",
+      },
+    });
+    assert.equal(reviewed.statusCode, 200, reviewed.body);
+    assert.deepEqual(reviewed.json().families.summary, {
+      sourceSkus: 3,
+      proposedProducts: 2,
+      additionalVariants: 1,
+      confidentFamilies: 2,
+      attentionFamilies: 0,
+    });
+    assert.ok(reviewed.json().families.examples.some(
+      (candidate: { members: readonly unknown[] }) => candidate.members.length === 2,
+    ));
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("representative family examples prioritize actual grouped variants over singleton Products", async () => {
+  const rows = [
+    ["ONE", "", "ALPHA ONE 1 PC", "LOCAL", "10", "9", "1"],
+    ["TWO", "", "BETA TWO 1 PC", "LOCAL", "10", "9", "1"],
+    ["THREE", "", "GAMMA THREE 1 PC", "LOCAL", "10", "9", "1"],
+    ["FOUR", "", "DELTA FOUR 1 PC", "LOCAL", "10", "9", "1"],
+    ["FIVE", "", "EPSILON FIVE 1 PC", "LOCAL", "10", "9", "1"],
+    ["COKE-250", "", "COCA-COLA ORIGINAL 250ML", "COOLDRINK", "25", "20", "2"],
+    ["COKE-750", "", "COCA-COLA ORIGINAL 750ML", "COOLDRINK", "50", "45", "2"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({ productRef: product.productRef, displayName: product.sourceName, confidence: 0.99 })),
+    sourceCategories: [
+      { sourceCategory: "LOCAL", categoryId: "grocery-kitchen", confidence: 0.99 },
+      { sourceCategory: "COOLDRINK", categoryId: "cold-drinks-juices", confidence: 0.99 },
+    ],
+    individualCategories: [],
+    families: [
+      ...input.products.slice(0, 5).map((product: { productRef: string; sourceName: string }) => ({
+        displayName: product.sourceName,
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: "1 pc" }],
+      })),
+      {
+        displayName: "Coca-Cola Original",
+        confidence: 0.99,
+        members: [{ productRef: "p6", variantLabel: "250 ml" }, { productRef: "p7", variantLabel: "750 ml" }],
+      },
+    ],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(rows) });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(proposed.json().families.examples[0].displayName, "Coca-Cola Original");
+    assert.equal(proposed.json().families.examples[0].members.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 43 bulk-groups obvious size and count families while keeping ambiguity in the exception queue", async () => {
+  const rows = [
+    ["COKE-250", "", "COCA-COLA ORIGINAL 250ML", "COOLDRINK", "25.00", "20.00", "8"],
+    ["COKE-750", "", "COCA-COLA ORIGINAL 750ML", "COOLDRINK", "50.00", "45.00", "3"],
+    ["SOAP-2", "", "LUX SOAP BAR 2 PC", "SOAP", "80.00", "75.00", "4"],
+    ["SOAP-4", "", "LUX SOAP BAR 4 PC", "SOAP", "150.00", "140.00", "2"],
+    ["COKE-ZERO", "", "COCA-COLA ZERO 750ML", "COOLDRINK", "55.00", "50.00", "6"],
+    ["CHIPS-SALTED", "", "LAYS CLASSIC SALTED 50G", "CHIPS", "20.00", "18.00", "8"],
+    ["CHIPS-MASALA", "", "LAYS INDIA MASALA 50G", "CHIPS", "20.00", "18.00", "9"],
+    ["LOCAL-1", "", "LOCAL MIX 1 PC", "LOCAL", "30.00", "28.00", "2"],
+    ["LOCAL-2", "", "LOCAL MIX 2 PC", "LOCAL", "55.00", "52.00", "1"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: [
+      { sourceCategory: "COOLDRINK", categoryId: "cold-drinks-juices", confidence: 0.99 },
+      { sourceCategory: "SOAP", categoryId: "bath-body", confidence: 0.99 },
+      { sourceCategory: "CHIPS", categoryId: "chips-namkeens", confidence: 0.99 },
+      { sourceCategory: "LOCAL", categoryId: "grocery-kitchen", confidence: 0.99 },
+    ],
+    individualCategories: [],
+    families: [
+      {
+        displayName: "Coca-Cola Original",
+        confidence: 0.99,
+        members: [
+          { productRef: "p1", variantLabel: "250 ml" },
+          { productRef: "p2", variantLabel: "750 ml" },
+        ],
+      },
+      {
+        displayName: "Lux Soap Bar",
+        confidence: 0.99,
+        members: [
+          { productRef: "p3", variantLabel: "2 pc" },
+          { productRef: "p4", variantLabel: "4 pc" },
+        ],
+      },
+      {
+        displayName: "Coca-Cola Zero",
+        confidence: 0.99,
+        members: [{ productRef: "p5", variantLabel: "750 ml" }],
+      },
+      {
+        displayName: "Lay's Classic Salted",
+        confidence: 0.99,
+        members: [{ productRef: "p6", variantLabel: "50 g" }],
+      },
+      {
+        displayName: "Lay's India Masala",
+        confidence: 0.99,
+        members: [{ productRef: "p7", variantLabel: "50 g" }],
+      },
+      {
+        displayName: "Local Mix",
+        confidence: 0.55,
+        members: [
+          { productRef: "p8", variantLabel: "1 pc" },
+          { productRef: "p9", variantLabel: "2 pc" },
+        ],
+      },
+    ],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.deepEqual(proposed.json().families.summary, {
+      sourceSkus: 9,
+      proposedProducts: 6,
+      additionalVariants: 3,
+      confidentFamilies: 5,
+      attentionFamilies: 1,
+    });
+    assert.ok(proposed.json().families.examples.some(
+      (family: { displayName: string; members: readonly unknown[] }) =>
+        family.displayName === "Coca-Cola Original" && family.members.length === 2,
+    ));
+    assert.ok(proposed.json().families.examples.some(
+      (family: { displayName: string; members: readonly unknown[] }) =>
+        family.displayName === "Lux Soap Bar" && family.members.length === 2,
+    ));
+
+    const ambiguous = proposed.json().families.attention[0];
+    const reviewed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: { kind: "family", familyRef: ambiguous.familyRef, decision: "keep_separate" },
+    });
+    assert.equal(reviewed.statusCode, 200, reviewed.body);
+    assert.deepEqual(reviewed.json().families.summary, {
+      sourceSkus: 9,
+      proposedProducts: 7,
+      additionalVariants: 2,
+      confidentFamilies: 7,
+      attentionFamilies: 0,
+    });
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(accepted.statusCode, 201, accepted.body);
+    assert.equal(accepted.json().accepted.publishableProducts, 9);
+
+    const publication = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: PARSE_RUN_VERSION,
+        enrichmentReviewId: accepted.json().enrichmentReviewId,
+      },
+    });
+    assert.equal(publication.statusCode, 201, publication.body);
+    assert.deepEqual(publication.json().summary, { total: 9, published: 9, unpublished: 0 });
+
+    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    assert.equal(browse.statusCode, 200);
+    const products = browse.json().data.products;
+    assert.equal(products.length, 7);
+    assert.equal(products.find((product: { name: string }) => product.name === "Coca-Cola Original")?.variants.length, 2);
+    assert.equal(products.find((product: { name: string }) => product.name === "Lux Soap Bar")?.variants.length, 2);
+    assert.ok(products.some((product: { name: string }) => product.name === "Coca-Cola Zero"));
+    assert.ok(products.some((product: { name: string }) => product.name === "Lay's Classic Salted"));
+    assert.ok(products.some((product: { name: string }) => product.name === "Lay's India Masala"));
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -640,7 +1315,7 @@ function stubGeminiWithResponder(
             })),
             uncertainties: [],
           }
-        : responder(input);
+        : withDefaultSingletonFamilies(responder(input), input);
       return new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
       }), { status: 200, headers: { "content-type": "application/json" } });
@@ -719,7 +1394,7 @@ function fallbackEnrichmentResponse(input: Record<string, any>, captures: Record
 function enrichmentResponse(input: Record<string, any>, captures: Record<string, any>[]) {
   captures.push(structuredClone(input));
   assert.deepEqual(input.sourceCategories, ["BISCUIT", "COOLDRINK", "LOCAL MIX"]);
-  return {
+  return withDefaultSingletonFamilies({
     names: [
       { productRef: "p1", displayName: "Coca-Cola 750 ml", confidence: 0.99 },
       { productRef: "p2", displayName: "Good Day 100GM", confidence: 0.99 },
@@ -734,6 +1409,24 @@ function enrichmentResponse(input: Record<string, any>, captures: Record<string,
     individualCategories: [
       { productRef: "p4", categoryId: "sweet-corner", confidence: 0.95 },
     ],
+  }, input);
+}
+
+function withDefaultSingletonFamilies(
+  payload: Record<string, unknown>,
+  input: Record<string, any>,
+): Record<string, unknown> {
+  if (Array.isArray(payload.families)) return payload;
+  const proposedNames = new Map(
+    (Array.isArray(payload.names) ? payload.names : []).map((name: any) => [name.productRef, name.displayName] as const),
+  );
+  return {
+    ...payload,
+    families: (input.products ?? []).map((product: { productRef: string; sourceName: string }) => ({
+      displayName: proposedNames.get(product.productRef) ?? product.sourceName,
+      confidence: 0.99,
+      members: [{ productRef: product.productRef, variantLabel: proposedNames.get(product.productRef) ?? product.sourceName }],
+    })),
   };
 }
 

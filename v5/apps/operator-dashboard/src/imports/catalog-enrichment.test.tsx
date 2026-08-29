@@ -39,6 +39,42 @@ const proposal: CatalogEnrichmentProposal = {
       { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.55, status: "attention", reason: "No existing Phase 1 taxonomy category was safe to choose." },
     ],
   },
+  families: {
+    summary: {
+      sourceSkus: 4,
+      proposedProducts: 3,
+      additionalVariants: 1,
+      confidentFamilies: 2,
+      attentionFamilies: 1,
+    },
+    examples: [
+      {
+        familyRef: "family-coke",
+        displayName: "Coca-Cola Original",
+        confidence: 0.99,
+        status: "ready",
+        canAcceptProposal: true,
+        members: [
+          { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 250ML", variantLabel: "250 ml", packBaseQuantity: 250, canSeparate: true },
+          { sourceProductIdentity: "1006", sourceName: "COCACOLA PET 750ML", variantLabel: "750 ml", packBaseQuantity: 750, canSeparate: true },
+        ],
+      },
+    ],
+    attention: [
+      {
+        familyRef: "family-local",
+        displayName: "Local Mix",
+        confidence: 0.55,
+        status: "attention",
+        canAcceptProposal: true,
+        members: [
+          { sourceProductIdentity: "1003", sourceName: "LOCAL MIX 1 PC", variantLabel: "1 pc", packBaseQuantity: 1, canSeparate: true },
+          { sourceProductIdentity: "1007", sourceName: "LOCAL MIX 2 PC", variantLabel: "2 pc", packBaseQuantity: 2, canSeparate: true },
+        ],
+        reason: "This proposed Product family is not confident enough for bulk acceptance.",
+      },
+    ],
+  },
 };
 
 describe("catalog enrichment review", () => {
@@ -46,7 +82,7 @@ describe("catalog enrichment review", () => {
     const onAcceptReady = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
 
-    expect(screen.getByRole("heading", { name: /review names and categories/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /review names, categories and product families/i })).toBeTruthy();
     expect(screen.getByText("COCACOLA PET 750ML")).toBeTruthy();
     expect(screen.getByText("Coca-Cola 750 ml")).toBeTruthy();
     expect(container.textContent).toContain("2 ready");
@@ -55,10 +91,43 @@ describe("catalog enrichment review", () => {
     expect(screen.getByText("cold-drinks-juices")).toBeTruthy();
     expect(screen.getByText("Uncategorized")).toBeTruthy();
     expect(screen.getByText(/adds or changes source meaning/i)).toBeTruthy();
-    expect(screen.getByText(/uncertain names and categories stay out of bulk acceptance/i)).toBeTruthy();
+    expect(screen.getByText(/uncertain names, categories and product families stay out of bulk acceptance/i)).toBeTruthy();
+    expect(container.textContent).toContain("4 Source SKUs");
+    expect(container.textContent).toContain("3 proposed Products");
+    expect(container.textContent).toContain("1 additional Variant");
+    expect(container.textContent).toContain("2 confident families");
+    expect(container.textContent).toContain("1 family needing attention");
+    expect(screen.getByText("Coca-Cola Original")).toBeTruthy();
+    expect(screen.getByText(/250 ml · 750 ml/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /accept 2 ready names/i }));
     expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps ambiguous family proposals in an exception queue with opaque family decisions", () => {
+    const onReviewAttention = vi.fn();
+    render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
+
+    expect(screen.getByText(/family exceptions/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /keep local mix separate/i }));
+    expect(onReviewAttention).toHaveBeenCalledWith({
+      kind: "family",
+      familyRef: "family-local",
+      decision: "keep_separate",
+    });
+  });
+
+  it("lets the operator separate one ambiguous Source SKU without rewriting the whole proposed family", () => {
+    const onReviewAttention = vi.fn();
+    render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /keep local mix 1 pc separate from local mix/i }));
+    expect(onReviewAttention).toHaveBeenCalledWith({
+      kind: "family_member",
+      familyRef: "family-local",
+      sourceProductIdentity: "1003",
+      decision: "keep_separate",
+    });
   });
 
   it("keeps ordinary name acceptance available even when every category needs attention", () => {
@@ -87,7 +156,7 @@ describe("catalog enrichment review", () => {
     render(<CatalogEnrichmentPanel enabled state={{}} onReview={onReview} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
 
     expect(screen.getByText(/item code, gtin, price, mrp, stock/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /review names and categories/i }));
+    fireEvent.click(screen.getByRole("button", { name: /review catalog organization/i }));
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 
