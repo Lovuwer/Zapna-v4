@@ -45,13 +45,14 @@ test("golden 19, 20 and 42 propose safe customer names and fixed-taxonomy mappin
     assert.equal(proposal.names.attention[0].sourceProductIdentity, "1003");
     assert.match(proposal.names.attention[0].reason, /adds or changes source meaning/i);
 
-    const sourceMappings = new Map(
-      proposal.categories.sourceCategoryMappings.map((item: { sourceCategory: string; categoryId: string | null; status: string }) => [item.sourceCategory, item]),
+    type SourceMapping = { sourceCategory: string; categoryId: string | null; status: string };
+    const sourceMappings = new Map<string, SourceMapping>(
+      proposal.categories.sourceCategoryMappings.map((item: SourceMapping) => [item.sourceCategory, item] as const),
     );
-    assert.equal(sourceMappings.get("COOLDRINK").categoryId, "cold-drinks-juices");
-    assert.equal(sourceMappings.get("BISCUIT").categoryId, "biscuits-cakes");
-    assert.equal(sourceMappings.get("LOCAL MIX").categoryId, null);
-    assert.equal(sourceMappings.get("LOCAL MIX").status, "attention");
+    assert.equal(sourceMappings.get("COOLDRINK")?.categoryId, "cold-drinks-juices");
+    assert.equal(sourceMappings.get("BISCUIT")?.categoryId, "biscuits-cakes");
+    assert.equal(sourceMappings.get("LOCAL MIX")?.categoryId, null);
+    assert.equal(sourceMappings.get("LOCAL MIX")?.status, "attention");
     assert.deepEqual(proposal.categories.individualMappings, [{
       sourceProductIdentity: "1004",
       sourceName: "MYSORE PAK 200GM",
@@ -139,12 +140,12 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     assert.equal(cola.variants[0].mrp, 4500);
     assert.equal(cola.variants[0].inStock, true);
 
-    const biscuit = products.find((product: { name: string }) => product.name === "Good Day 100 g");
+    const biscuit = products.find((product: { name: string }) => product.name === "Good Day 100GM");
     assert.ok(biscuit);
     assert.equal(biscuit.subcategoryId, "biscuits-cakes");
     assert.equal(biscuit.variants[0].price, 1800);
 
-    const sweet = products.find((product: { name: string }) => product.name === "Mysore Pak 200 g");
+    const sweet = products.find((product: { name: string }) => product.name === "Mysore Pak 200GM");
     assert.ok(sweet);
     assert.equal(sweet.subcategoryId, "sweet-corner");
     assert.equal(sweet.variants[0].price, 8500);
@@ -315,9 +316,9 @@ function enrichmentResponse(input: Record<string, any>, captures: Record<string,
   return {
     names: [
       { productRef: "p1", displayName: "Coca-Cola 750 ml", confidence: 0.99 },
-      { productRef: "p2", displayName: "Good Day 100 g", confidence: 0.99 },
+      { productRef: "p2", displayName: "Good Day 100GM", confidence: 0.99 },
       { productRef: "p3", displayName: "Local Mix Organic Premium 1 pc", confidence: 0.99 },
-      { productRef: "p4", displayName: "Mysore Pak 200 g", confidence: 0.99 },
+      { productRef: "p4", displayName: "Mysore Pak 200GM", confidence: 0.99 },
     ],
     sourceCategories: [
       { sourceCategory: "BISCUIT", categoryId: "biscuits-cakes", confidence: 0.99 },
