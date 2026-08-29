@@ -292,8 +292,10 @@ export function createPostgresCatalogState(
 
   const ensureSchema = async (): Promise<SqlClient> => {
     const db = client();
-    schemaReady ??= (async () => {
-      await db`
+    schemaReady ??= db.begin(async (tx) => {
+      // CREATE TABLE IF NOT EXISTS can still race in Postgres system catalogs across sessions.
+      await tx`SELECT pg_advisory_xact_lock(90421, 5002)`;
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_categories (
           category_id text PRIMARY KEY,
           display_name text NOT NULL,
@@ -302,7 +304,7 @@ export function createPostgresCatalogState(
         )
       `;
       for (const category of PHASE1_TAXONOMY) {
-        await db`
+        await tx`
           INSERT INTO zapna_v5_catalog_categories (
             category_id,
             display_name,
@@ -320,7 +322,7 @@ export function createPostgresCatalogState(
             sort_order = EXCLUDED.sort_order
         `;
       }
-      await db`
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_canonical_variants (
           normalized_gtin text PRIMARY KEY,
           canonical_variant_id text NOT NULL UNIQUE,
@@ -331,7 +333,7 @@ export function createPostgresCatalogState(
           private_provenance_json jsonb NOT NULL
         )
       `;
-      await db`
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_publications (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -341,7 +343,7 @@ export function createPostgresCatalogState(
           PRIMARY KEY (store_id, outlet_id)
         )
       `;
-      await db`
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_products (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -354,7 +356,7 @@ export function createPostgresCatalogState(
             ON DELETE RESTRICT
         )
       `;
-      await db`
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_store_listings (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -370,7 +372,7 @@ export function createPostgresCatalogState(
             ON DELETE RESTRICT
         )
       `;
-    })();
+    });
     await schemaReady;
     return db;
   };
