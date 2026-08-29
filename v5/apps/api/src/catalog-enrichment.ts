@@ -65,6 +65,7 @@ type AcceptRequest = Readonly<{
 type AttentionReviewRequest = Readonly<{
   kind?: unknown;
   sourceProductIdentity?: unknown;
+  sourceCategory?: unknown;
   decision?: unknown;
   categoryId?: unknown;
 }>;
@@ -160,6 +161,11 @@ type ParsedAttentionReview =
   | Readonly<{
       kind: "category";
       sourceProductIdentity: string;
+      categoryId: string;
+    }>
+  | Readonly<{
+      kind: "source_category";
+      sourceCategory: string;
       categoryId: string;
     }>;
 
@@ -410,8 +416,41 @@ export function registerCatalogEnrichmentRoutes(
       if (!hasPhase1TaxonomyCategory(review.categoryId)) {
         return reply.code(400).send({
           code: "catalog.enrichment_taxonomy_category_invalid",
-          title: "Choose an existing Phase 1 Zapna category for this product.",
+          title: "Choose an existing Phase 1 Zapna category for this review.",
         });
+      }
+      if (review.kind === "source_category") {
+        const current = proposal.sourceCategories.find(
+          (item) => item.sourceCategory === review.sourceCategory && item.status === "attention",
+        );
+        if (!current) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_attention_source_category_not_found",
+            title: "That source-category mapping is no longer waiting for review.",
+          });
+        }
+        const affectedProductIdentities = new Set(
+          proposal.products
+            .filter((product) => product.sourceCategory === review.sourceCategory)
+            .map((product) => product.sourceProductIdentity),
+        );
+        const reviewedSourceCategory: SourceCategoryProposal = {
+          sourceCategory: current.sourceCategory,
+          categoryId: review.categoryId,
+          confidence: 1,
+          status: "ready",
+        };
+        const updated: ProposalRecord = {
+          ...proposal,
+          sourceCategories: proposal.sourceCategories.map((item) =>
+            item.sourceCategory === review.sourceCategory ? reviewedSourceCategory : item,
+          ),
+          individualCategories: proposal.individualCategories.filter(
+            (item) => !affectedProductIdentities.has(item.sourceProductIdentity),
+          ),
+        };
+        proposals.set(proposal.proposalId, updated);
+        return reply.send(proposalResponse(updated));
       }
       const current = proposal.individualCategories.find(
         (item) => item.sourceProductIdentity === review.sourceProductIdentity && item.status === "attention",
@@ -584,10 +623,11 @@ function validAcceptRequest(input: AcceptRequest): boolean {
 }
 
 function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionReview | null {
-  if (!isRecord(input) || typeof input.kind !== "string" || typeof input.sourceProductIdentity !== "string" || !input.sourceProductIdentity.trim()) return null;
+  if (!isRecord(input) || typeof input.kind !== "string") return null;
   if (input.kind === "name") {
     const keys = Object.keys(input).sort();
     if (keys.length !== 3 || keys[0] !== "decision" || keys[1] !== "kind" || keys[2] !== "sourceProductIdentity") return null;
+    if (typeof input.sourceProductIdentity !== "string" || !input.sourceProductIdentity.trim()) return null;
     if (input.decision !== "accept_proposal" && input.decision !== "keep_source") return null;
     return {
       kind: "name",
@@ -598,10 +638,22 @@ function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionRev
   if (input.kind === "category") {
     const keys = Object.keys(input).sort();
     if (keys.length !== 3 || keys[0] !== "categoryId" || keys[1] !== "kind" || keys[2] !== "sourceProductIdentity") return null;
+    if (typeof input.sourceProductIdentity !== "string" || !input.sourceProductIdentity.trim()) return null;
     if (typeof input.categoryId !== "string" || !input.categoryId.trim()) return null;
     return {
       kind: "category",
       sourceProductIdentity: input.sourceProductIdentity.trim(),
+      categoryId: input.categoryId.trim(),
+    };
+  }
+  if (input.kind === "source_category") {
+    const keys = Object.keys(input).sort();
+    if (keys.length !== 3 || keys[0] !== "categoryId" || keys[1] !== "kind" || keys[2] !== "sourceCategory") return null;
+    if (typeof input.sourceCategory !== "string" || !input.sourceCategory.trim()) return null;
+    if (typeof input.categoryId !== "string" || !input.categoryId.trim()) return null;
+    return {
+      kind: "source_category",
+      sourceCategory: input.sourceCategory.trim(),
       categoryId: input.categoryId.trim(),
     };
   }
@@ -850,17 +902,54 @@ function nameSupportedBySource(sourceName: string, displayName: string): boolean
   if (canonicalName(sourceName) === displayCanonical) return true;
 
   const petPackagingPattern = /\bpet\b(?=\s*\d+(?:[.,]\d+)?\s*(?:ml|l)\b)/iu;
-  if (!petPackagingPattern.test(sourceName)) return false;
-  return canonicalName(sourceName.replace(petPackagingPattern, " ")) === displayCanonical;
+  const sourceWithoutPackaging = sourceName.replace(petPackagingPattern, " ");
+  if (canonicalName(sourceWithoutPackaging) === displayCanonical) return true;
+  return hasSingleSupportedSpellingCleanup(sourceWithoutPackaging, displayName);
 }
 
 function canonicalName(value: string): string {
-  return value
+  return canonicalNameTokens(value).join("");
+}
+
+function canonicalNameTokens(value: string): readonly string[] {
+  const normalized = value
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/(\p{N})\s*(?:grams?|gms?|gm)\b/gu, "$1g")
-    .replace(/(\p{N})\s*(?:millilit(?:er|re)s?)\b/gu, "$1ml")
-    .replace(/[^\p{L}\p{N}]+/gu, "");
+    .replace(/(\p{N})\s*(?:grams?|gms?|gm|g)\b/gu, "$1g")
+    .replace(/(\p{N})\s*(?:millilit(?:er|re)s?|ml)\b/gu, "$1ml")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return normalized ? normalized.split(/\s+/u) : [];
+}
+
+function hasSingleSupportedSpellingCleanup(sourceName: string, displayName: string): boolean {
+  const sourceTokens = canonicalNameTokens(sourceName);
+  const displayTokens = canonicalNameTokens(displayName);
+  if (sourceTokens.length !== displayTokens.length) return false;
+
+  let spellingChanges = 0;
+  for (let index = 0; index < sourceTokens.length; index += 1) {
+    const sourceToken = sourceTokens[index]!;
+    const displayToken = displayTokens[index]!;
+    if (sourceToken === displayToken) continue;
+    if (!isOneCharacterSpellingCleanup(sourceToken, displayToken)) return false;
+    spellingChanges += 1;
+    if (spellingChanges > 1) return false;
+  }
+  return spellingChanges === 1;
+}
+
+function isOneCharacterSpellingCleanup(sourceToken: string, displayToken: string): boolean {
+  if (!/^\p{L}+$/u.test(sourceToken) || !/^\p{L}+$/u.test(displayToken)) return false;
+  if (Math.min(sourceToken.length, displayToken.length) < 5 || Math.abs(sourceToken.length - displayToken.length) !== 1) return false;
+  if (sourceToken[0] !== displayToken[0] || sourceToken.at(-1) !== displayToken.at(-1)) return false;
+
+  const shorter = sourceToken.length < displayToken.length ? sourceToken : displayToken;
+  const longer = sourceToken.length < displayToken.length ? displayToken : sourceToken;
+  for (let index = 0; index < longer.length; index += 1) {
+    if (longer.slice(0, index) + longer.slice(index + 1) === shorter) return true;
+  }
+  return false;
 }
 
 function geminiText(input: unknown): string | null {

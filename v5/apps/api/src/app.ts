@@ -63,6 +63,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     ["mapping.suggestion.review"],
   ],
   [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/review-attention",
+    ["mapping.suggestion.review"],
+  ],
+  [
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/accept-ready",
     ["mapping.suggestion.review"],
   ],

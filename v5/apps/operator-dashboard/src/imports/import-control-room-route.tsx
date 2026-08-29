@@ -18,7 +18,12 @@ import { createMappingProfileReviewClient } from "./mapping-profile-review-clien
 import type { MappingDecision, MappingProfileReviewPort, MappingSample } from "./mapping-profile-review";
 import type { MappingProfileReviewViewState } from "./mapping-profile-review-panel";
 import { createSourceSkuPreviewClient, type SourceSkuPreviewPort, type SourceSkuPreviewViewState } from "./source-sku-preview";
-import { createCatalogEnrichmentClient, type CatalogEnrichmentPort, type CatalogEnrichmentViewState } from "./catalog-enrichment";
+import {
+  createCatalogEnrichmentClient,
+  type CatalogEnrichmentAttentionReview,
+  type CatalogEnrichmentPort,
+  type CatalogEnrichmentViewState,
+} from "./catalog-enrichment";
 import { CatalogEnrichmentPanel } from "./catalog-enrichment-panel";
 
 type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
@@ -247,6 +252,24 @@ function ConnectedImportControlRoom(props: {
     setCatalogEnrichmentState({ proposal, accepted: result.data });
   }
 
+  async function reviewCatalogEnrichmentAttention(review: CatalogEnrichmentAttentionReview) {
+    const proposal = catalogEnrichmentState.proposal;
+    if (!proposal || lifecycle.signal.aborted) return;
+    setCatalogEnrichmentState((current) => ({ ...current, busy: true, problem: undefined, accepted: undefined }));
+    const result = await props.catalogEnrichmentPort.reviewAttention({
+      scope: props.scope,
+      proposalId: proposal.proposalId,
+      review,
+      signal: lifecycle.signal,
+    });
+    if (lifecycle.signal.aborted) return;
+    if (!result.ok) {
+      setCatalogEnrichmentState({ proposal, problem: result.problem });
+      return;
+    }
+    setCatalogEnrichmentState({ proposal: result.data });
+  }
+
   return <>
     <ImportControlRoomView
       model={model}
@@ -269,6 +292,7 @@ function ConnectedImportControlRoom(props: {
         state={catalogEnrichmentState}
         onReview={() => { void reviewCatalogEnrichment(); }}
         onAcceptReady={() => { void acceptCatalogEnrichment(); }}
+        onReviewAttention={(review) => { void reviewCatalogEnrichmentAttention(review); }}
       />
     </div></section></div> : null}
   </>;

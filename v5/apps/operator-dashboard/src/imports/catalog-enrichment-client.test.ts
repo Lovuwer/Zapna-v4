@@ -5,6 +5,7 @@ describe("catalog enrichment client", () => {
   it("sends only staged coordinates for review and only acceptance flags for bulk acceptance", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 201, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 200, headers: { "content-type": "application/json" } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         enrichmentReviewId: "review-1",
         accepted: { names: 2, categories: 2, publishableProducts: 2 },
@@ -35,12 +36,29 @@ describe("catalog enrichment client", () => {
     expect(new Headers(firstInit?.headers).get("authorization")).toBe("Bearer token-1");
     expect(new Headers(firstInit?.headers).get("X-Device-Binding-Proof")).toBe("proof-1");
 
+    const reviewed = await client.reviewAttention({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      proposalId: "proposal-1",
+      review: {
+        kind: "name",
+        sourceProductIdentity: "1003",
+        decision: "keep_source",
+      },
+    });
+    expect(reviewed.ok).toBe(true);
+    expect(fetch.mock.calls[1]?.[0]).toBe("/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals/proposal-1/review-attention");
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      kind: "name",
+      sourceProductIdentity: "1003",
+      decision: "keep_source",
+    });
+
     const accepted = await client.acceptReady({
       scope: { storeId: "store-1", outletId: "outlet-1" },
       proposalId: "proposal-1",
     });
     expect(accepted.ok).toBe(true);
-    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({
       acceptReadyNames: true,
       acceptReadyCategories: true,
     });
@@ -53,13 +71,16 @@ function proposalPayload() {
     mappingProfileId: "profile-1",
     parseRunId: "parse-1",
     parseRunVersion: 7,
+    taxonomy: [
+      { categoryId: "chips-namkeens", displayName: "Chips and Namkeens", parentCategoryId: "snacks-drinks" },
+    ],
     names: {
       summary: { ready: 2, attention: 1 },
       examples: [
-        { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", displayName: "Coca-Cola 750 ml", confidence: 0.99, status: "ready" },
+        { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", displayName: "Coca-Cola 750 ml", confidence: 0.99, status: "ready", canAcceptProposal: true },
       ],
       attention: [
-        { sourceProductIdentity: "1003", sourceName: "LOCAL MIX", displayName: "Local Mix Organic", confidence: 0.99, status: "attention", reason: "Adds source meaning." },
+        { sourceProductIdentity: "1003", sourceName: "LOCAL MIX", displayName: "Local Mix Organic", confidence: 0.99, status: "attention", canAcceptProposal: false, reason: "Adds source meaning." },
       ],
     },
     categories: {

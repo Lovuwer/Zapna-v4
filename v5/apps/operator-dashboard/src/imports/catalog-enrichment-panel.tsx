@@ -1,21 +1,28 @@
 "use client";
 
 import React from "react";
-import type { CatalogEnrichmentViewState } from "./catalog-enrichment";
+import type {
+  CatalogEnrichmentAttentionReview,
+  CatalogEnrichmentTaxonomyCategory,
+  CatalogEnrichmentViewState,
+} from "./catalog-enrichment";
 
 export function CatalogEnrichmentPanel({
   enabled,
   state,
   onReview,
   onAcceptReady,
+  onReviewAttention,
 }: Readonly<{
   enabled: boolean;
   state: CatalogEnrichmentViewState;
   onReview(): void;
   onAcceptReady(): void;
+  onReviewAttention(review: CatalogEnrichmentAttentionReview): void;
 }>) {
   const proposal = state.proposal;
   const readyNames = proposal?.names.summary.ready ?? 0;
+  const readyCategories = proposal?.categories.summary.ready ?? 0;
 
   if (!proposal) {
     return <section aria-labelledby="catalog-enrichment-title">
@@ -73,7 +80,23 @@ export function CatalogEnrichmentPanel({
 
     {proposal.names.attention.length > 0 ? <div>
       <p className="section-label">Name exceptions</p>
-      <ul>{proposal.names.attention.map((item) => <li key={item.sourceProductIdentity}><strong>{item.sourceName}</strong> → {item.displayName}: {item.reason ?? "Needs review."}</li>)}</ul>
+      <ul>{proposal.names.attention.map((item) => <li key={item.sourceProductIdentity}>
+        <strong>{item.sourceName}</strong> → {item.displayName}: {item.reason ?? "Needs review."}
+        <div className="action-row">
+          <button
+            type="button"
+            disabled={state.busy || !item.canAcceptProposal}
+            aria-label={`Use proposed name for ${item.sourceName}`}
+            onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "accept_proposal" })}
+          >Use proposed name</button>
+          <button
+            type="button"
+            disabled={state.busy}
+            aria-label={`Keep source name for ${item.sourceName}`}
+            onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "keep_source" })}
+          >Keep source name</button>
+        </div>
+      </li>)}</ul>
     </div> : null}
 
     {proposal.categories.attention.length > 0 ? <div>
@@ -81,7 +104,19 @@ export function CatalogEnrichmentPanel({
       <ul>{proposal.categories.attention.map((item) => {
         const key = "sourceCategory" in item ? item.sourceCategory : item.sourceProductIdentity;
         const label = "sourceCategory" in item ? item.sourceCategory : item.sourceName;
-        return <li key={key}><strong>{label}</strong>: {item.reason ?? "Needs review."}</li>;
+        return <li key={key}>
+          <strong>{label}</strong>: {item.reason ?? "Needs review."}
+          <CategoryReviewControl
+            disabled={Boolean(state.busy)}
+            label={label}
+            taxonomy={proposal.taxonomy}
+            onApply={(categoryId) => onReviewAttention(
+              "sourceCategory" in item
+                ? { kind: "source_category", sourceCategory: item.sourceCategory, categoryId }
+                : { kind: "category", sourceProductIdentity: item.sourceProductIdentity, categoryId },
+            )}
+          />
+        </li>;
       })}</ul>
     </div> : null}
 
@@ -91,8 +126,40 @@ export function CatalogEnrichmentPanel({
     <div className="action-row">
       <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
       <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || readyNames === 0} onClick={onAcceptReady}>
-        Accept {readyNames} ready names
+        Accept {readyNames} ready names and {readyCategories} ready category decisions
       </button>
     </div>
   </section>;
+}
+
+function CategoryReviewControl({
+  disabled,
+  label,
+  taxonomy,
+  onApply,
+}: Readonly<{
+  disabled: boolean;
+  label: string;
+  taxonomy: readonly CatalogEnrichmentTaxonomyCategory[];
+  onApply(categoryId: string): void;
+}>) {
+  const [categoryId, setCategoryId] = React.useState("");
+
+  return <div className="action-row">
+    <select
+      aria-label={`Category for ${label}`}
+      disabled={disabled}
+      value={categoryId}
+      onChange={(event) => setCategoryId(event.currentTarget.value)}
+    >
+      <option value="">Choose Zapna category</option>
+      {taxonomy.map((category) => <option key={category.categoryId} value={category.categoryId}>{category.displayName}</option>)}
+    </select>
+    <button
+      type="button"
+      disabled={disabled || categoryId === ""}
+      aria-label={`Apply category for ${label}`}
+      onClick={() => onApply(categoryId)}
+    >Apply category</button>
+  </div>;
 }

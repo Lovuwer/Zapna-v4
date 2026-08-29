@@ -38,7 +38,7 @@ test("golden 19, 20 and 42 propose safe customer names and fixed-taxonomy mappin
     assert.equal(response.statusCode, 201);
     const proposal = response.json();
     assert.deepEqual(proposal.names.summary, { ready: 3, attention: 1 });
-    assert.deepEqual(proposal.categories.summary, { ready: 3, attention: 1 });
+    assert.deepEqual(proposal.categories.summary, { ready: 4, attention: 1 });
     assert.equal(proposal.names.examples[0].sourceName, "COCACOLA PET 750ML");
     assert.equal(proposal.names.examples[0].displayName, "Coca-Cola 750 ml");
     assert.equal(proposal.names.examples[0].status, "ready");
@@ -53,13 +53,22 @@ test("golden 19, 20 and 42 propose safe customer names and fixed-taxonomy mappin
     assert.equal(sourceMappings.get("BISCUIT")?.categoryId, "biscuits-cakes");
     assert.equal(sourceMappings.get("LOCAL MIX")?.categoryId, null);
     assert.equal(sourceMappings.get("LOCAL MIX")?.status, "attention");
-    assert.deepEqual(proposal.categories.individualMappings, [{
-      sourceProductIdentity: "1004",
-      sourceName: "MYSORE PAK 200GM",
-      categoryId: "sweet-corner",
-      confidence: 0.95,
-      status: "ready",
-    }]);
+    assert.deepEqual(proposal.categories.individualMappings, [
+      {
+        sourceProductIdentity: "1003",
+        sourceName: "LOCAL MIX 1 PC",
+        categoryId: "chips-namkeens",
+        confidence: 0.91,
+        status: "ready",
+      },
+      {
+        sourceProductIdentity: "1004",
+        sourceName: "MYSORE PAK 200GM",
+        categoryId: "sweet-corner",
+        confidence: 0.95,
+        status: "ready",
+      },
+    ]);
 
     assert.equal(provider.enrichmentInputs.length, 1);
     const input = provider.enrichmentInputs[0]!;
@@ -74,6 +83,13 @@ test("golden 19, 20 and 42 propose safe customer names and fixed-taxonomy mappin
       ],
     );
     assert.doesNotMatch(JSON.stringify(input), /ITEMCODE|BARCODE|MRP|SELLINGPRICE|STOCK|890123456789|"1001"|"1002"|"1003"|"1004"/);
+    assert.equal(provider.fallbackInputs.length, 1);
+    assert.deepEqual(provider.fallbackInputs[0]?.products, [{
+      productRef: "p3",
+      sourceName: "LOCAL MIX 1 PC",
+      sourceCategory: "LOCAL MIX",
+    }]);
+    assert.deepEqual(Object.keys(provider.fallbackInputs[0] ?? {}).sort(), ["allowedTaxonomy", "products"]);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -107,7 +123,7 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
       payload: { acceptReadyNames: true, acceptReadyCategories: true },
     });
     assert.equal(accepted.statusCode, 201);
-    assert.deepEqual(accepted.json().accepted, { names: 3, categories: 3, publishableProducts: 3 });
+    assert.deepEqual(accepted.json().accepted, { names: 3, categories: 4, publishableProducts: 3 });
     assert.deepEqual(accepted.json().attention, { names: 1, categories: 1 });
 
     const publication = await app.inject({
@@ -226,7 +242,313 @@ test("browser-supplied rows and commerce mutations are rejected at the enrichmen
   }
 });
 
-function stagedBackend(): SourceSkuPreviewBackend {
+test("attention review fails closed through the same protected operator seam", async () => {
+  const authorizationCalls: string[][] = [];
+  const app = buildApp({
+    authorizeMappingProfile: async ({ requiredCapabilities }) => {
+      authorizationCalls.push([...requiredCapabilities]);
+      return {
+        ok: false,
+        statusCode: 401,
+        code: "auth.operator_required",
+        title: "An authenticated operator session is required.",
+      };
+    },
+  });
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/proposal-1/review-attention`,
+      payload: {
+        kind: "name",
+        sourceProductIdentity: "1003",
+        decision: "keep_source",
+      },
+    });
+
+    assert.equal(response.statusCode, 401);
+    assert.equal(response.json().code, "auth.operator_required");
+    assert.deepEqual(authorizationCalls, [["mapping.suggestion.review"]]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("operator attention review resolves uncertain names and source categories before publication", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201);
+    const proposalId = proposed.json().proposalId as string;
+
+    const reviewedCategory = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposalId}/review-attention`,
+      payload: {
+        kind: "source_category",
+        sourceCategory: "LOCAL MIX",
+        categoryId: "chips-namkeens",
+      },
+    });
+    assert.equal(reviewedCategory.statusCode, 200);
+    const reviewedCategoryBody = reviewedCategory.json();
+    assert.deepEqual(reviewedCategoryBody.categories.summary, { ready: 4, attention: 0 });
+    assert.equal(
+      reviewedCategoryBody.categories.sourceCategoryMappings.find(
+        (item: { sourceCategory: string }) => item.sourceCategory === "LOCAL MIX",
+      )?.status,
+      "ready",
+    );
+    assert.equal(
+      reviewedCategoryBody.categories.individualMappings.some(
+        (item: { sourceProductIdentity: string }) => item.sourceProductIdentity === "1003",
+      ),
+      false,
+    );
+
+    const reviewedName = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposalId}/review-attention`,
+      payload: {
+        kind: "name",
+        sourceProductIdentity: "1003",
+        decision: "keep_source",
+      },
+    });
+    assert.equal(reviewedName.statusCode, 200);
+    assert.deepEqual(reviewedName.json().names.summary, { ready: 4, attention: 0 });
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+    });
+    assert.equal(accepted.statusCode, 201);
+    assert.deepEqual(accepted.json().accepted, { names: 4, categories: 4, publishableProducts: 4 });
+    assert.deepEqual(accepted.json().attention, { names: 0, categories: 0 });
+
+    const publication = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: PARSE_RUN_VERSION,
+        enrichmentReviewId: accepted.json().enrichmentReviewId,
+      },
+    });
+    assert.equal(publication.statusCode, 201);
+    assert.deepEqual(publication.json().summary, { total: 4, published: 4, unpublished: 0 });
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    const localMix = browse.json().data.products.find((product: { name: string }) => product.name === "LOCAL MIX 1 PC");
+    assert.ok(localMix);
+    assert.equal(localMix.subcategoryId, "chips-namkeens");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("attention review rejects unsupported AI wording instead of turning it into a ready name", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201);
+
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: {
+        kind: "name",
+        sourceProductIdentity: "1003",
+        decision: "accept_proposal",
+      },
+    });
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "catalog.enrichment_name_unsupported");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 20 lets an uncertain product category resolve only to the fixed taxonomy", async () => {
+  const rows = [
+    ["2101", "8901234567801", "MYSTERY SNACK 100GM", "", "20.00", "18.00", "5"],
+  ] as const;
+  const provider = stubGeminiWithResponder(() => ({
+    names: [{ productRef: "p1", displayName: "Mystery Snack 100 g", confidence: 0.99 }],
+    sourceCategories: [],
+    individualCategories: [{ productRef: "p1", categoryId: null, confidence: 0.45 }],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201);
+    assert.deepEqual(proposed.json().categories.summary, { ready: 0, attention: 1 });
+
+    const invalid = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: { kind: "category", sourceProductIdentity: "2101", categoryId: "invented-snacks" },
+    });
+    assert.equal(invalid.statusCode, 400);
+    assert.equal(invalid.json().code, "catalog.enrichment_taxonomy_category_invalid");
+
+    const reviewed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposed.json().proposalId}/review-attention`,
+      payload: { kind: "category", sourceProductIdentity: "2101", categoryId: "chips-namkeens" },
+    });
+    assert.equal(reviewed.statusCode, 200);
+    assert.deepEqual(reviewed.json().categories.summary, { ready: 1, attention: 0 });
+    assert.equal(reviewed.json().categories.individualMappings[0].categoryId, "chips-namkeens");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("supported source spelling cleanup remains eligible for bulk name acceptance", async () => {
+  const rows = [
+    ["2001", "8901234567800", "COLGATE MAXFRSH RED 150GM", "", "120.00", "110.00", "10"],
+  ] as const;
+  const provider = stubGeminiWithResponder((input) => {
+    assert.equal(input.products?.[0]?.sourceName, "COLGATE MAXFRSH RED 150GM");
+    return {
+      names: [{ productRef: "p1", displayName: "Colgate MaxFresh Red 150 g", confidence: 0.99 }],
+      sourceCategories: [],
+      individualCategories: [{ productRef: "p1", categoryId: "health-pharma", confidence: 0.99 }],
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(response.json().names.summary, { ready: 1, attention: 0 });
+    assert.equal(response.json().names.examples[0].displayName, "Colgate MaxFresh Red 150 g");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 42 keeps dozens of ordinary names bulk-reviewable while isolating a small ambiguous subset", async () => {
+  const rows = Array.from({ length: 32 }, (_, index) => [
+    `3${String(index + 1).padStart(3, "0")}`,
+    `89012345${String(index + 1).padStart(5, "0")}`,
+    `GOOD DAY PACK ${String(index + 1).padStart(2, "0")} 100GM`,
+    "BISCUIT",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubGeminiWithResponder((input) => ({
+    names: input.products.map((product: { productRef: string; sourceName: string }, index: number) => ({
+      productRef: product.productRef,
+      displayName: index < 30
+        ? product.sourceName.replace("GOOD DAY", "Good Day").replace("100GM", "100 g")
+        : product.sourceName.replace("GOOD DAY", "Good Day Organic").replace("100GM", "100 g"),
+      confidence: 0.99,
+    })),
+    sourceCategories: [{ sourceCategory: "BISCUIT", categoryId: "biscuits-cakes", confidence: 0.99 }],
+    individualCategories: [],
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(response.statusCode, 201);
+    const proposal = response.json();
+    assert.deepEqual(proposal.names.summary, { ready: 30, attention: 2 });
+    assert.equal(proposal.names.examples.length, 5);
+    assert.equal(proposal.names.attention.length, 2);
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${proposal.proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+    });
+    assert.equal(accepted.statusCode, 201);
+    assert.deepEqual(accepted.json().accepted, { names: 30, categories: 1, publishableProducts: 30 });
+    assert.deepEqual(accepted.json().attention, { names: 2, categories: 0 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+function stagedBackend(rows: readonly (readonly string[])[] = ROWS): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       assert.equal(parseRunId, PARSE_RUN_ID);
@@ -238,7 +560,7 @@ function stagedBackend(): SourceSkuPreviewBackend {
           parseRunId,
           version: PARSE_RUN_VERSION,
           state: "staged",
-          stagedRowCount: ROWS.length,
+          stagedRowCount: rows.length,
         },
       };
     },
@@ -251,7 +573,7 @@ function stagedBackend(): SourceSkuPreviewBackend {
       return {
         ok: true,
         data: {
-          items: ROWS.map((values, index) => ({
+          items: rows.map((values, index) => ({
             stagedRowId: `staged-${index + 1}`,
             sourceSheetName: "Stock",
             rowNumber: index + 2,
@@ -267,9 +589,48 @@ function stagedBackend(): SourceSkuPreviewBackend {
   };
 }
 
+function stubGeminiWithResponder(
+  responder: (input: Record<string, any>) => Record<string, unknown>,
+): { fetch: typeof globalThis.fetch; restoreEnvironment(): void } {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+
+  return {
+    fetch: async (_url, init) => {
+      const request = JSON.parse(String(init?.body ?? "{}")) as {
+        contents?: readonly { parts?: readonly { text?: string }[] }[];
+      };
+      const input = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as Record<string, any>;
+      const payload = Array.isArray(input.headers)
+        ? {
+            mappings: HEADERS.map((sourceHeader, index) => ({
+              sourceHeader,
+              targetField: TARGETS[index],
+              confidence: 0.99,
+              explanation: "The source column matches this confirmed field.",
+            })),
+            uncertainties: [],
+          }
+        : responder(input);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+    restoreEnvironment() {
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    },
+  };
+}
+
 function stubGemini(): {
   fetch: typeof globalThis.fetch;
   enrichmentInputs: Record<string, any>[];
+  fallbackInputs: Record<string, any>[];
   restoreEnvironment(): void;
 } {
   const originalApiKey = process.env.GEMINI_API_KEY;
@@ -277,9 +638,11 @@ function stubGemini(): {
   process.env.GEMINI_API_KEY = "test-key";
   process.env.GEMINI_MODEL = "gemini-test";
   const enrichmentInputs: Record<string, any>[] = [];
+  const fallbackInputs: Record<string, any>[] = [];
 
   return {
     enrichmentInputs,
+    fallbackInputs,
     fetch: async (_url, init) => {
       const request = JSON.parse(String(init?.body ?? "{}")) as {
         contents?: readonly { parts?: readonly { text?: string }[] }[];
@@ -296,7 +659,9 @@ function stubGemini(): {
             })),
             uncertainties: [],
           }
-        : enrichmentResponse(input, enrichmentInputs);
+        : Array.isArray(input.sourceCategories)
+          ? enrichmentResponse(input, enrichmentInputs)
+          : fallbackEnrichmentResponse(input, fallbackInputs);
       return new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
       }), { status: 200, headers: { "content-type": "application/json" } });
@@ -307,6 +672,20 @@ function stubGemini(): {
       if (originalModel === undefined) delete process.env.GEMINI_MODEL;
       else process.env.GEMINI_MODEL = originalModel;
     },
+  };
+}
+
+function fallbackEnrichmentResponse(input: Record<string, any>, captures: Record<string, any>[]) {
+  captures.push(structuredClone(input));
+  assert.deepEqual(input.products, [{
+    productRef: "p3",
+    sourceName: "LOCAL MIX 1 PC",
+    sourceCategory: "LOCAL MIX",
+  }]);
+  return {
+    individualCategories: [
+      { productRef: "p3", categoryId: "chips-namkeens", confidence: 0.91 },
+    ],
   };
 }
 

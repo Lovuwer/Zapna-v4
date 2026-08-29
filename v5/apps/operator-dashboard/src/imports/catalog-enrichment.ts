@@ -12,8 +12,21 @@ export type CatalogEnrichmentNameProposal = Readonly<{
   displayName: string;
   confidence: number;
   status: "ready" | "attention";
+  canAcceptProposal: boolean;
   reason?: string;
 }>;
+
+export type CatalogEnrichmentTaxonomyCategory = Readonly<{
+  categoryId: string;
+  displayName: string;
+  parentCategoryId: string | null;
+}>;
+
+export type CatalogEnrichmentAttentionReview = Readonly<
+  | { kind: "name"; sourceProductIdentity: string; decision: "accept_proposal" | "keep_source" }
+  | { kind: "category"; sourceProductIdentity: string; categoryId: string }
+  | { kind: "source_category"; sourceCategory: string; categoryId: string }
+>;
 
 export type CatalogEnrichmentSourceCategoryProposal = Readonly<{
   sourceCategory: string;
@@ -37,6 +50,7 @@ export type CatalogEnrichmentProposal = Readonly<{
   mappingProfileId: string;
   parseRunId: string;
   parseRunVersion: number;
+  taxonomy: readonly CatalogEnrichmentTaxonomyCategory[];
   names: Readonly<{
     summary: Readonly<{ ready: number; attention: number }>;
     examples: readonly CatalogEnrichmentNameProposal[];
@@ -80,6 +94,12 @@ export type CatalogEnrichmentPort = Readonly<{
     mappingProfileId: string;
     parseRunId: string;
     parseRunVersion: number;
+    signal?: AbortSignal;
+  }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>>;
+  reviewAttention(input: Readonly<{
+    scope: Readonly<{ storeId: string; outletId: string }>;
+    proposalId: string;
+    review: CatalogEnrichmentAttentionReview;
     signal?: AbortSignal;
   }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>>;
   acceptReady(input: Readonly<{
@@ -164,6 +184,19 @@ export function createCatalogEnrichmentClient(options: Readonly<{
       }
       return result;
     },
+    reviewAttention: async (input) => {
+      const result = await request(
+        `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/review-attention`,
+        input.review,
+        parseProposal,
+        input.signal,
+      );
+      if (!result.ok) return result;
+      if (result.data.proposalId !== input.proposalId) {
+        return { ok: false, problem: { code: "contract.incompatible", title: "The catalog enrichment review belongs to a different proposal.", retryable: false } };
+      }
+      return result;
+    },
     acceptReady: (input) => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/accept-ready`,
       { acceptReadyNames: true, acceptReadyCategories: true },
@@ -174,7 +207,7 @@ export function createCatalogEnrichmentClient(options: Readonly<{
 }
 
 function parseProposal(input: unknown): CatalogEnrichmentProposal | null {
-  if (!isRecord(input) || typeof input.proposalId !== "string" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.names) || !isRecord(input.categories)) return null;
+  if (!isRecord(input) || typeof input.proposalId !== "string" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !Array.isArray(input.taxonomy) || !isRecord(input.names) || !isRecord(input.categories)) return null;
   const namesSummary = parseSummary(input.names.summary);
   const categorySummary = parseSummary(input.categories.summary);
   if (!namesSummary || !categorySummary || !Array.isArray(input.names.examples) || !Array.isArray(input.names.attention) || !Array.isArray(input.categories.sourceCategoryMappings) || !Array.isArray(input.categories.individualMappings) || !Array.isArray(input.categories.attention)) return null;
@@ -183,7 +216,8 @@ function parseProposal(input: unknown): CatalogEnrichmentProposal | null {
   const nameAttention = input.names.attention.map(parseNameProposal);
   const sourceCategoryMappings = input.categories.sourceCategoryMappings.map(parseSourceCategoryProposal);
   const individualMappings = input.categories.individualMappings.map(parseIndividualCategoryProposal);
-  if (examples.some((item) => item === null) || nameAttention.some((item) => item === null) || sourceCategoryMappings.some((item) => item === null) || individualMappings.some((item) => item === null)) return null;
+  const taxonomy = input.taxonomy.map(parseTaxonomyCategory);
+  if (examples.some((item) => item === null) || nameAttention.some((item) => item === null) || sourceCategoryMappings.some((item) => item === null) || individualMappings.some((item) => item === null) || taxonomy.some((item) => item === null)) return null;
 
   const categoryAttention: Array<CatalogEnrichmentSourceCategoryProposal | CatalogEnrichmentIndividualCategoryProposal> = [];
   for (const raw of input.categories.attention) {
@@ -199,6 +233,7 @@ function parseProposal(input: unknown): CatalogEnrichmentProposal | null {
     mappingProfileId: input.mappingProfileId,
     parseRunId: input.parseRunId,
     parseRunVersion: input.parseRunVersion,
+    taxonomy: taxonomy as CatalogEnrichmentTaxonomyCategory[],
     names: {
       summary: namesSummary,
       examples: examples as CatalogEnrichmentNameProposal[],
@@ -231,14 +266,24 @@ function parseAcceptance(input: unknown): CatalogEnrichmentAcceptance | null {
 }
 
 function parseNameProposal(input: unknown): CatalogEnrichmentNameProposal | null {
-  if (!isRecord(input) || typeof input.sourceProductIdentity !== "string" || typeof input.sourceName !== "string" || typeof input.displayName !== "string" || !validConfidence(input.confidence) || !validStatus(input.status) || (input.reason !== undefined && typeof input.reason !== "string")) return null;
+  if (!isRecord(input) || typeof input.sourceProductIdentity !== "string" || typeof input.sourceName !== "string" || typeof input.displayName !== "string" || !validConfidence(input.confidence) || !validStatus(input.status) || typeof input.canAcceptProposal !== "boolean" || (input.reason !== undefined && typeof input.reason !== "string")) return null;
   return {
     sourceProductIdentity: input.sourceProductIdentity,
     sourceName: input.sourceName,
     displayName: input.displayName,
     confidence: input.confidence,
     status: input.status,
+    canAcceptProposal: input.canAcceptProposal,
     ...(typeof input.reason === "string" ? { reason: input.reason } : {}),
+  };
+}
+
+function parseTaxonomyCategory(input: unknown): CatalogEnrichmentTaxonomyCategory | null {
+  if (!isRecord(input) || typeof input.categoryId !== "string" || typeof input.displayName !== "string" || (input.parentCategoryId !== null && typeof input.parentCategoryId !== "string")) return null;
+  return {
+    categoryId: input.categoryId,
+    displayName: input.displayName,
+    parentCategoryId: input.parentCategoryId,
   };
 }
 
