@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import type { CatalogEnrichmentViewState } from "./catalog-enrichment";
 
 export function CatalogEnrichmentPanel({
