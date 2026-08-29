@@ -59,6 +59,14 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     ["catalog.import.validate"],
   ],
   [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals",
+    ["mapping.suggestion.review"],
+  ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/accept-ready",
+    ["mapping.suggestion.review"],
+  ],
+  [
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications",
     ["catalog.import.apply"],
   ],
