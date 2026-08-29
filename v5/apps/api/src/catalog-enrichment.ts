@@ -10,11 +10,19 @@ import type {
   SourceSkuPreviewParseRunSummary,
   SourceSkuPreviewStagedRow,
 } from "./source-sku-preview.js";
+import {
+  bindCurrentSourceColumns,
+  hasStrongCommerceTypeDrift,
+  hasStrongIdentityDrift,
+  inferredSourceHeaderRowNumber,
+  sameSourceColumns,
+} from "./source-column-shape.js";
 
 export type CatalogEnrichmentMappingProfile = Readonly<{
   mappingProfileId: string;
   sourceShape: Readonly<{
     sheetName: string;
+    headerRowNumber: number;
     headers: readonly string[];
   }>;
   sourceProductIdentity: Readonly<{
@@ -239,7 +247,7 @@ const READY_CONFIDENCE = 0.8;
 export function registerCatalogEnrichmentRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
-  catalogState: Pick<CatalogState, "readCanonicalVariants">,
+  catalogState: Pick<CatalogState, "readCanonicalVariants" | "readScope">,
 ): CatalogEnrichmentReviewLookup {
   const proposals = new Map<string, ProposalRecord>();
   const reviews = new Map<string, AcceptedCatalogEnrichment>();
@@ -286,12 +294,20 @@ export function registerCatalogEnrichmentRoutes(
         return reply.code(loaded.problem.statusCode).send({
           code: loaded.problem.code,
           title: loaded.problem.title,
+          ...(loaded.problem.code === "mapping.profile_drift_requires_review"
+            ? { mappingReviewRequired: true }
+            : {}),
         });
       }
 
       let enrichment: EnrichmentProducts;
       try {
-        enrichment = await classifyEnrichmentProducts(loaded.products, catalogState);
+        enrichment = await classifyEnrichmentProducts(
+          loaded.products,
+          catalogState,
+          request.params.storeId,
+          request.params.outletId,
+        );
       } catch {
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
@@ -1047,8 +1063,28 @@ async function loadProducts(
   const staged = await loadStagedRows(backend, backendInput, summaryResult.data);
   if (!staged.ok) return staged;
   const selected = staged.rows.filter((row) => row.sourceSheetName === profile.sourceShape.sheetName);
-  if (selected.length === 0) {
-    return failure(409, "source_sku.source_shape_mismatch", "The staged inventory does not contain rows for the confirmed source sheet.");
+  if (selected.length === 0) return mappingDriftFailure();
+  if (inferredSourceHeaderRowNumber(selected) !== profile.sourceShape.headerRowNumber) {
+    return mappingDriftFailure();
+  }
+
+  const currentSourceColumns = selected[0]!.sourceColumns;
+  if (selected.some((row) => !sameSourceColumns(row.sourceColumns, currentSourceColumns))) {
+    return mappingDriftFailure();
+  }
+  const binding = bindCurrentSourceColumns(
+    profile.sourceShape.headers,
+    relevantSourceHeaders(profile),
+    currentSourceColumns,
+  );
+  if (!binding.ok) return mappingDriftFailure();
+
+  const profileOrderedRows = selected.map((row) => ({
+    values: binding.profileColumnIndexes.map((currentColumnIndex) =>
+      currentColumnIndex < 0 ? "" : (row.normalizedValues[`column:${currentColumnIndex + 1}`] ?? "")),
+  }));
+  if (hasStrongCommerceTypeDrift(profile, profileOrderedRows) || hasStrongIdentityDrift(profile, profileOrderedRows)) {
+    return mappingDriftFailure();
   }
 
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
@@ -1056,20 +1092,30 @@ async function loadProducts(
   const categoryIndex = mappedIndex(profile, "category");
   const barcodeIndex = mappedIndex(profile, "barcode");
   if (identityIndex < 0 || nameIndex === undefined) return incompatibleContract();
+  const currentIndex = (profileIndex: number | undefined): number | undefined => {
+    if (profileIndex === undefined) return undefined;
+    const resolved = binding.profileColumnIndexes[profileIndex];
+    return resolved === undefined || resolved < 0 ? undefined : resolved;
+  };
+  const currentIdentityIndex = currentIndex(identityIndex);
+  const currentNameIndex = currentIndex(nameIndex);
+  const currentCategoryIndex = currentIndex(categoryIndex);
+  const currentBarcodeIndex = currentIndex(barcodeIndex);
+  if (currentIdentityIndex === undefined || currentNameIndex === undefined) return mappingDriftFailure();
 
   const products: ProductEvidence[] = [];
   const seenIdentities = new Set<string>();
   for (const row of selected) {
-    const sourceProductIdentity = normalizedText(row.normalizedValues[`column:${identityIndex + 1}`] ?? "");
-    const sourceName = normalizedText(row.normalizedValues[`column:${nameIndex + 1}`] ?? "");
+    const sourceProductIdentity = normalizedText(row.normalizedValues[`column:${currentIdentityIndex + 1}`] ?? "");
+    const sourceName = normalizedText(row.normalizedValues[`column:${currentNameIndex + 1}`] ?? "");
     if (!sourceProductIdentity || !sourceName || seenIdentities.has(sourceProductIdentity)) continue;
     seenIdentities.add(sourceProductIdentity);
-    const sourceCategory = categoryIndex === undefined
+    const sourceCategory = currentCategoryIndex === undefined
       ? null
-      : normalizedText(row.normalizedValues[`column:${categoryIndex + 1}`] ?? "");
-    const barcode = barcodeIndex === undefined
+      : normalizedText(row.normalizedValues[`column:${currentCategoryIndex + 1}`] ?? "");
+    const barcode = currentBarcodeIndex === undefined
       ? null
-      : normalizedText(row.normalizedValues[`column:${barcodeIndex + 1}`] ?? "");
+      : normalizedText(row.normalizedValues[`column:${currentBarcodeIndex + 1}`] ?? "");
     products.push({
       productRef: `p${products.length + 1}`,
       sourceProductIdentity,
@@ -1086,10 +1132,21 @@ async function loadProducts(
 
 async function classifyEnrichmentProducts(
   products: readonly ProductEvidence[],
-  catalogState: Pick<CatalogState, "readCanonicalVariants">,
+  catalogState: Pick<CatalogState, "readCanonicalVariants" | "readScope">,
+  storeId: string,
+  outletId: string,
 ): Promise<EnrichmentProducts> {
+  const existingScope = await catalogState.readScope(storeId, outletId);
+  const knownSourceIdentities = new Set(
+    existingScope?.products.flatMap((product) =>
+      product.variants.flatMap((variant) => variant.source ? [variant.source.sourceProductIdentity] : []),
+    ) ?? [],
+  );
+  const unknownProducts = products.filter(
+    (product) => !knownSourceIdentities.has(product.sourceProductIdentity),
+  );
   const gtins = new Set<string>();
-  for (const product of products) {
+  for (const product of unknownProducts) {
     if (!product.barcode) continue;
     const gtin = normalizeTrustworthyGtin(product.barcode);
     if (gtin) gtins.add(gtin);
@@ -1100,7 +1157,7 @@ async function classifyEnrichmentProducts(
     canonical: CanonicalVariantRecord;
     members: Array<FamilyProposal["members"][number]>;
   }>();
-  for (const product of products) {
+  for (const product of unknownProducts) {
     const gtin = product.barcode ? normalizeTrustworthyGtin(product.barcode) : undefined;
     if (!gtin) {
       result.push(product);
@@ -1138,7 +1195,7 @@ async function classifyEnrichmentProducts(
     canonicalProductId: canonical.product.id,
     members,
   }));
-  return { products: result, lockedFamilies, sourceSkuCount: products.length };
+  return { products: result, lockedFamilies, sourceSkuCount: unknownProducts.length };
 }
 
 function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: string): number | undefined {
@@ -1146,6 +1203,15 @@ function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: stri
   if (!mapping) return undefined;
   const index = profile.sourceShape.headers.indexOf(mapping.sourceHeader);
   return index >= 0 ? index : undefined;
+}
+
+function relevantSourceHeaders(profile: CatalogEnrichmentMappingProfile): readonly string[] {
+  return [...new Set([
+    profile.sourceProductIdentity.sourceHeader,
+    ...profile.mappings
+      .filter((mapping) => !mapping.ignored && mapping.targetField !== null)
+      .map((mapping) => mapping.sourceHeader),
+  ])];
 }
 
 async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<ProviderResult> {
@@ -1803,6 +1869,7 @@ function validSummary(summary: SourceSkuPreviewParseRunSummary, parseRunId: stri
 function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
   return typeof row.stagedRowId === "string" && row.stagedRowId.length > 0 &&
     typeof row.sourceSheetName === "string" && row.sourceSheetName.trim().length > 0 &&
+    Array.isArray(row.sourceColumns) && row.sourceColumns.every((column) => typeof column === "string") &&
     Number.isSafeInteger(row.rowNumber) && row.rowNumber >= 1 &&
     typeof row.rowHash === "string" && row.rowHash.length > 0 &&
     isRecord(row.normalizedValues) &&
@@ -1843,6 +1910,14 @@ function incompatibleContract(): Readonly<{ ok: false; problem: SourceSkuPreview
       title: "The staged inventory service returned an incompatible parse projection.",
     },
   };
+}
+
+function mappingDriftFailure(): Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }> {
+  return failure(
+    409,
+    "mapping.profile_drift_requires_review",
+    "The inventory export shape materially changed. Create and human-confirm a fresh Mapping Profile before reviewing enrichment.",
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

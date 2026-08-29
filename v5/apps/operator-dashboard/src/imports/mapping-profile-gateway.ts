@@ -65,6 +65,7 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
           return {
             stagedRowId: row.staged_row_id,
             sourceSheetName: row.source_sheet_name,
+            sourceColumns: row.source_columns,
             rowNumber: row.source_row_number,
             rowHash: row.row_hash,
             normalizedValues,

@@ -162,6 +162,8 @@ function ConnectedImportControlRoom(props: {
       setMappingReviewState({ problem: result.problem });
       return;
     }
+    setSourceSkuPreviewState({});
+    setCatalogEnrichmentState({});
     setMappingReviewState({ proposal: result.data });
   }
 
@@ -228,6 +230,12 @@ function ConnectedImportControlRoom(props: {
     });
     if (lifecycle.signal.aborted) return;
     if (!result.ok) {
+      if (result.problem.mappingReviewRequired) {
+        setMappingReviewState({ problem: result.problem });
+        setSourceSkuPreviewState({});
+        setCatalogEnrichmentState({});
+        return;
+      }
       setCatalogEnrichmentState({ problem: result.problem });
       return;
     }

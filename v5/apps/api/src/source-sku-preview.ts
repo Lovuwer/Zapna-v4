@@ -1,5 +1,12 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
+import {
+  bindCurrentSourceColumns,
+  hasStrongCommerceTypeDrift,
+  hasStrongIdentityDrift,
+  inferredSourceHeaderRowNumber,
+  sameSourceColumns,
+} from "./source-column-shape.js";
 
 type SourceSkuMappingProfile = Readonly<{
   mappingProfileId: string;
@@ -101,6 +108,7 @@ export type SourceSkuPreviewParseRunSummary = Readonly<{
 export type SourceSkuPreviewStagedRow = Readonly<{
   stagedRowId: string;
   sourceSheetName: string;
+  sourceColumns: readonly string[];
   rowNumber: number;
   rowHash: string;
   normalizedValues: Readonly<Record<string, string>>;
@@ -234,20 +242,31 @@ export function registerSourceSkuPreviewRoutes(
       }
 
       const rows = staged.rows
-        .filter((row) => row.sourceSheetName === profile.sourceShape.sheetName)
-        .map((row) => stagedRowToPreviewRow(row, profile.sourceShape.headers.length));
-      if (rows.some((row) => row === null)) {
+        .filter((row) => row.sourceSheetName === profile.sourceShape.sheetName);
+      const currentSourceColumns = rows[0]?.sourceColumns;
+      if (!currentSourceColumns) return reply.code(409).send(mappingDriftProblem());
+      if (inferredSourceHeaderRowNumber(rows) !== profile.sourceShape.headerRowNumber) {
+        return reply.code(409).send(mappingDriftProblem());
+      }
+      if (rows.some((row) => !sameSourceColumns(row.sourceColumns, currentSourceColumns))) {
+        return reply.code(409).send(mappingDriftProblem());
+      }
+      const binding = bindCurrentSourceColumns(
+        profile.sourceShape.headers,
+        relevantSourceHeaders(profile),
+        currentSourceColumns,
+      );
+      if (!binding.ok) return reply.code(409).send(mappingDriftProblem());
+      const reboundRows = rows.map((row) => stagedRowToPreviewRow(row, binding.profileColumnIndexes));
+      if (reboundRows.some((row) => row === null)) {
         return reply.code(503).send({
           code: "contract.incompatible",
           title: "The staged inventory rows are not compatible with the confirmed mapping.",
         });
       }
-      const previewRows = rows as SourceSkuPreviewInputRow[];
-      if (previewRows.length === 0) {
-        return reply.code(409).send({
-          code: "source_sku.source_shape_mismatch",
-          title: "The staged inventory does not contain rows for the confirmed source sheet.",
-        });
+      const previewRows = reboundRows as SourceSkuPreviewInputRow[];
+      if (hasStrongCommerceTypeDrift(profile, previewRows) || hasStrongIdentityDrift(profile, previewRows)) {
+        return reply.code(409).send(mappingDriftProblem());
       }
 
       const preview = createPreview(profile, previewRows);
@@ -402,6 +421,7 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
   if (
     typeof row.stagedRowId !== "string" || row.stagedRowId.length === 0 ||
     typeof row.sourceSheetName !== "string" || row.sourceSheetName.trim().length === 0 ||
+    !Array.isArray(row.sourceColumns) || row.sourceColumns.some((column) => typeof column !== "string") ||
     !Number.isSafeInteger(row.rowNumber) || row.rowNumber < 1 ||
     typeof row.rowHash !== "string" || row.rowHash.length === 0 ||
     !isRecord(row.normalizedValues) || !Array.isArray(row.issueCodes)
@@ -410,14 +430,38 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
     row.issueCodes.every((code) => typeof code === "string");
 }
 
-function stagedRowToPreviewRow(row: SourceSkuPreviewStagedRow, columnCount: number): SourceSkuPreviewInputRow | null {
+function stagedRowToPreviewRow(
+  row: SourceSkuPreviewStagedRow,
+  profileColumnIndexes: readonly number[],
+): SourceSkuPreviewInputRow | null {
   const values: string[] = [];
-  for (let columnIndex = 1; columnIndex <= columnCount; columnIndex += 1) {
-    const value = row.normalizedValues[`column:${columnIndex}`];
+  for (const currentColumnIndex of profileColumnIndexes) {
+    if (currentColumnIndex < 0) {
+      values.push("");
+      continue;
+    }
+    const value = row.normalizedValues[`column:${currentColumnIndex + 1}`];
     if (value !== undefined && typeof value !== "string") return null;
     values.push(value ?? "");
   }
   return { sourceRowNumber: row.rowNumber, values };
+}
+
+function relevantSourceHeaders(profile: SourceSkuMappingProfile): readonly string[] {
+  return [...new Set([
+    profile.sourceProductIdentity.sourceHeader,
+    ...profile.mappings
+      .filter((mapping) => !mapping.ignored && mapping.targetField !== null)
+      .map((mapping) => mapping.sourceHeader),
+  ])];
+}
+
+function mappingDriftProblem(): Readonly<{ code: string; title: string; mappingReviewRequired: true }> {
+  return {
+    code: "mapping.profile_drift_requires_review",
+    title: "The inventory export shape materially changed. Create and human-confirm a fresh Mapping Profile before continuing.",
+    mappingReviewRequired: true,
+  };
 }
 
 function backendUnavailable(): SourceSkuPreviewBackendFailure {
