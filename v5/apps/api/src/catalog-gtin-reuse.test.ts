@@ -17,6 +17,7 @@ const TARGETS = [
   "stock_quantity",
 ];
 const TRUSTWORTHY_GTIN = "4006381333931";
+const SECOND_TRUSTWORTHY_GTIN = "5901234123457";
 
 test("Store B reuses Verified GTIN presentation while receiving its own Store Listing", async () => {
   const provider = stubMappingGemini();
@@ -714,7 +715,7 @@ test("known Verified GTINs complete operator enrichment without another Gemini p
     const accepted = await app.inject({
       method: "POST",
       url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${proposal.json().proposalId}/accept-ready`,
-      payload: { acceptReadyNames: true, acceptReadyCategories: true },
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(accepted.statusCode, 201, accepted.body);
     assert.equal(accepted.json().accepted.publishableProducts, 0);
@@ -735,6 +736,393 @@ test("known Verified GTINs complete operator enrichment without another Gemini p
     const storeB = await browse(app, "store-b", "outlet-b");
     assert.equal(storeB.json().data.products[0].name, "Coca-Cola Original 750 ml");
     assert.equal(storeB.json().data.products[0].variants[0].price, 4700);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("confirmed Canonical Variants keep their Product family on later stores without Gemini regrouping", async () => {
+  const provider = stubMappingGemini((products) => [{
+    displayName: "Coca-Cola Original",
+    confidence: 0.99,
+    members: products.map((product) => ({
+      productRef: product.productRef,
+      variantLabel: product.sourceName.includes("250") ? "250 ml" : "750 ml",
+    })),
+  }]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-family-a", [
+      ["A-250", TRUSTWORTHY_GTIN, "Coca-Cola Original 250 ml", "Soft Drinks", "25", "20", "8"],
+      ["A-750", SECOND_TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "50", "45", "3"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-family-b", [
+      ["B-250", TRUSTWORTHY_GTIN, "COKE ORIGINAL 250 ml", "Beverages", "30", "27", "6"],
+      ["B-750", SECOND_TRUSTWORTHY_GTIN, "COKE ORIGINAL 750 ml", "Beverages", "55", "49", "2"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const reviewA = await createAcceptedEnrichmentReview(
+      app,
+      "store-a",
+      "outlet-a",
+      profileA,
+      "parse-family-a",
+    );
+    const publishA = await publish(app, "store-a", "outlet-a", {
+      mappingProfileId: profileA,
+      parseRunId: "parse-family-a",
+      enrichmentReviewId: reviewA,
+    });
+    assert.equal(publishA.statusCode, 201, publishA.body);
+
+    const storeA = await browse(app, "store-a", "outlet-a");
+    assert.equal(storeA.statusCode, 200);
+    assert.equal(storeA.json().data.products.length, 1);
+    const canonicalProductId = storeA.json().data.products[0].id;
+    assert.deepEqual(
+      storeA.json().data.products[0].variants.map((variant: { label: string }) => variant.label),
+      ["250 ml", "750 ml"],
+    );
+
+    globalThis.fetch = async () => {
+      throw new Error("Gemini must not regroup already Verified Canonical Variants");
+    };
+    const proposalB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
+      payload: {
+        mappingProfileId: profileB,
+        parseRunId: "parse-family-b",
+        parseRunVersion: 1,
+      },
+    });
+    assert.equal(proposalB.statusCode, 201, proposalB.body);
+
+    const acceptedB = await app.inject({
+      method: "POST",
+      url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${proposalB.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(acceptedB.statusCode, 201, acceptedB.body);
+
+    const publishB = await publish(app, "store-b", "outlet-b", {
+      mappingProfileId: profileB,
+      parseRunId: "parse-family-b",
+      enrichmentReviewId: acceptedB.json().enrichmentReviewId,
+    });
+    assert.equal(publishB.statusCode, 201, publishB.body);
+
+    const storeB = await browse(app, "store-b", "outlet-b");
+    assert.equal(storeB.statusCode, 200);
+    assert.equal(storeB.json().data.products.length, 1);
+    assert.equal(storeB.json().data.products[0].id, canonicalProductId);
+    assert.deepEqual(
+      storeB.json().data.products[0].variants.map((variant: { price: number }) => variant.price),
+      [2700, 4900],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("a later store counts a Verified pack with a new pack and attaches only the new SKU to the locked canonical Product", async () => {
+  let familyPlannerCalls = 0;
+  const provider = stubMappingGemini((products) => {
+    familyPlannerCalls += 1;
+    if (familyPlannerCalls === 2) {
+      assert.equal(products.length, 1, "only the new Store B SKU should be sent for Gemini enrichment");
+      assert.equal(products[0]?.sourceName, "Coca-Cola Original 1.25 L");
+    }
+    return [{
+      displayName: "Coca-Cola Original",
+      confidence: 0.99,
+      members: products.map((product) => ({ productRef: product.productRef, variantLabel: product.sourceName })),
+    }];
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-mixed-family-a", [
+      ["A-750", SECOND_TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "50", "45", "3"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-mixed-family-b", [
+      ["B-750", SECOND_TRUSTWORTHY_GTIN, "COKE ORIGINAL 750 ml", "Beverages", "55", "49", "2"],
+      ["B-1250", "", "Coca-Cola Original 1.25 L", "Beverages", "80", "75", "5"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-mixed-family-a");
+    const publishA = await publish(app, "store-a", "outlet-a", {
+      mappingProfileId: profileA,
+      parseRunId: "parse-mixed-family-a",
+      enrichmentReviewId: reviewA,
+    });
+    assert.equal(publishA.statusCode, 201, publishA.body);
+    const storeA = await browse(app, "store-a", "outlet-a");
+    const canonicalProductId = storeA.json().data.products[0].id;
+
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const proposalB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
+      payload: { mappingProfileId: profileB, parseRunId: "parse-mixed-family-b", parseRunVersion: 1 },
+    });
+    assert.equal(proposalB.statusCode, 201, proposalB.body);
+    assert.deepEqual(proposalB.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    });
+    assert.equal(proposalB.json().families.examples[0].members.length, 2);
+    const lockedMember = proposalB.json().families.examples[0].members.find(
+      (member: { sourceProductIdentity: string }) => member.sourceProductIdentity === "B-750",
+    );
+    assert.equal(lockedMember.canSeparate, false);
+
+    const acceptedB = await app.inject({
+      method: "POST",
+      url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${proposalB.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(acceptedB.statusCode, 201, acceptedB.body);
+    const publishB = await publish(app, "store-b", "outlet-b", {
+      mappingProfileId: profileB,
+      parseRunId: "parse-mixed-family-b",
+      enrichmentReviewId: acceptedB.json().enrichmentReviewId,
+    });
+    assert.equal(publishB.statusCode, 201, publishB.body);
+
+    const storeB = await browse(app, "store-b", "outlet-b");
+    assert.equal(storeB.json().data.products.length, 1);
+    assert.equal(storeB.json().data.products[0].id, canonicalProductId);
+    assert.deepEqual(
+      storeB.json().data.products[0].variants.map((variant: { price: number }) => variant.price),
+      [4900, 7500],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("a later abbreviated Maggi pack can join the confirmed Noodles Product family without moving the Verified Variant", async () => {
+  let familyPlannerCalls = 0;
+  const provider = stubMappingGemini((products) => {
+    familyPlannerCalls += 1;
+    if (familyPlannerCalls === 2) {
+      assert.equal(products.length, 1);
+      assert.equal(products[0]?.sourceName, "MAGGI MASALA 140G");
+    }
+    return [{
+      displayName: "Maggi Masala Noodles",
+      confidence: 0.99,
+      members: products.map((product) => ({ productRef: product.productRef, variantLabel: product.sourceName })),
+    }];
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-maggi-family-a", [
+      ["A-70", TRUSTWORTHY_GTIN, "MAGGI MASALA NOODLES 70G", "Grocery", "15", "14", "9"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-maggi-family-b", [
+      ["B-70", TRUSTWORTHY_GTIN, "MAGGI MASALA 70G", "Grocery", "16", "15", "5"],
+      ["B-140", "", "MAGGI MASALA 140G", "Grocery", "30", "28", "4"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-maggi-family-a");
+    const publishA = await publish(app, "store-a", "outlet-a", {
+      mappingProfileId: profileA,
+      parseRunId: "parse-maggi-family-a",
+      enrichmentReviewId: reviewA,
+    });
+    assert.equal(publishA.statusCode, 201, publishA.body);
+    const storeA = await browse(app, "store-a", "outlet-a");
+    const canonicalProductId = storeA.json().data.products[0].id;
+
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const proposalB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
+      payload: { mappingProfileId: profileB, parseRunId: "parse-maggi-family-b", parseRunVersion: 1 },
+    });
+    assert.equal(proposalB.statusCode, 201, proposalB.body);
+    assert.deepEqual(proposalB.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    });
+
+    const acceptedB = await app.inject({
+      method: "POST",
+      url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${proposalB.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(acceptedB.statusCode, 201, acceptedB.body);
+    const publishB = await publish(app, "store-b", "outlet-b", {
+      mappingProfileId: profileB,
+      parseRunId: "parse-maggi-family-b",
+      enrichmentReviewId: acceptedB.json().enrichmentReviewId,
+    });
+    assert.equal(publishB.statusCode, 201, publishB.body);
+
+    const storeB = await browse(app, "store-b", "outlet-b");
+    assert.equal(storeB.json().data.products.length, 1);
+    assert.equal(storeB.json().data.products[0].id, canonicalProductId);
+    assert.equal(storeB.json().data.products[0].name, "Maggi Masala Noodles");
+    assert.deepEqual(
+      storeB.json().data.products[0].variants.map((variant: { label: string }) => variant.label),
+      ["70 g", "140 g"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("a canonical-anchored family keeps one Product presentation when a new GTIN row arrives before the Verified row", async () => {
+  const freshGtin = "8901234567890";
+  const provider = stubMappingGemini((products) => [{
+    displayName: "Coca-Cola Original",
+    confidence: 0.99,
+    members: products.map((product) => ({ productRef: product.productRef, variantLabel: product.sourceName })),
+  }]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-family-presentation-a", [
+      ["A-750", SECOND_TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "50", "45", "3"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-family-presentation-b", [
+      ["B-1250", freshGtin, "Coca-Cola Original 1.25 L", "Grocery", "80", "75", "5"],
+      ["B-750", SECOND_TRUSTWORTHY_GTIN, "COKE ORIGINAL 750 ml", "Beverages", "55", "49", "2"],
+    ])],
+    ["store-c/outlet-c", stagedScope("parse-family-presentation-c", [
+      ["C-1250", freshGtin, "COKE ORIGINAL 1.25 L", "Household", "85", "79", "6"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(
+      app,
+      "store-a",
+      "outlet-a",
+      profileA,
+      "parse-family-presentation-a",
+    );
+    const publishA = await publish(app, "store-a", "outlet-a", {
+      mappingProfileId: profileA,
+      parseRunId: "parse-family-presentation-a",
+      enrichmentReviewId: reviewA,
+    });
+    assert.equal(publishA.statusCode, 201, publishA.body);
+    const storeA = await browse(app, "store-a", "outlet-a");
+    const canonicalProduct = storeA.json().data.products[0];
+
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const proposalB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
+      payload: { mappingProfileId: profileB, parseRunId: "parse-family-presentation-b", parseRunVersion: 1 },
+    });
+    assert.equal(proposalB.statusCode, 201, proposalB.body);
+    assert.deepEqual(proposalB.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 1,
+      additionalVariants: 1,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    });
+    const acceptedB = await app.inject({
+      method: "POST",
+      url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${proposalB.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(acceptedB.statusCode, 201, acceptedB.body);
+    const publishB = await publish(app, "store-b", "outlet-b", {
+      mappingProfileId: profileB,
+      parseRunId: "parse-family-presentation-b",
+      enrichmentReviewId: acceptedB.json().enrichmentReviewId,
+    });
+    assert.equal(publishB.statusCode, 201, publishB.body);
+    const storeB = await browse(app, "store-b", "outlet-b");
+    assert.deepEqual(
+      pickProductPresentation(storeB.json().data.products[0]),
+      pickProductPresentation(canonicalProduct),
+    );
+
+    const profileC = await createConfirmedProfile(app, "store-c", "outlet-c");
+    globalThis.fetch = async () => {
+      throw new Error("Store C must reuse the newly Verified GTIN without another Gemini product call");
+    };
+    const proposalC = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-c/outlets/outlet-c/operator/catalog-enrichment-proposals",
+      payload: { mappingProfileId: profileC, parseRunId: "parse-family-presentation-c", parseRunVersion: 1 },
+    });
+    assert.equal(proposalC.statusCode, 201, proposalC.body);
+    const acceptedC = await app.inject({
+      method: "POST",
+      url: `/api/v1/stores/store-c/outlets/outlet-c/operator/catalog-enrichment-proposals/${proposalC.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(acceptedC.statusCode, 201, acceptedC.body);
+    const publishC = await publish(app, "store-c", "outlet-c", {
+      mappingProfileId: profileC,
+      parseRunId: "parse-family-presentation-c",
+      enrichmentReviewId: acceptedC.json().enrichmentReviewId,
+    });
+    assert.equal(publishC.statusCode, 201, publishC.body);
+    const storeC = await browse(app, "store-c", "outlet-c");
+    assert.deepEqual(
+      pickProductPresentation(storeC.json().data.products[0]),
+      pickProductPresentation(canonicalProduct),
+    );
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -981,7 +1369,15 @@ function stagedBackend(scopes: ReadonlyMap<string, ScopeRows>): SourceSkuPreview
   };
 }
 
-function stubMappingGemini(): { fetch: typeof globalThis.fetch; restoreEnvironment(): void } {
+function stubMappingGemini(
+  familyPlanner?: (
+    products: readonly { productRef: string; sourceName: string; sourceCategory?: string }[],
+  ) => readonly Readonly<{
+    displayName: string;
+    confidence: number;
+    members: readonly Readonly<{ productRef: string; variantLabel: string }>[];
+  }>[],
+): { fetch: typeof globalThis.fetch; restoreEnvironment(): void } {
   const originalApiKey = process.env.GEMINI_API_KEY;
   const originalModel = process.env.GEMINI_MODEL;
   process.env.GEMINI_API_KEY = "test-key";
@@ -1019,6 +1415,11 @@ function stubMappingGemini(): { fetch: typeof globalThis.fetch; restoreEnvironme
           individualCategories: products
             .filter((product) => product.sourceCategory === undefined)
             .map((product) => ({ productRef: product.productRef, categoryId: "grocery-kitchen", confidence: 0.99 })),
+          families: familyPlanner?.(products) ?? products.map((product) => ({
+            displayName: product.sourceName,
+            confidence: 0.99,
+            members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+          })),
         });
       } else {
         responseText = JSON.stringify({
@@ -1061,7 +1462,7 @@ async function createAcceptedEnrichmentReview(
   const accepted = await app.inject({
     method: "POST",
     url: `${scope}/catalog-enrichment-proposals/${proposal.json().proposalId}/accept-ready`,
-    payload: { acceptReadyNames: true, acceptReadyCategories: true },
+    payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
   });
   assert.equal(accepted.statusCode, 201, accepted.body);
   return accepted.json().enrichmentReviewId as string;
@@ -1137,4 +1538,20 @@ function browse(app: ReturnType<typeof buildApp>, storeId: string, outletId: str
       "x-zapna-outlet-id": outletId,
     },
   });
+}
+
+function pickProductPresentation(product: Readonly<{
+  id: string;
+  name: string;
+  categoryId: string;
+  subcategoryId?: string;
+  brand?: string;
+}>) {
+  return {
+    id: product.id,
+    name: product.name,
+    categoryId: product.categoryId,
+    ...(product.subcategoryId ? { subcategoryId: product.subcategoryId } : {}),
+    ...(product.brand ? { brand: product.brand } : {}),
+  };
 }

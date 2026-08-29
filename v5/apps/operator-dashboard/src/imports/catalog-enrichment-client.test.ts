@@ -6,10 +6,12 @@ describe("catalog enrichment client", () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 201, headers: { "content-type": "application/json" } }))
       .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 200, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 200, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 200, headers: { "content-type": "application/json" } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
         enrichmentReviewId: "review-1",
-        accepted: { names: 2, categories: 2, publishableProducts: 2 },
-        attention: { names: 1, categories: 1 },
+        accepted: { names: 2, categories: 2, families: 1, publishableProducts: 2 },
+        attention: { names: 1, categories: 1, families: 1 },
       }), { status: 201, headers: { "content-type": "application/json" } }));
 
     const client = createCatalogEnrichmentClient({
@@ -53,14 +55,49 @@ describe("catalog enrichment client", () => {
       decision: "keep_source",
     });
 
+    const reviewedFamily = await client.reviewAttention({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      proposalId: "proposal-1",
+      review: {
+        kind: "family",
+        familyRef: "family-local",
+        decision: "keep_separate",
+      },
+    });
+    expect(reviewedFamily.ok).toBe(true);
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({
+      kind: "family",
+      familyRef: "family-local",
+      decision: "keep_separate",
+    });
+
+    const reviewedFamilyMember = await client.reviewAttention({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      proposalId: "proposal-1",
+      review: {
+        kind: "family_member",
+        familyRef: "family-local",
+        sourceProductIdentity: "1003",
+        decision: "keep_separate",
+      },
+    });
+    expect(reviewedFamilyMember.ok).toBe(true);
+    expect(JSON.parse(String(fetch.mock.calls[3]?.[1]?.body))).toEqual({
+      kind: "family_member",
+      familyRef: "family-local",
+      sourceProductIdentity: "1003",
+      decision: "keep_separate",
+    });
+
     const accepted = await client.acceptReady({
       scope: { storeId: "store-1", outletId: "outlet-1" },
       proposalId: "proposal-1",
     });
     expect(accepted.ok).toBe(true);
-    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({
+    expect(JSON.parse(String(fetch.mock.calls[4]?.[1]?.body))).toEqual({
       acceptReadyNames: true,
       acceptReadyCategories: true,
+      acceptReadyFamilies: true,
     });
   });
 });
@@ -92,6 +129,40 @@ function proposalPayload() {
       individualMappings: [],
       attention: [
         { sourceCategory: "LOCAL MIX", categoryId: null, confidence: 0.5, status: "attention", reason: "No safe category." },
+      ],
+    },
+    families: {
+      summary: {
+        sourceSkus: 3,
+        proposedProducts: 2,
+        additionalVariants: 1,
+        confidentFamilies: 1,
+        attentionFamilies: 1,
+      },
+      examples: [
+        {
+          familyRef: "family-coke",
+          displayName: "Coca-Cola Original",
+          confidence: 0.99,
+          status: "ready",
+          canAcceptProposal: true,
+          members: [
+            { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", variantLabel: "750 ml", packBaseQuantity: 750, canSeparate: true },
+          ],
+        },
+      ],
+      attention: [
+        {
+          familyRef: "family-local",
+          displayName: "Local Mix",
+          confidence: 0.55,
+          status: "attention",
+          canAcceptProposal: true,
+          members: [
+            { sourceProductIdentity: "1003", sourceName: "LOCAL MIX", variantLabel: "1 pc", packBaseQuantity: 1, canSeparate: true },
+          ],
+          reason: "Needs family review.",
+        },
       ],
     },
   };

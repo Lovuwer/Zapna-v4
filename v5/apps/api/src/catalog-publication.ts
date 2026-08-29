@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
 import type {
   CanonicalCatalogDecision,
+  CanonicalProductPresentation,
   CanonicalVariantRecord,
   CatalogProductRecord,
   CatalogPublicationIssue,
@@ -58,6 +59,12 @@ type TrustedPresentation = Readonly<{
   sourceProductIdentity: string;
   categoryId: string;
   displayName: string | null;
+  productFamily: Readonly<{
+    productId: string;
+    displayName: string;
+    variantLabel: string;
+    packBaseQuantity?: number;
+  }> | null;
 }>;
 
 type ParsedPublicationRequest = Readonly<{
@@ -182,11 +189,13 @@ export function registerCatalogPublicationRoutes(
           sourceProductIdentity: presentation.sourceProductIdentity,
           categoryId: presentation.categoryId,
           displayName: presentation.displayName,
+          productFamily: presentation.productFamily,
         }));
       } else if (parsed.presentations) {
         trustedPresentations = parsed.presentations!.map((presentation) => ({
           ...presentation,
           displayName: null,
+          productFamily: null,
         }));
       } else {
         trustedPresentations = [];
@@ -237,9 +246,11 @@ export function registerCatalogPublicationRoutes(
         : [];
       const existingListings = indexExistingListings(products);
       const canonicalDecisions: CanonicalCatalogDecision[] = [];
+      const familyProducts = familyProductPresentations(loaded.rows, presentations, canonicalVariants);
       const publicationRows = loaded.rows.map((row) => publicationRow(
         row,
         presentations,
+        familyProducts,
         products,
         existingListings,
         existingScope !== null,
@@ -324,9 +335,56 @@ export function registerCatalogPublicationRoutes(
   );
 }
 
+function familyProductPresentations(
+  rows: readonly PreparedRow[],
+  presentations: ReadonlyMap<string, TrustedPresentation>,
+  canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
+): ReadonlyMap<string, CanonicalProductPresentation> {
+  const candidates = new Map<string, Readonly<{
+    sourceProductIdentity: string;
+    product: CanonicalProductPresentation;
+  }>>();
+  for (const row of rows) {
+    if (row.errors.length > 0 || !row.sourceProductIdentity) continue;
+    const presentation = presentations.get(row.sourceProductIdentity);
+    const family = presentation?.productFamily;
+    if (!presentation || !family) continue;
+    const placement = categoryPlacement(presentation.categoryId);
+    if (!placement) continue;
+    const current = candidates.get(family.productId);
+    if (current && current.sourceProductIdentity.localeCompare(row.sourceProductIdentity) <= 0) continue;
+    candidates.set(family.productId, {
+      sourceProductIdentity: row.sourceProductIdentity,
+      product: {
+        id: family.productId,
+        name: family.displayName,
+        images: [],
+        categoryId: placement.rootCategoryId,
+        ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
+        ...(row.brand ? { brand: row.brand } : {}),
+      },
+    });
+  }
+
+  const result = new Map<string, CanonicalProductPresentation>(
+    [...candidates].map(([productId, candidate]) => [productId, candidate.product] as const),
+  );
+  const verified = [...canonicalVariants.values()]
+    .filter((variant) => variant.verificationState === "Verified")
+    .sort((left, right) => left.gtin.localeCompare(right.gtin));
+  const anchoredProductIds = new Set<string>();
+  for (const variant of verified) {
+    if (anchoredProductIds.has(variant.product.id)) continue;
+    result.set(variant.product.id, variant.product);
+    anchoredProductIds.add(variant.product.id);
+  }
+  return result;
+}
+
 function publicationRow(
   row: PreparedRow,
   presentations: ReadonlyMap<string, TrustedPresentation>,
+  familyProducts: ReadonlyMap<string, CanonicalProductPresentation>,
   products: CatalogProductRecord[],
   existingListings: ReadonlyMap<string, ExistingListingLocation>,
   recurringSnapshot: boolean,
@@ -415,7 +473,8 @@ function publicationRow(
   }
 
   const placement = categoryPlacement(presentation.categoryId)!;
-  const productId = randomUUID();
+  const productId = presentation.productFamily?.productId ?? randomUUID();
+  const familyProduct = presentation.productFamily ? familyProducts.get(productId) : undefined;
   const listingId = randomUUID();
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
@@ -423,21 +482,16 @@ function publicationRow(
   const sourceName = row.sourceName!;
   const rawName = row.rawName!;
   const customerName = presentation.displayName ?? sourceName;
+  const productName = presentation.productFamily?.displayName ?? customerName;
+  const variantLabel = presentation.productFamily?.variantLabel ?? customerName;
+  const packBaseQuantity = presentation.productFamily?.packBaseQuantity;
   const stockQuantity = row.stockQuantity!;
   const onlineStockQuantity = row.onlineStockQuantity!;
   const inStock = onlineStockQuantity > 0;
 
-  const product: CatalogProductRecord = {
-    id: productId,
-    name: customerName,
-    images: [],
-    categoryId: placement.rootCategoryId,
-    ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
-    etaMins: 0,
-    ...(row.brand ? { brand: row.brand } : {}),
-    variants: [{
+  const listing: CatalogProductRecord["variants"][number] = {
       id: listingId,
-      label: customerName,
+      label: variantLabel,
       price: sellingPricePaise,
       mrp: customerMrpPaise,
       displayPrice: formatPaise(sellingPricePaise),
@@ -447,8 +501,9 @@ function publicationRow(
             displayDiscount: `${Math.round(((sourceMrpPaise - sellingPricePaise) * 100) / sourceMrpPaise)}% OFF`,
           }
         : {}),
-      unitLabel: customerName,
+      unitLabel: variantLabel,
       inStock,
+      ...(packBaseQuantity === undefined ? {} : { packBaseQuantity }),
       source: {
         sourceProductIdentity,
         itemCode: row.itemCode,
@@ -461,14 +516,38 @@ function publicationRow(
         onlineStockQuantity,
         available: inStock,
       },
-    }],
   };
-  products.push(product);
+  const existingFamilyIndex = products.findIndex((candidate) => candidate.id === productId);
+  let product: CatalogProductRecord;
+  if (existingFamilyIndex >= 0) {
+    const existingFamily = products[existingFamilyIndex]!;
+    product = {
+      ...existingFamily,
+      variants: [...existingFamily.variants, listing],
+    };
+    products[existingFamilyIndex] = product;
+  } else {
+    product = {
+      ...(familyProduct ?? {
+        id: productId,
+        name: productName,
+        images: [],
+        categoryId: placement.rootCategoryId,
+        ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
+        ...(row.brand ? { brand: row.brand } : {}),
+      }),
+      etaMins: 0,
+      variants: [listing],
+    };
+    products.push(product);
+  }
 
   let verificationState: "Candidate" | "Verified" | undefined;
   if (gtin && canonicalVariant === null && presentation.displayName !== null) {
-    const { variants, etaMins: _etaMins, ...canonicalProduct } = product;
-    const variant = variants[0]!;
+    const canonicalProduct = familyProduct ?? (() => {
+      const { variants: _variants, etaMins: _etaMins, ...productPresentation } = product;
+      return productPresentation;
+    })();
     canonicalDecisions.push({
       type: "verify",
       provenance: {
@@ -481,9 +560,9 @@ function publicationRow(
         verificationState: "Verified",
         product: canonicalProduct,
         variant: {
-          label: variant.label,
-          unitLabel: variant.unitLabel,
-          ...(variant.packBaseQuantity === undefined ? {} : { packBaseQuantity: variant.packBaseQuantity }),
+          label: listing.label,
+          unitLabel: listing.unitLabel,
+          ...(listing.packBaseQuantity === undefined ? {} : { packBaseQuantity: listing.packBaseQuantity }),
         },
       },
     });
@@ -870,7 +949,8 @@ function reusedCanonicalPublicationRow(
   if (existingProductIndex >= 0) {
     const existingProduct = products[existingProductIndex]!;
     products[existingProductIndex] = {
-      ...existingProduct,
+      ...canonicalVariant.product,
+      etaMins: 0,
       variants: [...existingProduct.variants, listing],
     };
   } else {

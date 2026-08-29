@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
-import type { CatalogState } from "./catalog-state.js";
+import type { CanonicalVariantRecord, CatalogState } from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import { hasPhase1TaxonomyCategory, PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 import type {
@@ -44,6 +44,12 @@ export type AcceptedCatalogEnrichment = Readonly<{
     sourceProductIdentity: string;
     displayName: string;
     categoryId: string;
+    productFamily: Readonly<{
+      productId: string;
+      displayName: string;
+      variantLabel: string;
+      packBaseQuantity?: number;
+    }>;
   }>[];
 }>;
 
@@ -62,12 +68,14 @@ type ProposalRequest = Readonly<{
 type AcceptRequest = Readonly<{
   acceptReadyNames?: unknown;
   acceptReadyCategories?: unknown;
+  acceptReadyFamilies?: unknown;
 }>;
 
 type AttentionReviewRequest = Readonly<{
   kind?: unknown;
   sourceProductIdentity?: unknown;
   sourceCategory?: unknown;
+  familyRef?: unknown;
   decision?: unknown;
   categoryId?: unknown;
 }>;
@@ -101,10 +109,20 @@ type ProviderIndividualCategory = Readonly<{
   confidence: number;
 }>;
 
+type ProviderFamily = Readonly<{
+  displayName: string;
+  confidence: number;
+  members: readonly Readonly<{
+    productRef: string;
+    variantLabel: string;
+  }>[];
+}>;
+
 type ProviderResult = Readonly<{
   names: readonly ProviderName[];
   sourceCategories: readonly ProviderSourceCategory[];
   individualCategories: readonly ProviderIndividualCategory[];
+  families: readonly ProviderFamily[];
 }>;
 
 type ProposalStatus = "ready" | "attention";
@@ -136,6 +154,23 @@ type IndividualCategoryProposal = Readonly<{
   reason?: string;
 }>;
 
+type FamilyProposal = Readonly<{
+  familyRef: string;
+  displayName: string;
+  confidence: number;
+  status: ProposalStatus;
+  canAcceptProposal: boolean;
+  members: readonly Readonly<{
+    sourceProductIdentity: string;
+    sourceName: string;
+    variantLabel: string;
+    packBaseQuantity?: number;
+    canSeparate: boolean;
+  }>[];
+  canonicalProductId?: string;
+  reason?: string;
+}>;
+
 type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
@@ -146,6 +181,8 @@ type ProposalRecord = Readonly<{
   names: readonly NameProposal[];
   sourceCategories: readonly SourceCategoryProposal[];
   individualCategories: readonly IndividualCategoryProposal[];
+  families: readonly FamilyProposal[];
+  sourceSkuCount: number;
   products: readonly ProductEvidence[];
 }>;
 
@@ -170,11 +207,28 @@ type ParsedAttentionReview =
       kind: "source_category";
       sourceCategory: string;
       categoryId: string;
+    }>
+  | Readonly<{
+      kind: "family";
+      familyRef: string;
+      decision: "accept_proposal" | "keep_separate";
+    }>
+  | Readonly<{
+      kind: "family_member";
+      familyRef: string;
+      sourceProductIdentity: string;
+      decision: "keep_separate";
     }>;
 
 type LoadResult =
   | Readonly<{ ok: true; products: readonly ProductEvidence[] }>
   | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+
+type EnrichmentProducts = Readonly<{
+  products: readonly ProductEvidence[];
+  lockedFamilies: readonly FamilyProposal[];
+  sourceSkuCount: number;
+}>;
 
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
 const STAGED_PAGE_SIZE = 100;
@@ -235,19 +289,20 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      let products: readonly ProductEvidence[];
+      let enrichment: EnrichmentProducts;
       try {
-        products = await productsNeedingEnrichment(loaded.products, catalogState);
+        enrichment = await classifyEnrichmentProducts(loaded.products, catalogState);
       } catch {
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
           title: "Catalog persistence is unavailable. The catalog review was not changed.",
         });
       }
+      const products = enrichment.products;
 
       let provider: ProviderResult;
       if (products.length === 0) {
-        provider = { names: [], sourceCategories: [], individualCategories: [] };
+        provider = { names: [], sourceCategories: [], individualCategories: [], families: [] };
       } else {
         try {
           provider = await reviewWithGemini(products);
@@ -351,6 +406,48 @@ export function registerCatalogEnrichmentRoutes(
         };
       });
 
+      const productByRef = new Map(products.map((product) => [product.productRef, product]));
+      const proposedFamilies: FamilyProposal[] = provider.families.map((family, index) => {
+        const familyProducts = family.members.map((member) => productByRef.get(member.productRef)!);
+        const obviousFamily = familyProductsShareConsumerIdentity(familyProducts);
+        const canAcceptProposal = familyProductsCanBeConfirmed(familyProducts);
+        const displayName = trustedFamilyDisplayName(
+          family.displayName,
+          familyProducts,
+          nameByRef,
+        );
+        const ready = family.confidence >= READY_CONFIDENCE && obviousFamily;
+        return {
+          familyRef: `family-${index + 1}`,
+          displayName,
+          confidence: family.confidence,
+          status: ready ? "ready" : "attention",
+          canAcceptProposal,
+          members: family.members.map((member) => {
+            const product = productByRef.get(member.productRef)!;
+            const pack = understoodPack(product.sourceName);
+            const name = nameByRef.get(member.productRef);
+            return {
+              sourceProductIdentity: product.sourceProductIdentity,
+              sourceName: product.sourceName,
+              variantLabel: pack?.label ?? (name?.displayName ?? product.sourceName),
+              ...(pack === undefined ? {} : { packBaseQuantity: pack.baseQuantity }),
+              canSeparate: true,
+            };
+          }),
+          ...(!ready
+            ? {
+                reason: !canAcceptProposal
+                  ? "These Source SKUs contain materially different product, flavor, formulation, or pack-dimension evidence and cannot be one Product family."
+                  : obviousFamily
+                    ? "This proposed Product family is not confident enough for bulk acceptance."
+                    : "This proposed Product family is plausible but the source wording is not an obvious enough match for bulk acceptance.",
+              }
+            : {}),
+        };
+      });
+      const families = mergeLockedAndProposedFamilies(enrichment.lockedFamilies, proposedFamilies);
+
       const proposalId = randomUUID();
       const record: ProposalRecord = {
         proposalId,
@@ -360,6 +457,8 @@ export function registerCatalogEnrichmentRoutes(
         names,
         sourceCategories,
         individualCategories,
+        families,
+        sourceSkuCount: enrichment.sourceSkuCount,
         products,
       };
       proposals.set(proposalId, record);
@@ -426,6 +525,77 @@ export function registerCatalogEnrichmentRoutes(
           names: proposal.names.map((item) =>
             item.sourceProductIdentity === review.sourceProductIdentity ? reviewedName : item,
           ),
+          families: proposal.families.map((family) => {
+            if (family.members.length !== 1 || family.members[0]?.sourceProductIdentity !== review.sourceProductIdentity) {
+              return family;
+            }
+            return {
+              ...family,
+              displayName: reviewedName.displayName,
+              members: [{ ...family.members[0], variantLabel: reviewedName.displayName }],
+            };
+          }),
+        };
+        proposals.set(proposal.proposalId, updated);
+        return reply.send(proposalResponse(updated));
+      }
+
+      if (review.kind === "family") {
+        const current = proposal.families.find(
+          (item) => item.familyRef === review.familyRef && item.status === "attention",
+        );
+        if (!current) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_attention_family_not_found",
+            title: "That Product-family proposal is no longer waiting for review.",
+          });
+        }
+        if (review.decision === "accept_proposal" && !current.canAcceptProposal) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_family_conflict_requires_separation",
+            title: "This Product-family proposal contains materially different products and cannot be accepted as one family.",
+          });
+        }
+        const replacement: readonly FamilyProposal[] = review.decision === "accept_proposal"
+          ? [{ ...current, status: "ready" as const, confidence: 1, reason: undefined }]
+          : separateAllFamilyMembers(current, proposal.names);
+        const updated: ProposalRecord = {
+          ...proposal,
+          families: proposal.families.flatMap((item) => item.familyRef === current.familyRef ? replacement : [item]),
+        };
+        proposals.set(proposal.proposalId, updated);
+        return reply.send(proposalResponse(updated));
+      }
+
+      if (review.kind === "family_member") {
+        const current = proposal.families.find(
+          (item) => item.familyRef === review.familyRef && item.status === "attention",
+        );
+        const member = current?.members.find(
+          (item) => item.sourceProductIdentity === review.sourceProductIdentity,
+        );
+        if (!current || !member) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_attention_family_member_not_found",
+            title: "That Source SKU is no longer part of the Product-family exception.",
+          });
+        }
+        if (!member.canSeparate) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_canonical_family_member_locked",
+            title: "A previously confirmed Canonical Variant cannot be moved to another Product family.",
+          });
+        }
+        if (current.members.length < 2) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_family_member_already_separate",
+            title: "That Source SKU is already its own Product family.",
+          });
+        }
+        const replacement = separateOneFamilyMember(current, member, proposal.names);
+        const updated: ProposalRecord = {
+          ...proposal,
+          families: proposal.families.flatMap((item) => item.familyRef === current.familyRef ? replacement : [item]),
         };
         proposals.set(proposal.proposalId, updated);
         return reply.send(proposalResponse(updated));
@@ -530,16 +700,37 @@ export function registerCatalogEnrichmentRoutes(
           .filter((item) => item.status === "ready" && item.categoryId !== null)
           .map((item) => [item.sourceProductIdentity, item.categoryId!]),
       );
+      const readyFamilyByIdentity = new Map<string, FamilyProposal>();
+      for (const family of proposal.families) {
+        if (family.status !== "ready") continue;
+        for (const member of family.members) readyFamilyByIdentity.set(member.sourceProductIdentity, family);
+      }
+      const productIdByFamily = new Map(
+        proposal.families
+          .filter((family) => family.status === "ready")
+          .map((family) => [family.familyRef, family.canonicalProductId ?? randomUUID()] as const),
+      );
 
       const presentations = proposal.products.flatMap((product) => {
         const name = namesByIdentity.get(product.sourceProductIdentity);
         const categoryId = individualByIdentity.get(product.sourceProductIdentity) ??
           (product.sourceCategory === null ? undefined : sourceCategoryByValue.get(product.sourceCategory));
-        if (!name || !categoryId) return [];
+        const family = readyFamilyByIdentity.get(product.sourceProductIdentity);
+        const member = family?.members.find(
+          (candidate) => candidate.sourceProductIdentity === product.sourceProductIdentity,
+        );
+        const productId = family ? productIdByFamily.get(family.familyRef) : undefined;
+        if (!name || !categoryId || !family || !member || !productId) return [];
         return [{
           sourceProductIdentity: product.sourceProductIdentity,
           displayName: name.displayName,
           categoryId,
+          productFamily: {
+            productId,
+            displayName: family.displayName,
+            variantLabel: member.variantLabel,
+            ...(member.packBaseQuantity === undefined ? {} : { packBaseQuantity: member.packBaseQuantity }),
+          },
         }];
       });
 
@@ -562,6 +753,7 @@ export function registerCatalogEnrichmentRoutes(
           categories:
             proposal.sourceCategories.filter((item) => item.status === "ready").length +
             proposal.individualCategories.filter((item) => item.status === "ready").length,
+          families: proposal.families.filter((item) => item.status === "ready").length,
           publishableProducts: presentations.length,
         },
         attention: {
@@ -569,6 +761,7 @@ export function registerCatalogEnrichmentRoutes(
           categories:
             proposal.sourceCategories.filter((item) => item.status === "attention").length +
             proposal.individualCategories.filter((item) => item.status === "attention").length,
+          families: proposal.families.filter((item) => item.status === "attention").length,
         },
       });
     },
@@ -588,6 +781,8 @@ function proposalResponse(record: ProposalRecord) {
   const attentionSourceCategories = record.sourceCategories.filter((item) => item.status === "attention");
   const readyIndividualCategories = record.individualCategories.filter((item) => item.status === "ready");
   const attentionIndividualCategories = record.individualCategories.filter((item) => item.status === "attention");
+  const readyFamilies = record.families.filter((item) => item.status === "ready");
+  const attentionFamilies = record.families.filter((item) => item.status === "attention");
 
   return {
     proposalId: record.proposalId,
@@ -613,6 +808,118 @@ function proposalResponse(record: ProposalRecord) {
       individualMappings: record.individualCategories,
       attention: [...attentionSourceCategories, ...attentionIndividualCategories],
     },
+    families: {
+      summary: {
+        sourceSkus: record.sourceSkuCount,
+        proposedProducts: record.families.length,
+        additionalVariants: Math.max(0, record.sourceSkuCount - record.families.length),
+        confidentFamilies: readyFamilies.length,
+        attentionFamilies: attentionFamilies.length,
+      },
+      examples: [
+        ...record.families.filter((family) => family.members.length > 1),
+        ...record.families.filter((family) => family.members.length === 1),
+      ].slice(0, 5).map(familyResponse),
+      attention: attentionFamilies.map(familyResponse),
+    },
+  };
+}
+
+function familyResponse(family: FamilyProposal) {
+  return {
+    familyRef: family.familyRef,
+    displayName: family.displayName,
+    confidence: family.confidence,
+    status: family.status,
+    canAcceptProposal: family.canAcceptProposal,
+    members: family.members,
+    ...(family.reason === undefined ? {} : { reason: family.reason }),
+  };
+}
+
+function separateAllFamilyMembers(
+  family: FamilyProposal,
+  names: readonly NameProposal[],
+): readonly FamilyProposal[] {
+  const lockedMembers = family.members.filter((member) => !member.canSeparate);
+  const separableMembers = family.members.filter((member) => member.canSeparate);
+  const result: FamilyProposal[] = [];
+  if (lockedMembers.length > 0) {
+    result.push({
+      familyRef: `${family.familyRef}-canonical`,
+      displayName: family.displayName,
+      confidence: 1,
+      status: "ready",
+      canAcceptProposal: true,
+      ...(family.canonicalProductId ? { canonicalProductId: family.canonicalProductId } : {}),
+      members: lockedMembers,
+    });
+  }
+  for (const [index, member] of separableMembers.entries()) {
+    result.push(singletonFamily(family, member, names, index + 1));
+  }
+  return result;
+}
+
+function separateOneFamilyMember(
+  family: FamilyProposal,
+  member: FamilyProposal["members"][number],
+  names: readonly NameProposal[],
+): readonly FamilyProposal[] {
+  const remainingMembers = family.members.filter(
+    (candidate) => candidate.sourceProductIdentity !== member.sourceProductIdentity,
+  );
+  const remaining = refreshFamilyAfterMemberRemoval(family, remainingMembers);
+  return [remaining, singletonFamily(family, member, names, 1)];
+}
+
+function refreshFamilyAfterMemberRemoval(
+  family: FamilyProposal,
+  members: readonly FamilyProposal["members"][number][],
+): FamilyProposal {
+  if (members.length <= 1) {
+    return {
+      ...family,
+      confidence: 1,
+      status: "ready",
+      canAcceptProposal: true,
+      members,
+      reason: undefined,
+    };
+  }
+  const sourceNames = members.map((member) => member.sourceName);
+  const obvious = familySourceNamesHaveCompatiblePacks(sourceNames) && familyIdentitiesAreObvious(sourceNames);
+  const canAcceptProposal = familySourceNamesHaveCompatiblePacks(sourceNames) && familyIdentitiesCouldMatch(sourceNames);
+  return {
+    ...family,
+    confidence: obvious ? 1 : family.confidence,
+    status: obvious ? "ready" : "attention",
+    canAcceptProposal,
+    members,
+    ...(obvious
+      ? { reason: undefined }
+      : {
+          reason: canAcceptProposal
+            ? "This remaining Product family still needs review before it can be accepted."
+            : "These remaining Source SKUs still contain materially different product, flavor, formulation, or pack-dimension evidence.",
+        }),
+  };
+}
+
+function singletonFamily(
+  family: FamilyProposal,
+  member: FamilyProposal["members"][number],
+  names: readonly NameProposal[],
+  suffix: number,
+): FamilyProposal {
+  const reviewedName = names.find((name) => name.sourceProductIdentity === member.sourceProductIdentity)?.displayName;
+  return {
+    familyRef: `${family.familyRef}-separate-${suffix}-${member.sourceProductIdentity}`,
+    displayName: reviewedName ?? (stripPackAndPackaging(member.sourceName) || member.sourceName),
+    confidence: 1,
+    status: "ready",
+    canAcceptProposal: true,
+    members: [member],
   };
 }
 
@@ -633,11 +940,13 @@ function parseCoordinates(input: ProposalRequest): Coordinates | null {
 function validAcceptRequest(input: AcceptRequest): boolean {
   if (!isRecord(input)) return false;
   const keys = Object.keys(input).sort();
-  return keys.length === 2 &&
+  return keys.length === 3 &&
     keys[0] === "acceptReadyCategories" &&
-    keys[1] === "acceptReadyNames" &&
+    keys[1] === "acceptReadyFamilies" &&
+    keys[2] === "acceptReadyNames" &&
     input.acceptReadyNames === true &&
-    input.acceptReadyCategories === true;
+    input.acceptReadyCategories === true &&
+    input.acceptReadyFamilies === true;
 }
 
 function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionReview | null {
@@ -673,6 +982,30 @@ function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionRev
       kind: "source_category",
       sourceCategory: input.sourceCategory.trim(),
       categoryId: input.categoryId.trim(),
+    };
+  }
+  if (input.kind === "family") {
+    const keys = Object.keys(input).sort();
+    if (keys.length !== 3 || keys[0] !== "decision" || keys[1] !== "familyRef" || keys[2] !== "kind") return null;
+    if (typeof input.familyRef !== "string" || !input.familyRef.trim()) return null;
+    if (input.decision !== "accept_proposal" && input.decision !== "keep_separate") return null;
+    return {
+      kind: "family",
+      familyRef: input.familyRef.trim(),
+      decision: input.decision,
+    };
+  }
+  if (input.kind === "family_member") {
+    const keys = Object.keys(input).sort();
+    if (keys.length !== 4 || keys[0] !== "decision" || keys[1] !== "familyRef" || keys[2] !== "kind" || keys[3] !== "sourceProductIdentity") return null;
+    if (typeof input.familyRef !== "string" || !input.familyRef.trim()) return null;
+    if (typeof input.sourceProductIdentity !== "string" || !input.sourceProductIdentity.trim()) return null;
+    if (input.decision !== "keep_separate") return null;
+    return {
+      kind: "family_member",
+      familyRef: input.familyRef.trim(),
+      sourceProductIdentity: input.sourceProductIdentity.trim(),
+      decision: "keep_separate",
     };
   }
   return null;
@@ -751,10 +1084,10 @@ async function loadProducts(
   return { ok: true, products };
 }
 
-async function productsNeedingEnrichment(
+async function classifyEnrichmentProducts(
   products: readonly ProductEvidence[],
   catalogState: Pick<CatalogState, "readCanonicalVariants">,
-): Promise<readonly ProductEvidence[]> {
+): Promise<EnrichmentProducts> {
   const gtins = new Set<string>();
   for (const product of products) {
     if (!product.barcode) continue;
@@ -763,6 +1096,10 @@ async function productsNeedingEnrichment(
   }
   const canonicalVariants = await catalogState.readCanonicalVariants([...gtins]);
   const result: ProductEvidence[] = [];
+  const lockedByProductId = new Map<string, {
+    canonical: CanonicalVariantRecord;
+    members: Array<FamilyProposal["members"][number]>;
+  }>();
   for (const product of products) {
     const gtin = product.barcode ? normalizeTrustworthyGtin(product.barcode) : undefined;
     if (!gtin) {
@@ -770,9 +1107,38 @@ async function productsNeedingEnrichment(
       continue;
     }
     const canonicalVariant = canonicalVariants.get(gtin);
-    if (canonicalVariant?.verificationState !== "Verified") result.push(product);
+    if (canonicalVariant?.verificationState !== "Verified") {
+      result.push(product);
+      continue;
+    }
+    const pack = understoodPack(product.sourceName);
+    const locked = lockedByProductId.get(canonicalVariant.product.id) ?? {
+      canonical: canonicalVariant,
+      members: [],
+    };
+    locked.members.push({
+      sourceProductIdentity: product.sourceProductIdentity,
+      sourceName: product.sourceName,
+      variantLabel: canonicalVariant.variant.label || pack?.label || product.sourceName,
+      ...(canonicalVariant.variant.packBaseQuantity !== undefined
+        ? { packBaseQuantity: canonicalVariant.variant.packBaseQuantity }
+        : pack === undefined
+          ? {}
+          : { packBaseQuantity: pack.baseQuantity }),
+      canSeparate: false,
+    });
+    lockedByProductId.set(canonicalVariant.product.id, locked);
   }
-  return result;
+  const lockedFamilies = [...lockedByProductId.values()].map(({ canonical, members }, index): FamilyProposal => ({
+    familyRef: `canonical-family-${index + 1}`,
+    displayName: canonical.product.name,
+    confidence: 1,
+    status: "ready",
+    canAcceptProposal: true,
+    canonicalProductId: canonical.product.id,
+    members,
+  }));
+  return { products: result, lockedFamilies, sourceSkuCount: products.length };
 }
 
 function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: string): number | undefined {
@@ -794,7 +1160,7 @@ async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<P
     allowedTaxonomy: taxonomyProviderInput(),
   };
   const parsed = await geminiJson(
-    "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Use null when uncertain. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], and individualCategories [{productRef,categoryId,confidence}] for every product without a source category.",
+    "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Also organize every supplied product into exactly one customer Product family: only different pack size/count/quantity of substantially the same consumer product may share a family; flavor, formulation, or materially different products must remain separate. For each family return a customer family displayName and one pack/count variantLabel per member. Use lower confidence for ambiguous grouping. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], individualCategories [{productRef,categoryId,confidence}] for every product without a source category, and families [{displayName,confidence,members:[{productRef,variantLabel}]}] covering every supplied product exactly once.",
     providerInput,
   );
   return parseProviderResult(parsed, products, sourceCategories);
@@ -864,7 +1230,7 @@ function parseProviderResult(
   products: readonly ProductEvidence[],
   sourceCategories: readonly string[],
 ): ProviderResult {
-  if (!isRecord(parsed) || !Array.isArray(parsed.names) || !Array.isArray(parsed.sourceCategories) || !Array.isArray(parsed.individualCategories)) {
+  if (!isRecord(parsed) || !Array.isArray(parsed.names) || !Array.isArray(parsed.sourceCategories) || !Array.isArray(parsed.individualCategories) || !Array.isArray(parsed.families)) {
     throw invalidProviderResponse();
   }
 
@@ -900,7 +1266,26 @@ function parseProviderResult(
   if (seenSourceCategories.size !== categoryValues.size) throw invalidProviderResponse();
 
   const individualCategories = parseIndividualCategoryValues(parsed.individualCategories, productsWithoutCategory);
-  return { names, sourceCategories: mappedSourceCategories, individualCategories };
+  const seenFamilyRefs = new Set<string>();
+  const families: ProviderFamily[] = [];
+  for (const value of parsed.families) {
+    if (!isRecord(value) || typeof value.displayName !== "string" || !value.displayName.trim() ||
+      value.displayName.trim().length > 240 || !validConfidence(value.confidence) || !Array.isArray(value.members) || value.members.length === 0) {
+      throw invalidProviderResponse();
+    }
+    const members: Array<{ productRef: string; variantLabel: string }> = [];
+    for (const member of value.members) {
+      if (!isRecord(member) || typeof member.productRef !== "string" || !productRefs.has(member.productRef) ||
+        seenFamilyRefs.has(member.productRef) || typeof member.variantLabel !== "string" || !member.variantLabel.trim() || member.variantLabel.trim().length > 120) {
+        throw invalidProviderResponse();
+      }
+      seenFamilyRefs.add(member.productRef);
+      members.push({ productRef: member.productRef, variantLabel: member.variantLabel.trim() });
+    }
+    families.push({ displayName: value.displayName.trim(), confidence: value.confidence, members });
+  }
+  if (seenFamilyRefs.size !== productRefs.size) throw invalidProviderResponse();
+  return { names, sourceCategories: mappedSourceCategories, individualCategories, families };
 }
 
 function parseIndividualCategoryResult(
@@ -942,6 +1327,296 @@ function nullableCategoryId(value: unknown): boolean {
 
 function validConfidence(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+type UnderstoodPack = Readonly<{
+  dimension: "mass" | "volume" | "count";
+  baseQuantity: number;
+  configurationKey: string;
+  label: string;
+}>;
+
+function understoodPack(value: string): UnderstoodPack | undefined {
+  const multiplied = value.match(/(?:^|\s)(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  if (multiplied) {
+    const count = Number(multiplied[1]);
+    const unit = multiplied[3]!.toLowerCase();
+    const quantity = packQuantity(Number(multiplied[2]), unit);
+    if (Number.isSafeInteger(count) && count > 0 && quantity !== undefined) {
+      return {
+        dimension: unit === "ml" || unit === "l" ? "volume" : "mass",
+        baseQuantity: count * quantity,
+        configurationKey: `${unit === "ml" || unit === "l" ? "volume" : "mass"}:${count}x${quantity}`,
+        label: `${count} × ${formatPackNumber(Number(multiplied[2]))} ${normalizedPackUnit(unit)}`,
+      };
+    }
+  }
+  const ordinary = value.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  if (ordinary) {
+    const unit = ordinary[2]!.toLowerCase();
+    const quantity = packQuantity(Number(ordinary[1]), unit);
+    if (quantity !== undefined) {
+      return {
+        dimension: unit === "ml" || unit === "l" ? "volume" : "mass",
+        baseQuantity: quantity,
+        configurationKey: `${unit === "ml" || unit === "l" ? "volume" : "mass"}:1x${quantity}`,
+        label: `${formatPackNumber(Number(ordinary[1]))} ${normalizedPackUnit(unit)}`,
+      };
+    }
+  }
+  const count = value.match(/(?:^|\s)(\d+)\s*(?:pcs?|pieces?|count|ct)(?=\s|$|[^a-z])/i);
+  if (!count) return undefined;
+  const parsed = Number(count[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0
+    ? { dimension: "count", baseQuantity: parsed, configurationKey: `count:${parsed}`, label: `${parsed} pc` }
+    : undefined;
+}
+
+function packQuantity(quantity: number, unit: string): number | undefined {
+  if (!Number.isFinite(quantity) || quantity <= 0) return undefined;
+  switch (unit.toLowerCase()) {
+    case "ml":
+    case "g": return quantity;
+    case "l":
+    case "kg": return quantity * 1000;
+    default: return undefined;
+  }
+}
+
+function normalizedPackUnit(unit: string): string {
+  switch (unit.toLowerCase()) {
+    case "ml": return "ml";
+    case "l": return "L";
+    case "g": return "g";
+    case "kg": return "kg";
+    default: return unit;
+  }
+}
+
+function formatPackNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(value).replace(/\.0+$/u, "");
+}
+
+function familyProductsShareConsumerIdentity(products: readonly ProductEvidence[]): boolean {
+  if (products.length < 2) return true;
+  return familySourceNamesHaveCompatiblePacks(products.map((product) => product.sourceName)) &&
+    familyIdentitiesAreObvious(products.map((product) => product.sourceName));
+}
+
+function familyProductsCanBeConfirmed(products: readonly ProductEvidence[]): boolean {
+  if (products.length < 2) return true;
+  const sourceNames = products.map((product) => product.sourceName);
+  return familySourceNamesHaveCompatiblePacks(sourceNames) && familyIdentitiesCouldMatch(sourceNames);
+}
+
+function familySourceNamesHaveCompatiblePacks(sourceNames: readonly string[]): boolean {
+  if (sourceNames.length < 2) return true;
+  const packs = sourceNames.map(understoodPack);
+  if (packs.some((pack) => pack === undefined)) return false;
+  const understood = packs as UnderstoodPack[];
+  if (new Set(understood.map((pack) => pack.dimension)).size !== 1) return false;
+  return new Set(understood.map((pack) => pack.configurationKey)).size === understood.length;
+}
+
+function familyIdentitiesAreObvious(sourceNames: readonly string[]): boolean {
+  if (sourceNames.length < 2) return true;
+  const first = familyConsumerIdentityTokens(sourceNames[0]!);
+  return sourceNames.slice(1).every((sourceName) =>
+    familyIdentityTokensEquivalent(first, familyConsumerIdentityTokens(sourceName)),
+  );
+}
+
+function familyIdentitiesCouldMatch(sourceNames: readonly string[]): boolean {
+  for (let leftIndex = 0; leftIndex < sourceNames.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < sourceNames.length; rightIndex += 1) {
+      const leftName = sourceNames[leftIndex]!;
+      const rightName = sourceNames[rightIndex]!;
+      if (familyVariantConflict(leftName, rightName)) return false;
+      const left = familyConsumerIdentityTokens(leftName);
+      const right = familyConsumerIdentityTokens(rightName);
+      if (familyIdentityTokensEquivalent(left, right)) continue;
+      const rightSet = new Set(right);
+      const shared = new Set(left.filter((token) => rightSet.has(token)));
+      if (shared.size < 2) return false;
+    }
+  }
+  return true;
+}
+
+function familyIdentityTokensEquivalent(left: readonly string[], right: readonly string[]): boolean {
+  if (sameTokens(left, right)) return true;
+  if (left.length !== right.length) return false;
+  let spellingChanges = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    const leftToken = left[index]!;
+    const rightToken = right[index]!;
+    if (leftToken === rightToken) continue;
+    if (!isOneCharacterSpellingCleanup(leftToken, rightToken)) return false;
+    spellingChanges += 1;
+    if (spellingChanges > 1) return false;
+  }
+  return spellingChanges === 1;
+}
+
+type FamilyVariantEvidence = Readonly<{
+  baseline: string | null;
+  formulation: string | null;
+  flavor: string | null;
+  form: string | null;
+}>;
+
+function familyVariantConflict(left: string, right: string): boolean {
+  const leftEvidence = familyVariantEvidence(left);
+  const rightEvidence = familyVariantEvidence(right);
+  if (differentExplicitMarker(leftEvidence.formulation, rightEvidence.formulation)) return true;
+  if (differentExplicitMarker(leftEvidence.flavor, rightEvidence.flavor)) return true;
+  if (differentExplicitMarker(leftEvidence.form, rightEvidence.form)) return true;
+  if (
+    (leftEvidence.baseline !== null && (rightEvidence.formulation !== null || rightEvidence.flavor !== null)) ||
+    (rightEvidence.baseline !== null && (leftEvidence.formulation !== null || leftEvidence.flavor !== null))
+  ) return true;
+  return false;
+}
+
+function differentExplicitMarker(left: string | null, right: string | null): boolean {
+  if (left === null && right === null) return false;
+  return left !== right;
+}
+
+function familyVariantEvidence(value: string): FamilyVariantEvidence {
+  const normalized = value.toLowerCase().replace(/[-_]+/gu, " ");
+  return {
+    baseline: firstFamilyMarker(normalized, [
+      ["original", /\boriginal\b/u],
+      ["regular", /\bregular\b/u],
+      ["classic", /\bclassic\b/u],
+    ]),
+    formulation: firstFamilyMarker(normalized, [
+      ["zero", /\bzero(?:\s+sugar)?\b/u],
+      ["diet", /\bdiet\b/u],
+      ["sugar-free", /\b(?:sugar\s*free|no\s+sugar)\b/u],
+      ["light", /\b(?:light|lite)\b/u],
+      ["decaf", /\bdecaf(?:feinated)?\b/u],
+    ]),
+    flavor: firstFamilyMarker(normalized, [
+      ["salted", /\bsalted\b/u],
+      ["unsalted", /\bunsalted\b/u],
+      ["masala", /\bmasala\b/u],
+      ["chocolate", /\bchocolate\b/u],
+      ["vanilla", /\bvanilla\b/u],
+      ["strawberry", /\bstrawberry\b/u],
+      ["mango", /\bmango\b/u],
+      ["orange", /\borange\b/u],
+      ["lemon", /\blemon\b/u],
+      ["lime", /\blime\b/u],
+      ["mint", /\bmint\b/u],
+      ["cherry", /\bcherry\b/u],
+    ]),
+    form: firstFamilyMarker(normalized, [
+      ["bar", /\bbar\b/u],
+      ["liquid", /\bliquid\b/u],
+      ["powder", /\bpowder\b/u],
+      ["gel", /\bgel\b/u],
+    ]),
+  };
+}
+
+function firstFamilyMarker(
+  value: string,
+  markers: readonly (readonly [string, RegExp])[],
+): string | null {
+  return markers.find(([, pattern]) => pattern.test(value))?.[0] ?? null;
+}
+
+function mergeLockedAndProposedFamilies(
+  lockedFamilies: readonly FamilyProposal[],
+  proposedFamilies: readonly FamilyProposal[],
+): readonly FamilyProposal[] {
+  const remainingLocked = new Map(lockedFamilies.map((family) => [family.familyRef, family]));
+  const merged: FamilyProposal[] = [];
+  for (const proposed of proposedFamilies) {
+    const matches = [...remainingLocked.values()].filter((locked) => familyCanAttachToLocked(proposed, locked));
+    if (matches.length !== 1) {
+      merged.push(proposed);
+      continue;
+    }
+    const locked = matches[0]!;
+    remainingLocked.delete(locked.familyRef);
+    merged.push({
+      ...proposed,
+      familyRef: locked.familyRef,
+      displayName: locked.displayName,
+      canonicalProductId: locked.canonicalProductId,
+      members: [...locked.members, ...proposed.members],
+    });
+  }
+  return [...merged, ...remainingLocked.values()];
+}
+
+function familyCanAttachToLocked(proposed: FamilyProposal, locked: FamilyProposal): boolean {
+  if (!locked.canonicalProductId || !proposed.canAcceptProposal) return false;
+  if (!familyIdentitiesCouldMatch([
+    locked.displayName,
+    ...proposed.members.map((member) => member.sourceName),
+  ])) return false;
+  return familySourceNamesHaveCompatiblePacks(
+    [...locked.members, ...proposed.members].map((member) => member.sourceName),
+  );
+}
+
+function trustedFamilyDisplayName(
+  providerDisplayName: string,
+  products: readonly ProductEvidence[],
+  nameByRef: ReadonlyMap<string, ProviderName>,
+): string {
+  if (products.every((product) => familyDisplayNameSupportedBySource(product.sourceName, providerDisplayName))) {
+    return providerDisplayName;
+  }
+
+  const first = products[0]!;
+  const proposedName = nameByRef.get(first.productRef);
+  const sourceBackedName = proposedName && nameSupportedBySource(first.sourceName, proposedName.displayName)
+    ? proposedName.displayName
+    : first.sourceName;
+  const fallback = stripPackAndPackaging(sourceBackedName);
+  if (fallback && products.every((product) => familyDisplayNameSupportedBySource(product.sourceName, fallback))) {
+    return fallback;
+  }
+  return stripPackAndPackaging(first.sourceName) || first.sourceName;
+}
+
+function familyDisplayNameSupportedBySource(sourceName: string, displayName: string): boolean {
+  if (familyConsumerIdentity(sourceName) === familyConsumerIdentity(displayName)) return true;
+  return nameSupportedBySource(stripPackAndPackaging(sourceName), displayName);
+}
+
+function stripPackAndPackaging(value: string): string {
+  return value
+    .replace(/(?:^|\s)\d+\s*[x×]\s*\d+(?:\.\d+)?\s*(?:ml|l|g|kg)(?=\s|$|[^a-z])/giu, " ")
+    .replace(/(?:^|\s)\d+(?:\.\d+)?\s*(?:ml|l|g|kg)(?=\s|$|[^a-z])/giu, " ")
+    .replace(/(?:^|\s)\d+\s*(?:pcs?|pieces?|count|ct)(?=\s|$|[^a-z])/giu, " ")
+    .replace(/\b(?:pet|bottle|btl|can|pack|packet|pouch|jar)\b/giu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function familyConsumerIdentity(value: string): string {
+  return familyConsumerIdentityTokens(value).join(" ");
+}
+
+function familyConsumerIdentityTokens(value: string): readonly string[] {
+  const normalized = value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/coca[\s-]*cola/g, " cocacola ")
+    .replace(/\bcoke\b/g, " cocacola ")
+    .replace(/\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:millilit(?:er|re)s?|ml|lit(?:er|re)s?|l|kilograms?|kgs?|kg|grams?|gms?|gm|g)\b/gu, " ")
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:millilit(?:er|re)s?|ml|lit(?:er|re)s?|l|kilograms?|kgs?|kg|grams?|gms?|gm|g|pcs?|pieces?|count|ct)\b/gu, " ")
+    .replace(/\b(?:pet|bottle|btl|can|pack|packet|pouch|jar)\b/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/gu, " ");
+  return normalized ? normalized.split(" ") : [];
 }
 
 function nameSupportedBySource(sourceName: string, displayName: string): boolean {
