@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
+import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
 import type {
   CatalogProductRecord,
   CatalogPublicationIssue,
@@ -42,6 +43,7 @@ type PublicationRequest = Readonly<{
   parseRunId?: unknown;
   parseRunVersion?: unknown;
   presentations?: unknown;
+  enrichmentReviewId?: unknown;
 }>;
 
 type Presentation = Readonly<{
@@ -49,11 +51,18 @@ type Presentation = Readonly<{
   categoryId: string;
 }>;
 
+type TrustedPresentation = Readonly<{
+  sourceProductIdentity: string;
+  categoryId: string;
+  displayName: string | null;
+}>;
+
 type ParsedPublicationRequest = Readonly<{
   mappingProfileId: string;
   parseRunId: string;
   parseRunVersion: number;
-  presentations: readonly Presentation[];
+  presentations: readonly Presentation[] | null;
+  enrichmentReviewId: string | null;
 }>;
 
 type PublicationIssue = CatalogPublicationIssue;
@@ -64,6 +73,7 @@ type PreparedRow = Readonly<{
   itemCode: string | null;
   barcode: string | null;
   rawName: string | null;
+  rawCategory: string | null;
   mrpPaise: number | null;
   sellingPricePaise: number | null;
   stockQuantity: number | null;
@@ -85,6 +95,7 @@ export function registerCatalogPublicationRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
   catalogState: CatalogState,
+  getEnrichmentReview: CatalogEnrichmentReviewLookup = () => null,
 ): void {
   app.post<{
     Params: { storeId: string; outletId: string };
@@ -130,6 +141,41 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
+      let trustedPresentations: readonly TrustedPresentation[];
+      if (parsed.enrichmentReviewId) {
+        const review = getEnrichmentReview({
+          enrichmentReviewId: parsed.enrichmentReviewId,
+          storeId: request.params.storeId,
+          outletId: request.params.outletId,
+        });
+        if (!review) {
+          return reply.code(404).send({
+            code: "catalog.enrichment_review_not_found",
+            title: "The accepted catalog enrichment review was not found for this store and outlet.",
+          });
+        }
+        if (
+          review.mappingProfileId !== parsed.mappingProfileId ||
+          review.parseRunId !== parsed.parseRunId ||
+          review.parseRunVersion !== parsed.parseRunVersion
+        ) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_review_mismatch",
+            title: "The accepted names and categories belong to a different staged import. Review the current import again.",
+          });
+        }
+        trustedPresentations = review.presentations.map((presentation) => ({
+          sourceProductIdentity: presentation.sourceProductIdentity,
+          categoryId: presentation.categoryId,
+          displayName: presentation.displayName,
+        }));
+      } else {
+        trustedPresentations = parsed.presentations!.map((presentation) => ({
+          ...presentation,
+          displayName: null,
+        }));
+      }
+
       const backend = readDecoratedBackend(app);
       if (!backend) {
         return reply.code(503).send({
@@ -153,7 +199,7 @@ export function registerCatalogPublicationRoutes(
       }
 
       const presentations = new Map(
-        parsed.presentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
+        trustedPresentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
       );
       const products: CatalogProductRecord[] = [];
       const rows = loaded.rows.map((row) => publicationRow(row, presentations, products));
@@ -194,7 +240,7 @@ export function registerCatalogPublicationRoutes(
 
 function publicationRow(
   row: PreparedRow,
-  presentations: ReadonlyMap<string, Presentation>,
+  presentations: ReadonlyMap<string, TrustedPresentation>,
   products: CatalogProductRecord[],
 ) {
   if (row.errors.length > 0) {
@@ -230,20 +276,21 @@ function publicationRow(
   const sourceMrpPaise = row.mrpPaise;
   const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
   const rawName = row.rawName!;
+  const customerName = presentation.displayName ?? rawName;
   const stockQuantity = row.stockQuantity!;
   const onlineStockQuantity = row.onlineStockQuantity!;
   const inStock = onlineStockQuantity > 0;
 
   products.push({
     id: productId,
-    name: rawName,
+    name: customerName,
     images: [],
     categoryId: placement.rootCategoryId,
     ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
     etaMins: 0,
     variants: [{
       id: listingId,
-      label: rawName,
+      label: customerName,
       price: sellingPricePaise,
       mrp: customerMrpPaise,
       displayPrice: formatPaise(sellingPricePaise),
@@ -253,13 +300,14 @@ function publicationRow(
             displayDiscount: `${Math.round(((sourceMrpPaise - sellingPricePaise) * 100) / sourceMrpPaise)}% OFF`,
           }
         : {}),
-      unitLabel: rawName,
+      unitLabel: customerName,
       inStock,
       source: {
         sourceProductIdentity,
         itemCode: row.itemCode,
         barcode: row.barcode,
         rawName,
+        rawCategory: row.rawCategory,
         sellingPricePaise,
         mrpPaise: sourceMrpPaise,
         stockQuantity,
@@ -371,6 +419,7 @@ function prepareRow(
     itemCode?: number;
     barcode?: number;
     displayName?: number;
+    category?: number;
     mrp?: number;
     sellingPrice?: number;
     stock?: number;
@@ -382,6 +431,7 @@ function prepareRow(
   itemCode: string | null;
   barcode: string | null;
   rawName: string | null;
+  rawCategory: string | null;
   mrpPaise: number | null;
   sellingPricePaise: number | null;
   stockQuantity: number | null;
@@ -399,6 +449,7 @@ function prepareRow(
   const itemCode = normalizedText(sourceValue(row.values, columns.itemCode));
   const barcode = normalizedText(sourceValue(row.values, columns.barcode));
   const rawName = normalizedText(sourceValue(row.values, columns.displayName));
+  const rawCategory = normalizedText(sourceValue(row.values, columns.category));
   const rawMrp = sourceValue(row.values, columns.mrp);
   const rawSellingPrice = sourceValue(row.values, columns.sellingPrice);
   const rawStock = sourceValue(row.values, columns.stock);
@@ -444,6 +495,7 @@ function prepareRow(
     itemCode,
     barcode,
     rawName,
+    rawCategory,
     mrpPaise,
     sellingPricePaise,
     stockQuantity,
@@ -457,6 +509,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
   itemCode?: number;
   barcode?: number;
   displayName?: number;
+  category?: number;
   mrp?: number;
   sellingPrice?: number;
   stock?: number;
@@ -465,6 +518,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
     itemCode?: number;
     barcode?: number;
     displayName?: number;
+    category?: number;
     mrp?: number;
     sellingPrice?: number;
     stock?: number;
@@ -477,6 +531,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
       case "item_code": indexes.itemCode = index; break;
       case "barcode": indexes.barcode = index; break;
       case "display_name": indexes.displayName = index; break;
+      case "category": indexes.category = index; break;
       case "mrp_paise": indexes.mrp = index; break;
       case "selling_price_paise": indexes.sellingPrice = index; break;
       case "stock_quantity": indexes.stock = index; break;
@@ -565,12 +620,27 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   if (typeof input?.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
   if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
-  if (!Array.isArray(input.presentations) || input.presentations.length > MAX_ROWS) return null;
 
+  const hasReview = typeof input.enrichmentReviewId === "string" && input.enrichmentReviewId.trim().length > 0;
+  const hasPresentations = Array.isArray(input.presentations);
+  if (hasReview === hasPresentations) return null;
+
+  if (hasReview) {
+    return {
+      mappingProfileId: input.mappingProfileId.trim(),
+      parseRunId: input.parseRunId.trim(),
+      parseRunVersion: input.parseRunVersion,
+      presentations: null,
+      enrichmentReviewId: (input.enrichmentReviewId as string).trim(),
+    };
+  }
+
+  if (!Array.isArray(input.presentations) || input.presentations.length > MAX_ROWS) return null;
   const presentations: Presentation[] = [];
   const seen = new Set<string>();
   for (const value of input.presentations) {
     if (!isRecord(value)) return null;
+    if (Object.keys(value).some((key) => key !== "sourceProductIdentity" && key !== "categoryId")) return null;
     if (typeof value.sourceProductIdentity !== "string" || !value.sourceProductIdentity.trim()) return null;
     if (typeof value.categoryId !== "string" || !categoryPlacement(value.categoryId.trim())) return null;
     const sourceProductIdentity = value.sourceProductIdentity.trim();
@@ -583,11 +653,24 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
     parseRunId: input.parseRunId.trim(),
     parseRunVersion: input.parseRunVersion,
     presentations,
+    enrichmentReviewId: null,
   };
 }
 
 function exactPublicationKey(input: ParsedPublicationRequest): string {
-  const presentations = [...input.presentations].sort((left, right) => {
+  if (input.enrichmentReviewId) {
+    return createHash("sha256")
+      .update(JSON.stringify({
+        version: "v5-t06a",
+        mappingProfileId: input.mappingProfileId,
+        parseRunId: input.parseRunId,
+        parseRunVersion: input.parseRunVersion,
+        enrichmentReviewId: input.enrichmentReviewId,
+      }))
+      .digest("hex");
+  }
+
+  const presentations = [...input.presentations!].sort((left, right) => {
     if (left.sourceProductIdentity < right.sourceProductIdentity) return -1;
     if (left.sourceProductIdentity > right.sourceProductIdentity) return 1;
     if (left.categoryId < right.categoryId) return -1;
