@@ -23,6 +23,23 @@ test("customer app binds API and Kratos origins from the candidate environment",
   }
 });
 
+
+test("customer app defaults stay local instead of falling through to production", async () => {
+  const previousAPI = process.env.EXPO_PUBLIC_ZAPNA_API_URL;
+  const previousKratos = process.env.EXPO_PUBLIC_KRATOS_URL;
+  delete process.env.EXPO_PUBLIC_ZAPNA_API_URL;
+  delete process.env.EXPO_PUBLIC_KRATOS_URL;
+
+  try {
+    const imported = await import(`../../app.config.ts?local-defaults=${Date.now()}`);
+    assert.equal(imported.default.expo.extra.zapna.apiBaseUrl, "http://127.0.0.1:3000");
+    assert.equal(imported.default.expo.extra.zapna.kratosPublicOrigin, "http://127.0.0.1:4433");
+    assert.doesNotMatch(JSON.stringify(imported.default.expo.extra.zapna), /https:\/\/(?:api|identity)\.zapna\.in/);
+  } finally {
+    restore("EXPO_PUBLIC_ZAPNA_API_URL", previousAPI);
+    restore("EXPO_PUBLIC_KRATOS_URL", previousKratos);
+  }
+});
 test("customer standalone builds bind the Android Maps key without exposing it in runtime extra", async () => {
   const previousMapsKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY;
   process.env.GOOGLE_MAPS_ANDROID_API_KEY = "phase1-maps-key-fixture";

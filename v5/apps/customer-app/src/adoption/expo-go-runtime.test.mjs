@@ -63,6 +63,15 @@ test("mobile apps keep Expo Go metadata and native secure-randomness coverage", 
   }
 });
 
+
+test("customer Metro config resolves only helpers inside the isolated v5 workspace", async () => {
+  const [metroConfig, resolver] = await Promise.all([
+    readFile(join(v5Root, "apps/customer-app/metro.config.cjs"), "utf8"),
+    readFile(join(v5Root, "scripts/repo/metro-typescript-esm.cjs"), "utf8"),
+  ]);
+  assert.match(metroConfig, /\.\.\/\.\.\/scripts\/repo\/metro-typescript-esm\.cjs/);
+  assert.match(resolver, /withZapnaTypeScriptEsmResolution/);
+});
 test("customer routes wait for the mobile API runtime and expose a bounded retry", async () => {
   const layout = await readFile(
     join(v5Root, "apps/customer-app/app/_layout.tsx"),

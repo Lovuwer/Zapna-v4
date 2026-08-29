@@ -1,27 +1,27 @@
 {
-  "name": "@zapna/api-client-ts",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "owner": "Backend/Web/Mobile",
-  "exports": {
-    ".": "./src/index.ts",
-    "./auth-step-up-actions": "./src/auth-step-up-actions.ts",
-    "./native-phone-code-auth": "./src/native-phone-code-auth.ts",
-    "./native-secure-auth-storage": "./src/native-secure-auth-storage.ts"
-  },
-  "scripts": {
-    "lint": "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --experimental-strip-types ../../scripts/repo/api-gate.ts check-drift",
-    "build": "tsc -p tsconfig.json --noEmit"
-  },
-  "dependencies": {
-    "@tanstack/react-query": "5.80.7",
-    "openapi-fetch": "0.13.7"
-  },
-  "devDependencies": {
-    "openapi-typescript": "7.8.0",
-    "typescript": "5.8.3"
-  }
+    "name":  "@zapna/api-client-ts",
+    "version":  "1.0.0",
+    "private":  true,
+    "type":  "module",
+    "owner":  "Backend/Web/Mobile",
+    "exports":  {
+                    ".":  "./src/index.ts",
+                    "./auth-step-up-actions":  "./src/auth-step-up-actions.ts",
+                    "./native-phone-code-auth":  "./src/native-phone-code-auth.ts",
+                    "./native-secure-auth-storage":  "./src/native-secure-auth-storage.ts"
+                },
+    "scripts":  {
+                    "lint":  "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
+                    "typecheck":  "tsc -p tsconfig.json --noEmit",
+                    "test":  "node scripts/check-generated-drift.mjs \u0026\u0026 cd ../.. \u0026\u0026 node --experimental-strip-types --test packages/api-client-ts/src/*.test.mjs packages/api-client-ts/src/*.test.ts",
+                    "build":  "tsc -p tsconfig.json --noEmit"
+                },
+    "dependencies":  {
+                         "@tanstack/react-query":  "5.80.7",
+                         "openapi-fetch":  "0.13.7"
+                     },
+    "devDependencies":  {
+                            "openapi-typescript":  "7.8.0",
+                            "typescript":  "5.8.3"
+                        }
 }
