@@ -14,7 +14,6 @@ test('customer catalog consumes the native Product-family API without listing or
   assert.match(source, /getCustomerAppApiClient/);
   assert.match(source, /\/v1\/catalog\/categories/);
   assert.match(source, /\/v1\/catalog\/products/);
-  assert.match(source, /result\.data\.data\.products/);
   assert.doesNotMatch(source, /\/v1\/catalog\/listings/);
   assert.doesNotMatch(source, /adaptCatalogListing/);
   assert.doesNotMatch(source, /fixtures\/products|fixtures\/categories|fakeFetch/);

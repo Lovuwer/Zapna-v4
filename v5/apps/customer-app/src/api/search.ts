@@ -1,9 +1,9 @@
-import type { ResultFilters } from '../lib/search-filters';
+import { DEFAULT_FILTERS, type ResultFilters } from '../lib/search-filters';
 import {
   buildSuggestions,
   type SearchSuggestion,
 } from '../lib/searchSuggestions';
-import { searchProducts } from './catalog';
+import { searchProductPage, searchProducts } from './catalog';
 import type { Product } from './types';
 
 export interface SearchRequestOptions {
@@ -119,21 +119,32 @@ export async function getSearchResults(
   request: SearchResultsRequest,
 ): Promise<SearchResultPage> {
   throwIfAborted(request.signal);
-  const products = await searchProducts(request.query);
-  throwIfAborted(request.signal);
   const offset = Math.max(0, request.offset ?? 0);
   const limit = Math.max(1, request.limit ?? 24);
-  const nextOffset = offset + limit < products.length ? offset + limit : null;
+  const filters = { ...DEFAULT_FILTERS, ...request.filters };
+  const page = await searchProductPage(request.query, {
+    offset,
+    limit,
+    categoryId: request.browseId,
+    sort: filters.sort,
+    brand: filters.brand,
+    maxPrice: filters.maxPrice,
+    bestseller: filters.bestseller,
+  });
+  throwIfAborted(request.signal);
+  const nextOffset = page.page.has_more && page.page.next_cursor !== null
+    ? Number(page.page.next_cursor)
+    : null;
 
   return {
     pageType: 'SEARCH',
     query: request.query,
-    items: products.slice(offset, offset + limit),
-    total: products.length,
+    items: page.products,
+    total: page.total,
     offset,
     nextOffset,
-    browse: [],
-    facets: { brands: [], priceCaps: [] },
+    browse: page.browse,
+    facets: page.facets,
     related: [],
   };
 }

@@ -42,6 +42,51 @@ export interface CatalogProductRecord {
   variants: readonly CatalogVariantRecord[];
 }
 
+export type CatalogVerificationState = "Candidate" | "Verified" | "Quarantined";
+
+export type CanonicalProductPresentation = Readonly<{
+  id: string;
+  name: string;
+  images: readonly string[];
+  categoryId: string;
+  subcategoryId?: string;
+  brand?: string;
+  isVeg?: boolean;
+  tagline?: string;
+}>;
+
+export type CanonicalVariantRecord = Readonly<{
+  canonicalVariantId: string;
+  gtin: string;
+  verificationState: CatalogVerificationState;
+  product: CanonicalProductPresentation;
+  variant: Readonly<{
+    label: string;
+    unitLabel: string;
+    packBaseQuantity?: number;
+  }>;
+}>;
+
+export type CanonicalCatalogDecision =
+  | Readonly<{
+      type: "verify";
+      canonicalVariant: CanonicalVariantRecord;
+      provenance: Readonly<{
+        source: "operator_confirmed_catalog_publication";
+        sourceProductIdentity: string;
+      }>;
+    }>
+  | Readonly<{
+      type: "reuse";
+      gtin: string;
+      canonicalVariantId: string;
+    }>
+  | Readonly<{
+      type: "quarantine";
+      gtin: string;
+      canonicalVariantId: string;
+    }>;
+
 export type CatalogPublicationIssue = Readonly<{
   code: string;
   field: string;
@@ -52,6 +97,7 @@ export type CatalogPublicationRowRecord = Readonly<{
   sourceRowNumber: number;
   sourceProductIdentity: string | null;
   status: "published" | "unpublished";
+  verificationState?: CatalogVerificationState;
   productId?: string;
   listingId?: string;
   errors: readonly CatalogPublicationIssue[];
@@ -75,10 +121,12 @@ export type CatalogScopeRecord = Readonly<{
 
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
+  readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
   publishFirstScope(
     storeId: string,
     outletId: string,
     record: CatalogScopeRecord,
+    canonicalDecisions?: readonly CanonicalCatalogDecision[],
   ): Promise<Readonly<{ created: boolean; record: CatalogScopeRecord }>>;
   replaceScopeIfCurrent(
     storeId: string,
@@ -97,19 +145,84 @@ function scopeKey(storeId: string, outletId: string): string {
   return `${storeId.length}:${storeId}${outletId.length}:${outletId}`;
 }
 
+function orderedCanonicalDecisions(
+  decisions: readonly CanonicalCatalogDecision[],
+): readonly CanonicalCatalogDecision[] {
+  const rank = (decision: CanonicalCatalogDecision): number => {
+    if (decision.type === "verify") return 0;
+    if (decision.type === "reuse") return 1;
+    return 2;
+  };
+  return [...decisions].sort((left, right) => {
+    const leftGtin = left.type === "verify" ? left.canonicalVariant.gtin : left.gtin;
+    const rightGtin = right.type === "verify" ? right.canonicalVariant.gtin : right.gtin;
+    return leftGtin.localeCompare(rightGtin) || rank(left) - rank(right);
+  });
+}
+
 export function createCatalogState(): CatalogState {
   const scopes = new Map<string, CatalogScopeRecord>();
+  const canonicalVariants = new Map<string, CanonicalVariantRecord>();
+  const canonicalProvenance = new Map<string, Readonly<{
+    storeId: string;
+    outletId: string;
+    source: "operator_confirmed_catalog_publication";
+    sourceProductIdentity: string;
+  }>>();
   return {
     async readScope(storeId, outletId) {
       const record = scopes.get(scopeKey(storeId, outletId));
       return record ? cloneRecord(record) : null;
     },
-    async publishFirstScope(storeId, outletId, record) {
+    async readCanonicalVariants(gtins) {
+      const result = new Map<string, CanonicalVariantRecord>();
+      for (const gtin of new Set(gtins)) {
+        const record = canonicalVariants.get(gtin);
+        if (record) result.set(gtin, structuredClone(record));
+      }
+      return result;
+    },
+    async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
       const key = scopeKey(storeId, outletId);
       const existing = scopes.get(key);
       if (existing) return { created: false, record: cloneRecord(existing) };
 
       const stored = cloneRecord(record);
+      const nextCanonicalVariants = new Map(canonicalVariants);
+      const nextCanonicalProvenance = new Map(canonicalProvenance);
+      for (const decision of orderedCanonicalDecisions(canonicalDecisions)) {
+        if (decision.type === "verify") {
+          if (nextCanonicalVariants.has(decision.canonicalVariant.gtin)) {
+            throw new Error("canonical GTIN changed while publishing; retry against the winning canonical record");
+          }
+          nextCanonicalVariants.set(decision.canonicalVariant.gtin, structuredClone(decision.canonicalVariant));
+          nextCanonicalProvenance.set(decision.canonicalVariant.gtin, {
+              storeId,
+              outletId,
+              ...decision.provenance,
+          });
+          continue;
+        }
+        const current = nextCanonicalVariants.get(decision.gtin);
+        if (
+          !current ||
+          current.canonicalVariantId !== decision.canonicalVariantId ||
+          current.verificationState !== "Verified"
+        ) {
+          throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+        }
+        if (decision.type === "quarantine") {
+          nextCanonicalVariants.set(decision.gtin, { ...current, verificationState: "Quarantined" });
+        }
+      }
+      canonicalVariants.clear();
+      for (const [gtin, canonicalVariant] of nextCanonicalVariants) {
+        canonicalVariants.set(gtin, canonicalVariant);
+      }
+      canonicalProvenance.clear();
+      for (const [gtin, provenance] of nextCanonicalProvenance) {
+        canonicalProvenance.set(gtin, provenance);
+      }
       scopes.set(key, stored);
       return { created: true, record: cloneRecord(stored) };
     },
@@ -144,6 +257,24 @@ type ListingRow = Readonly<{
   product_id: string;
   listing_json: CatalogVariantRecord;
 }>;
+
+type CanonicalVariantRow = Readonly<{
+  canonical_variant_id: string;
+  normalized_gtin: string;
+  verification_state: CatalogVerificationState;
+  public_product_json: CanonicalProductPresentation;
+  public_variant_json: CanonicalVariantRecord["variant"];
+}>;
+
+function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
+  return {
+    canonicalVariantId: row.canonical_variant_id,
+    gtin: row.normalized_gtin,
+    verificationState: row.verification_state,
+    product: row.public_product_json,
+    variant: row.public_variant_json,
+  };
+}
 
 export function createPostgresCatalogState(
   connectionString = process.env.ZAPNA_V5_DATABASE_URL ?? process.env.DATABASE_URL,
@@ -189,6 +320,17 @@ export function createPostgresCatalogState(
             sort_order = EXCLUDED.sort_order
         `;
       }
+      await db`
+        CREATE TABLE IF NOT EXISTS zapna_v5_canonical_variants (
+          normalized_gtin text PRIMARY KEY,
+          canonical_variant_id text NOT NULL UNIQUE,
+          verification_state text NOT NULL
+            CHECK (verification_state IN ('Candidate', 'Verified', 'Quarantined')),
+          public_product_json jsonb NOT NULL,
+          public_variant_json jsonb NOT NULL,
+          private_provenance_json jsonb NOT NULL
+        )
+      `;
       await db`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_publications (
           store_id text NOT NULL,
@@ -282,7 +424,23 @@ export function createPostgresCatalogState(
       const db = await ensureSchema();
       return readScopeWith(db, storeId, outletId);
     },
-    async publishFirstScope(storeId, outletId, record) {
+    async readCanonicalVariants(gtins) {
+      const uniqueGtins = [...new Set(gtins)];
+      if (uniqueGtins.length === 0) return new Map();
+      const db = await ensureSchema();
+      const rows = await db<CanonicalVariantRow[]>`
+        SELECT
+          canonical_variant_id,
+          normalized_gtin,
+          verification_state,
+          public_product_json,
+          public_variant_json
+        FROM zapna_v5_canonical_variants
+        WHERE normalized_gtin = ANY(${db.array(uniqueGtins, 25)})
+      `;
+      return new Map(rows.map((row) => [row.normalized_gtin, canonicalVariantFromRow(row)]));
+    },
+    async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
       const db = await ensureSchema();
       const created = await db.begin(async (tx) => {
         const inserted = await tx<Readonly<{ publication_key: string }>[]>`
@@ -302,6 +460,60 @@ export function createPostgresCatalogState(
         `;
 
         if (inserted.length === 0) return false;
+
+        for (const decision of orderedCanonicalDecisions(canonicalDecisions)) {
+          if (decision.type === "verify") {
+            const canonicalVariant = decision.canonicalVariant;
+            const insertedCanonical = await tx<Readonly<{ normalized_gtin: string }>[]>`
+              INSERT INTO zapna_v5_canonical_variants (
+                normalized_gtin,
+                canonical_variant_id,
+                verification_state,
+                public_product_json,
+                public_variant_json,
+                private_provenance_json
+              ) VALUES (
+                ${canonicalVariant.gtin},
+                ${canonicalVariant.canonicalVariantId},
+                ${canonicalVariant.verificationState},
+                ${tx.json(canonicalVariant.product)},
+                ${tx.json(canonicalVariant.variant)},
+                ${tx.json({ storeId, outletId, ...decision.provenance })}
+              )
+              ON CONFLICT (normalized_gtin) DO NOTHING
+              RETURNING normalized_gtin
+            `;
+            if (insertedCanonical.length === 0) {
+              throw new Error("canonical GTIN changed while publishing; retry against the winning canonical record");
+            }
+            continue;
+          }
+          const locked = await tx<CanonicalVariantRow[]>`
+            SELECT
+              canonical_variant_id,
+              normalized_gtin,
+              verification_state,
+              public_product_json,
+              public_variant_json
+            FROM zapna_v5_canonical_variants
+            WHERE normalized_gtin = ${decision.gtin}
+            FOR UPDATE
+          `;
+          const current = locked[0];
+          if (
+            !current ||
+            current.canonical_variant_id !== decision.canonicalVariantId ||
+            current.verification_state !== "Verified"
+          ) {
+            throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+          }
+          if (decision.type === "reuse") continue;
+          await tx`
+            UPDATE zapna_v5_canonical_variants
+            SET verification_state = 'Quarantined'
+            WHERE normalized_gtin = ${decision.gtin}
+          `;
+        }
 
         for (const [productIndex, product] of record.products.entries()) {
           const { variants, ...presentation } = product;
