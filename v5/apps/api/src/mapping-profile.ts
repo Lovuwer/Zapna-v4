@@ -375,7 +375,7 @@ export function registerMappingProfileRoutes(app: FastifyInstance, catalogState:
     return record.profile;
   };
   registerSourceSkuPreviewRoutes(app, getProfile);
-  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile);
+  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }
 

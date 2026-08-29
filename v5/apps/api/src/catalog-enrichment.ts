@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
+import type { CatalogState } from "./catalog-state.js";
+import { normalizeTrustworthyGtin } from "./gtin.js";
 import { hasPhase1TaxonomyCategory, PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -78,6 +80,7 @@ type ProductEvidence = Readonly<{
   sourceProductIdentity: string;
   sourceName: string;
   sourceCategory: string | null;
+  barcode: string | null;
 }>;
 
 type ProviderName = Readonly<{
@@ -182,6 +185,7 @@ const READY_CONFIDENCE = 0.8;
 export function registerCatalogEnrichmentRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
+  catalogState: Pick<CatalogState, "readCanonicalVariants">,
 ): CatalogEnrichmentReviewLookup {
   const proposals = new Map<string, ProposalRecord>();
   const reviews = new Map<string, AcceptedCatalogEnrichment>();
@@ -231,12 +235,26 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      let provider: ProviderResult;
+      let products: readonly ProductEvidence[];
       try {
-        provider = await reviewWithGemini(loaded.products);
-      } catch (error) {
-        const problem = providerProblem(error);
-        return reply.code(problem.statusCode).send({ code: problem.code, title: problem.title });
+        products = await productsNeedingEnrichment(loaded.products, catalogState);
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "Catalog persistence is unavailable. The catalog review was not changed.",
+        });
+      }
+
+      let provider: ProviderResult;
+      if (products.length === 0) {
+        provider = { names: [], sourceCategories: [], individualCategories: [] };
+      } else {
+        try {
+          provider = await reviewWithGemini(products);
+        } catch (error) {
+          const problem = providerProblem(error);
+          return reply.code(problem.statusCode).send({ code: problem.code, title: problem.title });
+        }
       }
 
       const nameByRef = new Map(provider.names.map((proposal) => [proposal.productRef, proposal]));
@@ -247,7 +265,7 @@ export function registerCatalogEnrichmentRoutes(
         provider.individualCategories.map((proposal) => [proposal.productRef, proposal]),
       );
 
-      const names: NameProposal[] = loaded.products.map((product) => {
+      const names: NameProposal[] = products.map((product) => {
         const proposal = nameByRef.get(product.productRef)!;
         const supported = nameSupportedBySource(product.sourceName, proposal.displayName);
         const ready = proposal.confidence >= READY_CONFIDENCE && supported;
@@ -291,7 +309,7 @@ export function registerCatalogEnrichmentRoutes(
           .filter((proposal) => proposal.status === "attention")
           .map((proposal) => proposal.sourceCategory),
       );
-      const fallbackProducts = loaded.products.filter(
+      const fallbackProducts = products.filter(
         (product) => product.sourceCategory !== null && insufficientSourceCategories.has(product.sourceCategory),
       );
 
@@ -309,7 +327,7 @@ export function registerCatalogEnrichmentRoutes(
         ...initialIndividualByRef,
         ...fallbackIndividual.map((proposal) => [proposal.productRef, proposal] as const),
       ]);
-      const individualProducts = loaded.products.filter(
+      const individualProducts = products.filter(
         (product) => product.sourceCategory === null || insufficientSourceCategories.has(product.sourceCategory),
       );
       const individualCategories: IndividualCategoryProposal[] = individualProducts.map((product) => {
@@ -342,7 +360,7 @@ export function registerCatalogEnrichmentRoutes(
         names,
         sourceCategories,
         individualCategories,
-        products: loaded.products,
+        products,
       };
       proposals.set(proposalId, record);
 
@@ -703,6 +721,7 @@ async function loadProducts(
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
   const nameIndex = mappedIndex(profile, "display_name");
   const categoryIndex = mappedIndex(profile, "category");
+  const barcodeIndex = mappedIndex(profile, "barcode");
   if (identityIndex < 0 || nameIndex === undefined) return incompatibleContract();
 
   const products: ProductEvidence[] = [];
@@ -715,17 +734,45 @@ async function loadProducts(
     const sourceCategory = categoryIndex === undefined
       ? null
       : normalizedText(row.normalizedValues[`column:${categoryIndex + 1}`] ?? "");
+    const barcode = barcodeIndex === undefined
+      ? null
+      : normalizedText(row.normalizedValues[`column:${barcodeIndex + 1}`] ?? "");
     products.push({
       productRef: `p${products.length + 1}`,
       sourceProductIdentity,
       sourceName,
       sourceCategory,
+      barcode,
     });
   }
   if (products.length === 0) {
     return failure(409, "catalog.enrichment_no_understood_products", "No staged products have both a stable source identity and source name to review.");
   }
   return { ok: true, products };
+}
+
+async function productsNeedingEnrichment(
+  products: readonly ProductEvidence[],
+  catalogState: Pick<CatalogState, "readCanonicalVariants">,
+): Promise<readonly ProductEvidence[]> {
+  const gtins = new Set<string>();
+  for (const product of products) {
+    if (!product.barcode) continue;
+    const gtin = normalizeTrustworthyGtin(product.barcode);
+    if (gtin) gtins.add(gtin);
+  }
+  const canonicalVariants = await catalogState.readCanonicalVariants([...gtins]);
+  const result: ProductEvidence[] = [];
+  for (const product of products) {
+    const gtin = product.barcode ? normalizeTrustworthyGtin(product.barcode) : undefined;
+    if (!gtin) {
+      result.push(product);
+      continue;
+    }
+    const canonicalVariant = canonicalVariants.get(gtin);
+    if (canonicalVariant?.verificationState !== "Verified") result.push(product);
+  }
+  return result;
 }
 
 function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: string): number | undefined {

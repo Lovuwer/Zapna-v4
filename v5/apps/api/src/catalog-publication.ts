@@ -3,11 +3,14 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
 import type {
+  CanonicalCatalogDecision,
+  CanonicalVariantRecord,
   CatalogProductRecord,
   CatalogPublicationIssue,
   CatalogPublicationResultRecord,
   CatalogState,
 } from "./catalog-state.js";
+import { normalizeTrustworthyGtin } from "./gtin.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -202,8 +205,43 @@ export function registerCatalogPublicationRoutes(
       const presentations = new Map(
         trustedPresentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
       );
+      let canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>;
+      try {
+        const gtins = new Set<string>();
+        for (const row of loaded.rows) {
+          if (!row.barcode) continue;
+          const gtin = normalizeTrustworthyGtin(row.barcode);
+          if (gtin) gtins.add(gtin);
+        }
+        canonicalVariants = await catalogState.readCanonicalVariants([...gtins]);
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "Catalog persistence is unavailable. The existing catalog was not changed.",
+        });
+      }
       const products: CatalogProductRecord[] = [];
-      const rows = loaded.rows.map((row) => publicationRow(row, presentations, products));
+      const canonicalDecisions: CanonicalCatalogDecision[] = [];
+      const publicationRows = loaded.rows.map((row) => publicationRow(
+        row,
+        presentations,
+        products,
+        canonicalVariants,
+        canonicalDecisions,
+      ));
+      const quarantinedGtins = new Set(
+        canonicalDecisions
+          .filter((decision): decision is Extract<CanonicalCatalogDecision, { type: "quarantine" }> =>
+            decision.type === "quarantine")
+          .map((decision) => decision.gtin),
+      );
+      const rows = publicationRows.map((row, index) => {
+        const barcode = loaded.rows[index]?.barcode;
+        const gtin = barcode ? normalizeTrustworthyGtin(barcode) : undefined;
+        return gtin && quarantinedGtins.has(gtin)
+          ? { ...row, verificationState: "Quarantined" as const }
+          : row;
+      });
       const result: CatalogPublicationResultRecord = {
         summary: {
           total: rows.length,
@@ -219,6 +257,7 @@ export function registerCatalogPublicationRoutes(
           request.params.storeId,
           request.params.outletId,
           { publicationKey, products, result },
+          canonicalDecisions,
         );
       } catch {
         return reply.code(503).send({
@@ -243,6 +282,8 @@ function publicationRow(
   row: PreparedRow,
   presentations: ReadonlyMap<string, TrustedPresentation>,
   products: CatalogProductRecord[],
+  canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
+  canonicalDecisions: CanonicalCatalogDecision[],
 ) {
   if (row.errors.length > 0) {
     return {
@@ -256,6 +297,44 @@ function publicationRow(
 
   const sourceProductIdentity = row.sourceProductIdentity!;
   const presentation = presentations.get(sourceProductIdentity);
+  const gtin = row.barcode ? normalizeTrustworthyGtin(row.barcode) : undefined;
+  const persistedCanonicalVariant = gtin ? canonicalVariants.get(gtin) ?? null : null;
+  const pendingCanonicalVariant = gtin
+    ? canonicalDecisions.find(
+        (decision): decision is Extract<CanonicalCatalogDecision, { type: "verify" }> =>
+          decision.type === "verify" && decision.canonicalVariant.gtin === gtin,
+      )?.canonicalVariant
+    : undefined;
+  const canonicalVariant = persistedCanonicalVariant ?? pendingCanonicalVariant ?? null;
+  if (canonicalVariant?.verificationState === "Quarantined") {
+    return blockedCanonicalPublicationRow(
+      row,
+      "catalog.gtin_quarantined",
+      "This GTIN is quarantined and cannot be reused until its canonical conflict is reviewed.",
+    );
+  }
+  if (canonicalVariant?.verificationState === "Verified") {
+    if (materialCanonicalConflict(row, canonicalVariant)) {
+      addCanonicalDecision(canonicalDecisions, {
+        type: "quarantine",
+        gtin: canonicalVariant.gtin,
+        canonicalVariantId: canonicalVariant.canonicalVariantId,
+      });
+      return blockedCanonicalPublicationRow(
+        row,
+        "catalog.gtin_conflict_quarantined",
+        "This source evidence materially conflicts with the Verified GTIN and was quarantined for review.",
+      );
+    }
+    if (persistedCanonicalVariant) {
+      addCanonicalDecision(canonicalDecisions, {
+        type: "reuse",
+        gtin: canonicalVariant.gtin,
+        canonicalVariantId: canonicalVariant.canonicalVariantId,
+      });
+    }
+    return reusedCanonicalPublicationRow(row, canonicalVariant, products);
+  }
   if (!presentation) {
     return {
       sourceRowNumber: row.sourceRowNumber,
@@ -283,7 +362,7 @@ function publicationRow(
   const onlineStockQuantity = row.onlineStockQuantity!;
   const inStock = onlineStockQuantity > 0;
 
-  products.push({
+  const product: CatalogProductRecord = {
     id: productId,
     name: customerName,
     images: [],
@@ -317,13 +396,356 @@ function publicationRow(
         available: inStock,
       },
     }],
-  });
+  };
+  products.push(product);
+
+  let verificationState: "Candidate" | "Verified" | undefined;
+  if (gtin && canonicalVariant === null && presentation.displayName !== null) {
+    const { variants, etaMins: _etaMins, ...canonicalProduct } = product;
+    const variant = variants[0]!;
+    canonicalDecisions.push({
+      type: "verify",
+      provenance: {
+        source: "operator_confirmed_catalog_publication",
+        sourceProductIdentity,
+      },
+      canonicalVariant: {
+        canonicalVariantId: randomUUID(),
+        gtin,
+        verificationState: "Verified",
+        product: canonicalProduct,
+        variant: {
+          label: variant.label,
+          unitLabel: variant.unitLabel,
+          ...(variant.packBaseQuantity === undefined ? {} : { packBaseQuantity: variant.packBaseQuantity }),
+        },
+      },
+    });
+    verificationState = "Verified";
+  } else if (gtin && canonicalVariant === null) {
+    verificationState = "Candidate";
+  }
 
   return {
     sourceRowNumber: row.sourceRowNumber,
     sourceProductIdentity,
     status: "published" as const,
+    ...(verificationState ? { verificationState } : {}),
     productId,
+    listingId,
+    errors: [],
+    warnings: row.warnings,
+  };
+}
+
+function blockedCanonicalPublicationRow(
+  row: PreparedRow,
+  code: "catalog.gtin_conflict_quarantined" | "catalog.gtin_quarantined",
+  message: string,
+) {
+  return {
+    sourceRowNumber: row.sourceRowNumber,
+    sourceProductIdentity: row.sourceProductIdentity,
+    status: "unpublished" as const,
+    verificationState: "Quarantined" as const,
+    errors: [{ code, field: "barcode", message }],
+    warnings: row.warnings,
+  };
+}
+
+type PackSemantic = Readonly<{
+  dimension: "mass" | "volume";
+  baseQuantity: number;
+}>;
+
+function materialCanonicalConflict(row: PreparedRow, canonicalVariant: CanonicalVariantRecord): boolean {
+  const sourcePack = row.sourceName ? packSemantic(row.sourceName) : null;
+  const canonicalPack = packSemantic(
+    `${canonicalVariant.product.name} ${canonicalVariant.variant.label} ${canonicalVariant.variant.unitLabel}`,
+  );
+  if (
+    sourcePack &&
+    canonicalPack &&
+    (sourcePack.dimension !== canonicalPack.dimension || sourcePack.baseQuantity !== canonicalPack.baseQuantity)
+  ) {
+    return true;
+  }
+  const sourceRoot = strongSourceSemanticRoot(`${row.sourceName ?? ""} ${row.rawCategory ?? ""}`);
+  if (sourceRoot !== null && sourceRoot !== canonicalVariant.product.categoryId) return true;
+  if (row.sourceName && materialVariantConflict(row.sourceName, canonicalVariant.product.name)) return true;
+
+  const sourceIdentity = row.sourceName ? strongIdentitySignature(row.sourceName) : null;
+  const canonicalIdentity = strongIdentitySignature(canonicalVariant.product.name);
+  if (!sourceIdentity || !canonicalIdentity) return false;
+  return !sourceIdentityFitsCanonical(sourceIdentity, canonicalIdentity);
+}
+
+type VariantSemantics = Readonly<{
+  baseline: boolean;
+  formulation: string | null;
+  flavor: string | null;
+  fat: string | null;
+  salt: string | null;
+}>;
+
+function materialVariantConflict(sourceValue: string, canonicalValue: string): boolean {
+  const source = variantSemantics(sourceValue);
+  const canonical = variantSemantics(canonicalValue);
+  if (source.baseline && canonical.formulation !== null) return true;
+  if (canonical.baseline && source.formulation !== null) return true;
+  if (source.baseline && source.flavor === null && canonical.flavor !== null) return true;
+  if (canonical.baseline && canonical.flavor === null && source.flavor !== null) return true;
+  return contradictoryMarker(source.formulation, canonical.formulation) ||
+    contradictoryMarker(source.flavor, canonical.flavor) ||
+    contradictoryMarker(source.fat, canonical.fat) ||
+    contradictoryMarker(source.salt, canonical.salt);
+}
+
+function contradictoryMarker(left: string | null, right: string | null): boolean {
+  return left !== null && right !== null && left !== right;
+}
+
+function variantSemantics(value: string): VariantSemantics {
+  const normalized = value.toLowerCase().replace(/[-_]+/g, " ");
+  const baseline = /\b(?:original|regular|classic)\b/.test(normalized);
+  const formulation = firstVariantMarker(normalized, [
+    ["zero", /\bzero(?:\s+sugar)?\b/],
+    ["diet", /\bdiet\b/],
+    ["sugar-free", /\b(?:sugar\s*free|no\s+sugar)\b/],
+    ["light", /\b(?:light|lite)\b/],
+    ["decaf", /\bdecaf(?:feinated)?\b/],
+  ]);
+  const flavor = firstVariantMarker(normalized, [
+    ["chocolate", /\bchocolate\b/],
+    ["vanilla", /\bvanilla\b/],
+    ["strawberry", /\bstrawberry\b/],
+    ["mango", /\bmango\b/],
+    ["orange", /\borange\b/],
+    ["lemon", /\blemon\b/],
+    ["lime", /\blime\b/],
+    ["mint", /\bmint\b/],
+    ["cherry", /\bcherry\b/],
+  ]);
+  const fat = firstVariantMarker(normalized, [
+    ["full-cream", /\b(?:full\s+cream|whole\s+milk)\b/],
+    ["low-fat", /\b(?:low\s+fat|toned)\b/],
+    ["skimmed", /\b(?:skimmed|skim)\b/],
+  ]);
+  const salt = firstVariantMarker(normalized, [
+    ["unsalted", /\bunsalted\b/],
+    ["salted", /\bsalted\b/],
+  ]);
+  return { baseline, formulation, flavor, fat, salt };
+}
+
+function firstVariantMarker(
+  value: string,
+  markers: readonly (readonly [string, RegExp])[],
+): string | null {
+  return markers.find(([, pattern]) => pattern.test(value))?.[0] ?? null;
+}
+
+const GENERIC_IDENTITY_TOKENS = new Set([
+  "bottle",
+  "btl",
+  "can",
+  "classic",
+  "different",
+  "drink",
+  "item",
+  "jar",
+  "local",
+  "original",
+  "pack",
+  "packet",
+  "pet",
+  "piece",
+  "pieces",
+  "product",
+  "regular",
+  "source",
+  "taste",
+  "wording",
+]);
+
+type StrongIdentitySignature = Readonly<{
+  tokens: readonly string[];
+}>;
+
+function strongIdentitySignature(value: string): StrongIdentitySignature | null {
+  const normalized = value
+    .toLowerCase()
+    .replace(/coca[\s-]*cola/g, " cocacola ")
+    .replace(/\bcoke\b/g, " cocacola ");
+  const tokens = normalized.match(/[a-z][a-z0-9]*/g) ?? [];
+  const strongTokens = tokens.filter((token) =>
+    token.length > 2 &&
+    !GENERIC_IDENTITY_TOKENS.has(token) &&
+    !/^(?:ml|kg|pcs?)$/.test(token),
+  );
+  if (strongTokens.length === 0) return null;
+  return { tokens: strongTokens };
+}
+
+function sourceIdentityFitsCanonical(
+  source: StrongIdentitySignature,
+  canonical: StrongIdentitySignature,
+): boolean {
+  const unmatchedCanonical = [...canonical.tokens];
+  const unmatchedSource: string[] = [];
+  for (const token of source.tokens) {
+    const exactIndex = unmatchedCanonical.indexOf(token);
+    if (exactIndex < 0) {
+      unmatchedSource.push(token);
+      continue;
+    }
+    unmatchedCanonical.splice(exactIndex, 1);
+  }
+
+  for (const token of unmatchedSource) {
+    const spellingIndex = unmatchedCanonical.findIndex((candidate) => oneVowelCompressionApart(token, candidate));
+    if (spellingIndex < 0) return false;
+    unmatchedCanonical.splice(spellingIndex, 1);
+  }
+  return true;
+}
+
+function oneVowelCompressionApart(left: string, right: string): boolean {
+  if (Math.abs(left.length - right.length) !== 1) return false;
+  if (Math.min(left.length, right.length) < 5) return false;
+  const shorter = left.length < right.length ? left : right;
+  const longer = left.length < right.length ? right : left;
+  let shortIndex = 0;
+  let longIndex = 0;
+  let skipped = false;
+  while (shortIndex < shorter.length && longIndex < longer.length) {
+    if (shorter[shortIndex] === longer[longIndex]) {
+      shortIndex += 1;
+      longIndex += 1;
+      continue;
+    }
+    if (skipped || !/[aeiou]/.test(longer[longIndex]!)) return false;
+    skipped = true;
+    longIndex += 1;
+  }
+  if (longIndex < longer.length) {
+    if (skipped || longIndex !== longer.length - 1 || !/[aeiou]/.test(longer[longIndex]!)) return false;
+    skipped = true;
+  }
+  return skipped;
+}
+
+function strongSourceSemanticRoot(value: string): string | null {
+  const normalized = value.toLowerCase();
+  const matches = [
+    ["snacks-drinks", /\b(?:beverages?|soft\s+drinks?|cold\s+drinks?|juice|cola|coke|soda|tea|coffee|snacks?)\b/],
+    ["household-lifestyle", /\b(?:laundry|detergents?|cleaners?|cleaning|dishwash|repellents?|fabric\s+conditioner)\b/],
+    ["beauty-wellness", /\b(?:shampoo|skincare|makeup|soap|body\s+wash|feminine\s+hygiene|baby\s+care)\b/],
+    ["grocery-kitchen", /\b(?:grocery|atta|rice|dal|masala|spices?|oil|ghee|cereals?)\b/],
+    ["fresh-items", /\b(?:fresh\s+fruits?|fresh\s+vegetables?|meat|seafood|dairy|eggs?)\b/],
+  ] as const;
+  const roots = matches.filter(([, pattern]) => pattern.test(normalized)).map(([root]) => root);
+  return roots.length === 1 ? roots[0]! : null;
+}
+
+function addCanonicalDecision(
+  decisions: CanonicalCatalogDecision[],
+  decision: Extract<CanonicalCatalogDecision, { type: "reuse" | "quarantine" }>,
+): void {
+  const existingIndex = decisions.findIndex((candidate) => {
+    if (candidate.type === "verify") return candidate.canonicalVariant.gtin === decision.gtin;
+    return candidate.gtin === decision.gtin;
+  });
+  if (existingIndex < 0) {
+    decisions.push(decision);
+    return;
+  }
+  const existing = decisions[existingIndex]!;
+  if (existing.type === "verify") {
+    if (decision.type === "quarantine") decisions.push(decision);
+    return;
+  }
+  if (existing.type === "quarantine" || decision.type === "reuse") return;
+  decisions[existingIndex] = decision;
+}
+
+function packSemantic(value: string): PackSemantic | null {
+  const match = value.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  if (!match) return null;
+  const quantity = Number(match[1]);
+  if (!Number.isFinite(quantity) || quantity <= 0) return null;
+  switch (match[2]!.toLowerCase()) {
+    case "ml": return { dimension: "volume", baseQuantity: quantity };
+    case "l": return { dimension: "volume", baseQuantity: quantity * 1000 };
+    case "g": return { dimension: "mass", baseQuantity: quantity };
+    case "kg": return { dimension: "mass", baseQuantity: quantity * 1000 };
+  }
+  return null;
+}
+
+function reusedCanonicalPublicationRow(
+  row: PreparedRow,
+  canonicalVariant: CanonicalVariantRecord,
+  products: CatalogProductRecord[],
+) {
+  const listingId = randomUUID();
+  const sellingPricePaise = row.sellingPricePaise!;
+  const sourceMrpPaise = row.mrpPaise;
+  const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
+  const stockQuantity = row.stockQuantity!;
+  const onlineStockQuantity = row.onlineStockQuantity!;
+  const inStock = onlineStockQuantity > 0;
+  const listing: CatalogProductRecord["variants"][number] = {
+      id: listingId,
+      label: canonicalVariant.variant.label,
+      price: sellingPricePaise,
+      mrp: customerMrpPaise,
+      displayPrice: formatPaise(sellingPricePaise),
+      ...(sourceMrpPaise !== null && sourceMrpPaise > sellingPricePaise
+        ? {
+            displayOriginalPrice: formatPaise(sourceMrpPaise),
+            displayDiscount: `${Math.round(((sourceMrpPaise - sellingPricePaise) * 100) / sourceMrpPaise)}% OFF`,
+          }
+        : {}),
+      unitLabel: canonicalVariant.variant.unitLabel,
+      inStock,
+      ...(canonicalVariant.variant.packBaseQuantity === undefined
+        ? {}
+        : { packBaseQuantity: canonicalVariant.variant.packBaseQuantity }),
+      source: {
+        sourceProductIdentity: row.sourceProductIdentity!,
+        itemCode: row.itemCode,
+        barcode: row.barcode,
+        rawName: row.rawName!,
+        rawCategory: row.rawCategory,
+        sellingPricePaise,
+        mrpPaise: sourceMrpPaise,
+        stockQuantity,
+        onlineStockQuantity,
+        available: inStock,
+      },
+    };
+  const existingProductIndex = products.findIndex((product) => product.id === canonicalVariant.product.id);
+  if (existingProductIndex >= 0) {
+    const existingProduct = products[existingProductIndex]!;
+    products[existingProductIndex] = {
+      ...existingProduct,
+      variants: [...existingProduct.variants, listing],
+    };
+  } else {
+    products.push({
+      ...canonicalVariant.product,
+      etaMins: 0,
+      variants: [listing],
+    });
+  }
+
+  return {
+    sourceRowNumber: row.sourceRowNumber,
+    sourceProductIdentity: row.sourceProductIdentity!,
+    status: "published" as const,
+    verificationState: "Verified" as const,
+    productId: canonicalVariant.product.id,
     listingId,
     errors: [],
     warnings: row.warnings,
