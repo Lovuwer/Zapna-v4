@@ -76,6 +76,7 @@ type PreparedRow = Readonly<{
   itemCode: string | null;
   barcode: string | null;
   sourceName: string | null;
+  brand: string | null;
   rawName: string | null;
   rawCategory: string | null;
   mrpPaise: number | null;
@@ -369,6 +370,7 @@ function publicationRow(
     categoryId: placement.rootCategoryId,
     ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
     etaMins: 0,
+    ...(row.brand ? { brand: row.brand } : {}),
     variants: [{
       id: listingId,
       label: customerName,
@@ -847,6 +849,7 @@ function prepareRow(
     itemCode?: number;
     barcode?: number;
     displayName?: number;
+    brand?: number;
     category?: number;
     mrp?: number;
     sellingPrice?: number;
@@ -859,6 +862,7 @@ function prepareRow(
   itemCode: string | null;
   barcode: string | null;
   sourceName: string | null;
+  brand: string | null;
   rawName: string | null;
   rawCategory: string | null;
   mrpPaise: number | null;
@@ -878,6 +882,7 @@ function prepareRow(
   const itemCode = normalizedText(sourceValue(row.values, columns.itemCode));
   const barcode = normalizedText(sourceValue(row.values, columns.barcode));
   const sourceName = normalizedText(sourceValue(row.values, columns.displayName));
+  const brand = normalizedText(sourceValue(row.values, columns.brand));
   const rawName = sourceValue(row.rawValues, columns.displayName);
   const rawCategory = sourceValue(row.rawValues, columns.category);
   const rawMrp = sourceValue(row.values, columns.mrp);
@@ -925,6 +930,7 @@ function prepareRow(
     itemCode,
     barcode,
     sourceName,
+    brand,
     rawName,
     rawCategory,
     mrpPaise,
@@ -940,6 +946,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
   itemCode?: number;
   barcode?: number;
   displayName?: number;
+  brand?: number;
   category?: number;
   mrp?: number;
   sellingPrice?: number;
@@ -949,6 +956,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
     itemCode?: number;
     barcode?: number;
     displayName?: number;
+    brand?: number;
     category?: number;
     mrp?: number;
     sellingPrice?: number;
@@ -962,6 +970,7 @@ function columnIndexes(profile: CatalogPublicationMappingProfile): {
       case "item_code": indexes.itemCode = index; break;
       case "barcode": indexes.barcode = index; break;
       case "display_name": indexes.displayName = index; break;
+      case "brand": indexes.brand = index; break;
       case "category": indexes.category = index; break;
       case "mrp_paise": indexes.mrp = index; break;
       case "selling_price_paise": indexes.sellingPrice = index; break;

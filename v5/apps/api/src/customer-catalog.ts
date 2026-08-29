@@ -40,6 +40,11 @@ interface CatalogListQuery {
   cursor?: CatalogQueryValue;
   category_id?: CatalogQueryValue;
   search?: CatalogQueryValue;
+  sort?: CatalogQueryValue;
+  brand?: CatalogQueryValue;
+  max_price?: CatalogQueryValue;
+  in_stock?: CatalogQueryValue;
+  bestseller?: CatalogQueryValue;
 }
 
 interface CategoryListQuery {
@@ -50,6 +55,10 @@ interface CategoryListQuery {
 interface CatalogFilterQuery {
   category_id?: string;
   search?: string;
+  brand?: string;
+  maxPrice?: number;
+  inStock?: boolean;
+  bestseller?: boolean;
 }
 
 interface CatalogProductParams {
@@ -346,16 +355,149 @@ function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined 
   return typeof value === "string" ? value : null;
 }
 
-function filterProducts(products: CustomerCatalogProduct[], query: CatalogFilterQuery): CustomerCatalogProduct[] {
+function filterProducts(products: readonly CatalogProductRecord[], query: CatalogFilterQuery): readonly CatalogProductRecord[] {
   const category = query.category_id?.trim();
   const search = query.search?.trim().toLowerCase();
+  const brand = query.brand?.trim().toLowerCase();
   return products.filter((product) => {
+    if (query.bestseller === true) return false;
     if (category && product.categoryId !== category && product.subcategoryId !== category) return false;
+    if (brand && product.brand?.toLowerCase() !== brand) return false;
+    if (query.maxPrice !== undefined) {
+      const defaultVariant = [...product.variants].sort(compareDefaultFirst)[0];
+      if (!defaultVariant || defaultVariant.price > query.maxPrice) return false;
+    }
+    if (query.inStock !== undefined && product.variants.some((variant) => variant.inStock) !== query.inStock) {
+      return false;
+    }
     if (!search) return true;
     return product.name.toLowerCase().includes(search) ||
       product.brand?.toLowerCase().includes(search) === true ||
-      product.variants.some((variant) => variant.label.toLowerCase().includes(search));
+      product.variants.some((variant) =>
+        variant.label.toLowerCase().includes(search) ||
+        variant.source?.rawName.toLowerCase().includes(search) === true ||
+        variant.source?.barcode?.toLowerCase().includes(search) === true
+      );
   });
+}
+
+function relevanceScore(product: CustomerCatalogProduct, search: string): number {
+  const normalized = search.trim().toLowerCase();
+  if (!normalized) return 0;
+  const name = product.name.toLowerCase();
+  if (name === normalized) return 600;
+  if (name.startsWith(normalized)) return 500;
+  if (name.includes(normalized)) return 400;
+  const brand = product.brand?.toLowerCase();
+  if (brand === normalized) return 300;
+  if (brand?.startsWith(normalized)) return 200;
+  if (brand?.includes(normalized)) return 100;
+  return 0;
+}
+
+function sortProducts(
+  products: CustomerCatalogProduct[],
+  sort: string | undefined,
+  search: string | undefined,
+): CustomerCatalogProduct[] {
+  if (sort === "relevance" && search?.trim()) {
+    return [...products].sort((left, right) =>
+      relevanceScore(right, search) - relevanceScore(left, search) ||
+      left.name.localeCompare(right.name) ||
+      left.id.localeCompare(right.id)
+    );
+  }
+  if (sort === "discount") {
+    return [...products].sort((left, right) => {
+      const leftVariant = left.variants[0];
+      const rightVariant = right.variants[0];
+      const leftDiscount = leftVariant && leftVariant.mrp > 0
+        ? (leftVariant.mrp - leftVariant.price) / leftVariant.mrp
+        : 0;
+      const rightDiscount = rightVariant && rightVariant.mrp > 0
+        ? (rightVariant.mrp - rightVariant.price) / rightVariant.mrp
+        : 0;
+      return rightDiscount - leftDiscount || left.id.localeCompare(right.id);
+    });
+  }
+  if (sort === "price_desc") {
+    return [...products].sort((left, right) =>
+      (right.variants[0]?.price ?? 0) - (left.variants[0]?.price ?? 0) || left.id.localeCompare(right.id)
+    );
+  }
+  if (sort !== "price_asc") return products;
+  return [...products].sort((left, right) =>
+    (left.variants[0]?.price ?? 0) - (right.variants[0]?.price ?? 0) || left.id.localeCompare(right.id)
+  );
+}
+
+function parseOptionalMoneyFilter(value: CatalogQueryValue): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parseOptionalBooleanFilter(value: CatalogQueryValue): boolean | undefined | null {
+  if (value === undefined) return undefined;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return null;
+}
+
+function buildBrowseOptions(products: readonly CustomerCatalogProduct[]) {
+  const counts = new Map<string, number>();
+  for (const product of products) {
+    const categoryId = product.subcategoryId ?? product.categoryId;
+    counts.set(categoryId, (counts.get(categoryId) ?? 0) + 1);
+  }
+  const taxonomyOrder = new Map(
+    PHASE1_TAXONOMY.map((category, index) => [category.categoryId, index] as const),
+  );
+  return [
+    { value: null, label: "All", count: products.length },
+    ...[...counts.entries()]
+      .sort(([left], [right]) =>
+        (taxonomyOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
+          (taxonomyOrder.get(right) ?? Number.MAX_SAFE_INTEGER) ||
+        left.localeCompare(right)
+      )
+      .map(([value, count]) => ({
+        value,
+        label: PHASE1_TAXONOMY.find((category) => category.categoryId === value)?.displayName ?? value,
+        count,
+      })),
+  ];
+}
+
+function buildFacetOptions(products: readonly CustomerCatalogProduct[]) {
+  const brandCounts = new Map<string, number>();
+  for (const product of products) {
+    if (!product.brand) continue;
+    brandCounts.set(product.brand, (brandCounts.get(product.brand) ?? 0) + 1);
+  }
+
+  const priceLabels = new Map<number, string>();
+  for (const product of products) {
+    const variant = product.variants[0];
+    if (variant) priceLabels.set(variant.price, variant.displayPrice);
+  }
+  const prices = [...priceLabels.keys()].sort((left, right) => left - right);
+  const selectedPrices = prices.length <= 4
+    ? prices
+    : [...new Set([0.25, 0.5, 0.75, 1].map((fraction) =>
+        prices[Math.max(0, Math.ceil(prices.length * fraction) - 1)]!
+      ))];
+
+  return {
+    brands: [...brandCounts.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([value, count]) => ({ value, label: value, count })),
+    priceCaps: selectedPrices.map((value) => ({
+      value,
+      label: `Up to ${priceLabels.get(value) ?? ""}`,
+    })),
+  };
 }
 
 export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState: CatalogState): void {
@@ -421,25 +563,43 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
 
       const categoryId = readOptionalScalarFilter(request.query.category_id);
       const search = readOptionalScalarFilter(request.query.search);
-      if (categoryId === null || search === null) {
+      const sort = readOptionalScalarFilter(request.query.sort);
+      const brand = readOptionalScalarFilter(request.query.brand);
+      const maxPrice = parseOptionalMoneyFilter(request.query.max_price);
+      const inStock = parseOptionalBooleanFilter(request.query.in_stock);
+      const bestseller = parseOptionalBooleanFilter(request.query.bestseller);
+      if (categoryId === null || search === null || sort === null || brand === null || maxPrice === null || inStock === null || bestseller === null) {
         return reply.code(400).send({
           error: {
             code: "invalid_catalog_query",
-            detail: "category_id and search must each be supplied at most once",
+            detail: "catalog filters must each be supplied at most once",
           },
         });
       }
 
-      const products = filterProducts(scope.products.map(toCustomerProduct), {
-        ...(categoryId === undefined ? {} : { category_id: categoryId }),
+      const searchProducts = filterProducts(scope.products, {
         ...(search === undefined ? {} : { search }),
       });
+      const categoryProducts = filterProducts(searchProducts, {
+        ...(categoryId === undefined ? {} : { category_id: categoryId }),
+      });
+      const browse = buildBrowseOptions(searchProducts.map(toCustomerProduct));
+      const facets = buildFacetOptions(categoryProducts.map(toCustomerProduct));
+      const products = sortProducts(filterProducts(categoryProducts, {
+        ...(brand === undefined ? {} : { brand }),
+        ...(maxPrice === undefined ? {} : { maxPrice }),
+        ...(inStock === undefined ? {} : { inStock }),
+        ...(bestseller === undefined ? {} : { bestseller }),
+      }).map(toCustomerProduct), sort, search);
       const pageProducts = products.slice(offset, offset + limit);
       const nextOffset = offset + pageProducts.length;
       const hasMore = nextOffset < products.length;
       return {
         data: {
           products: pageProducts,
+          total: products.length,
+          browse,
+          facets,
           page: {
             has_more: hasMore,
             next_cursor: hasMore ? String(nextOffset) : null,

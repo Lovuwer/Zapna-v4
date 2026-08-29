@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "lint": "expo lint",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test src/adoption/*.test.mjs",
+    "test": "node --test src/adoption/*.test.mjs && node --import tsx --experimental-test-module-mocks --test src/adoption/search-results-behavior.test.ts",
     "build": "expo export --platform android",
     "expo:doctor": "node --experimental-strip-types ../../scripts/repo/expo-gate.ts doctor customer-app",
     "eas:validate": "node --experimental-strip-types ../../scripts/repo/expo-gate.ts eas customer-app --spec V2-050 --report json"
@@ -67,6 +67,7 @@
     "eslint": "9.39.1",
     "eslint-config-expo": "10.0.0",
     "react-test-renderer": "19.1.0",
+    "tsx": "^4.23.12",
     "typescript": "5.9.3"
   },
   "zapna": {
