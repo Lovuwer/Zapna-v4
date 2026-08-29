@@ -15,7 +15,6 @@ export function CatalogEnrichmentPanel({
 }>) {
   const proposal = state.proposal;
   const readyNames = proposal?.names.summary.ready ?? 0;
-  const readyCategories = proposal?.categories.summary.ready ?? 0;
 
   if (!proposal) {
     return <section aria-labelledby="catalog-enrichment-title">
@@ -90,7 +89,7 @@ export function CatalogEnrichmentPanel({
 
     <div className="action-row">
       <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
-      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || readyNames === 0 || readyCategories === 0} onClick={onAcceptReady}>
+      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || readyNames === 0} onClick={onAcceptReady}>
         Accept {readyNames} ready names
       </button>
     </div>
