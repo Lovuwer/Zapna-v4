@@ -100,6 +100,32 @@ describe("catalog enrichment client", () => {
       acceptReadyFamilies: true,
     });
   });
+
+  it("preserves a mapping-review handoff returned before enrichment", async () => {
+    const client = createCatalogEnrichmentClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "proof-1",
+      fetch: async () => new Response(JSON.stringify({
+        code: "mapping.profile_drift_requires_review",
+        title: "The recurring export changed shape. Review the mapping again.",
+        mappingReviewRequired: true,
+      }), { status: 409, headers: { "content-type": "application/json" } }),
+    });
+
+    const result = await client.propose({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-1",
+      parseRunVersion: 7,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem).toMatchObject({
+      code: "mapping.profile_drift_requires_review",
+      mappingReviewRequired: true,
+      retryable: false,
+    });
+  });
 });
 
 function proposalPayload() {

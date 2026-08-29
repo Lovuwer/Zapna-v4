@@ -182,6 +182,103 @@ test("partial Source SKU previews keep valid rows ready and surface identity, mo
   }
 });
 
+test("Source SKU preview reopens mapping review before trusting a profile after strong commerce type drift", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  let providerCallCount = 0;
+  globalThis.fetch = async (...args) => {
+    providerCallCount += 1;
+    return provider.fetch(...args);
+  };
+
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend([
+      ["100481", "8901234567889", "Cola A", "45.00", "42.00", "plenty"],
+      ["100482", "8901234567890", "Cola B", "45.00", "42.00", "none"],
+      ["100483", "8901234567891", "Cola C", "45.00", "42.00", "unknown"],
+      ["100484", "8901234567892", "Cola D", "45.00", "42.00", "few"],
+    ]),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const providerCallsAfterProfile = providerCallCount;
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
+      payload: previewRequest(mappingProfileId),
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(response.json().mappingReviewRequired, true);
+    assert.equal(providerCallCount, providerCallsAfterProfile);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("Source SKU preview treats a changed selected source sheet as mapping drift", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend([
+      ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+    ], { sourceSheetName: "Inventory" }),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
+      payload: previewRequest(mappingProfileId),
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(response.json().mappingReviewRequired, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("Source SKU preview treats the same headers on a different header row as mapping drift", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend([
+      ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+    ], { firstDataRowNumber: 6 }),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews",
+      payload: previewRequest(mappingProfileId),
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(response.json().mappingReviewRequired, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 function previewRequest(mappingProfileId: string) {
   return {
     mappingProfileId,
@@ -191,7 +288,14 @@ function previewRequest(mappingProfileId: string) {
   };
 }
 
-function stagedBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBackend {
+function stagedBackend(
+  rows: readonly (readonly string[])[],
+  options: Readonly<{
+    sourceSheetName?: string;
+    sourceColumns?: readonly string[];
+    firstDataRowNumber?: number;
+  }> = {},
+): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       assert.equal(parseRunId, PARSE_RUN_ID);
@@ -218,8 +322,9 @@ function stagedBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBa
         data: {
           items: rows.map((values, index) => ({
             stagedRowId: `staged-${index + 1}`,
-            sourceSheetName: "Stock",
-            rowNumber: index + 2,
+            sourceSheetName: options.sourceSheetName ?? "Stock",
+            sourceColumns: options.sourceColumns ?? HEADERS,
+            rowNumber: (options.firstDataRowNumber ?? 2) + index,
             rowHash: `row-hash-${index + 1}`,
             normalizedValues: Object.fromEntries(values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value])),
             issueCodes: [],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp, type SourceSkuPreviewBackend } from "./app.js";
+import { buildApp, createCatalogState, type CatalogState, type SourceSkuPreviewBackend } from "./app.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "GROUP", "MRP", "SELLINGPRICE", "STOCK"];
 const TARGETS = ["item_code", "barcode", "display_name", "category", "mrp_paise", "selling_price_paise", "stock_quantity"];
@@ -221,6 +221,161 @@ test("browser-supplied rows and commerce mutations are rejected at the enrichmen
     });
     assert.equal(mutation.statusCode, 400);
     assert.equal(mutation.json().code, "catalog.enrichment_bulk_request_invalid");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("catalog enrichment rejects strong recurring mapping drift before sending product evidence to Gemini", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend([
+      ["1001", "8901234567890", "Cola A", "COOLDRINK", "45.00", "42.00", "plenty"],
+      ["1002", "8901234567891", "Cola B", "COOLDRINK", "45.00", "42.00", "none"],
+      ["1003", "8901234567892", "Cola C", "COOLDRINK", "45.00", "42.00", "unknown"],
+      ["1004", "8901234567893", "Cola D", "COOLDRINK", "45.00", "42.00", "few"],
+    ]),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    assert.equal(provider.enrichmentInputs.length, 0);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(response.json().mappingReviewRequired, true);
+    assert.equal(provider.enrichmentInputs.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("catalog enrichment rejects a changed header row before sending product evidence to Gemini", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend([
+      ["1001", "8901234567890", "Cola A", "COOLDRINK", "45.00", "42.00", "5"],
+    ], { firstDataRowNumber: 6 }),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    assert.equal(provider.enrichmentInputs.length, 0);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().code, "mapping.profile_drift_requires_review");
+    assert.equal(response.json().mappingReviewRequired, true);
+    assert.equal(provider.enrichmentInputs.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("recurring enrichment sends only genuinely new store products to Gemini", async () => {
+  const providerInputs: Record<string, any>[] = [];
+  const provider = stubGeminiWithResponder((input) => {
+    providerInputs.push(structuredClone(input));
+    return {
+      names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+        productRef: product.productRef,
+        displayName: product.sourceName,
+        confidence: 0.99,
+      })),
+      sourceCategories: [{ sourceCategory: "NEW", categoryId: "cold-drinks-juices", confidence: 0.99 }],
+      individualCategories: [],
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+
+  const baseState = createCatalogState();
+  const catalogState: CatalogState = {
+    ...baseState,
+    async readScope(storeId, outletId) {
+      if (storeId !== "store-1" || outletId !== "outlet-1") return null;
+      return {
+        publicationKey: "existing-publication",
+        products: [{
+          id: "known-product",
+          name: "Known Local Product",
+          images: [],
+          categoryId: "grocery-kitchen",
+          etaMins: 0,
+          variants: [{
+            id: "known-listing",
+            label: "Known Local Product",
+            price: 2800,
+            mrp: 3000,
+            displayPrice: "₹28",
+            displayOriginalPrice: "₹30",
+            unitLabel: "Known Local Product",
+            inStock: true,
+            source: {
+              sourceProductIdentity: "KNOWN-LOCAL",
+              itemCode: "KNOWN-LOCAL",
+              barcode: null,
+              rawName: "KNOWN LOCAL PRODUCT",
+              rawCategory: "LOCAL",
+              sellingPricePaise: 2800,
+              mrpPaise: 3000,
+              stockQuantity: 4,
+              onlineStockQuantity: 4,
+              available: true,
+            },
+          }],
+        }],
+        result: { summary: { total: 1, published: 1, unpublished: 0 }, rows: [] },
+      };
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+    sourceSkuPreviewBackend: stagedBackend([
+      ["KNOWN-LOCAL", "", "KNOWN LOCAL PRODUCT", "LOCAL", "30.00", "28.00", "4"],
+      ["NEW-100", "8901234567890", "NEW COLA 750ML", "NEW", "45.00", "42.00", "6"],
+    ]),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().families.summary.sourceSkus, 1);
+    assert.equal(providerInputs.length, 1);
+    assert.deepEqual(providerInputs[0]?.products, [{
+      productRef: "p2",
+      sourceName: "NEW COLA 750ML",
+      sourceCategory: "NEW",
+    }]);
+    assert.doesNotMatch(JSON.stringify(providerInputs[0]), /KNOWN LOCAL PRODUCT|KNOWN-LOCAL/);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -1247,7 +1402,10 @@ test("golden 43 bulk-groups obvious size and count families while keeping ambigu
   }
 });
 
-function stagedBackend(rows: readonly (readonly string[])[] = ROWS): SourceSkuPreviewBackend {
+function stagedBackend(
+  rows: readonly (readonly string[])[] = ROWS,
+  options: Readonly<{ firstDataRowNumber?: number }> = {},
+): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       assert.equal(parseRunId, PARSE_RUN_ID);
@@ -1275,7 +1433,8 @@ function stagedBackend(rows: readonly (readonly string[])[] = ROWS): SourceSkuPr
           items: rows.map((values, index) => ({
             stagedRowId: `staged-${index + 1}`,
             sourceSheetName: "Stock",
-            rowNumber: index + 2,
+            sourceColumns: HEADERS,
+            rowNumber: (options.firstDataRowNumber ?? 2) + index,
             rowHash: `hash-${index + 1}`,
             normalizedValues: Object.fromEntries(
               values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),

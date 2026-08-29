@@ -78,4 +78,30 @@ describe("Source SKU preview client", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
   });
+
+  it("preserves the server mapping-review handoff when a trusted profile has drifted", async () => {
+    const client = createSourceSkuPreviewClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "binding-proof-123",
+      fetch: async () => new Response(JSON.stringify({
+        code: "mapping.profile_drift_requires_review",
+        title: "The inventory shape changed. Review the mapping again.",
+        mappingReviewRequired: true,
+      }), { status: 409, headers: { "content-type": "application/json" } }),
+    });
+
+    const result = await client.preview({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-run-7",
+      parseRunVersion: 7,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem).toMatchObject({
+      code: "mapping.profile_drift_requires_review",
+      mappingReviewRequired: true,
+      retryable: false,
+    });
+  });
 });

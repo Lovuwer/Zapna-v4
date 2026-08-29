@@ -237,6 +237,7 @@ function stagedRow(index: number, values?: readonly string[]) {
   return {
     stagedRowId: `staged-${index + 1}`,
     sourceSheetName: "Stock",
+    sourceColumns: HEADERS,
     rowNumber: index + 2,
     rowHash: `row-hash-${index + 1}`,
     normalizedValues: Object.fromEntries(rowValues.map((value, columnIndex) => [`column:${columnIndex + 1}`, value])),
