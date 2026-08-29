@@ -40,13 +40,13 @@ const proposal: CatalogEnrichmentProposal = {
 describe("catalog enrichment review", () => {
   it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
     const onAcceptReady = vi.fn();
-    render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} />);
+    const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} />);
 
     expect(screen.getByRole("heading", { name: /review names and categories/i })).toBeTruthy();
     expect(screen.getByText("COCACOLA PET 750ML")).toBeTruthy();
     expect(screen.getByText("Coca-Cola 750 ml")).toBeTruthy();
-    expect(screen.getAllByText(/2 ready/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/1 attention/i).length).toBeGreaterThan(0);
+    expect(container.textContent).toContain("2 ready");
+    expect(container.textContent).toContain("1 attention");
     expect(screen.getByText("COOLDRINK")).toBeTruthy();
     expect(screen.getByText("cold-drinks-juices")).toBeTruthy();
     expect(screen.getByText("Uncategorized")).toBeTruthy();
