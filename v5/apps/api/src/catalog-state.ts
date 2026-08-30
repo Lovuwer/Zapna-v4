@@ -34,6 +34,8 @@ export interface CatalogProductRecord {
   id: string;
   name: string;
   images: readonly string[];
+  /** Store-private provenance for an accepted operator photo; never serialized by the customer catalog. */
+  imageProvenance?: OperatorProductImageProvenance;
   categoryId: string;
   subcategoryId?: string;
   etaMins: number;
@@ -42,6 +44,45 @@ export interface CatalogProductRecord {
   tagline?: string;
   variants: readonly CatalogVariantRecord[];
 }
+
+export type OperatorProductImageProvenance = Readonly<{
+  source: "operator_photo";
+  original: Readonly<{
+    ref: string;
+    sha256: string;
+    filename: string;
+    contentType: "image/jpeg" | "image/png" | "image/webp";
+  }>;
+  processed: Readonly<{
+    ref: string;
+    contentType: "image/jpeg" | "image/png" | "image/webp";
+    policyVersion: "v5-002-image-cleanup-v1";
+  }>;
+}>;
+
+export type ProductImageContentType = "image/jpeg" | "image/png" | "image/webp";
+
+export type OperatorProductImageAsset = Readonly<{
+  productId: string;
+  listingId: string;
+  original: Readonly<{
+    sha256: string;
+    filename: string;
+    contentType: ProductImageContentType;
+    bytes: Uint8Array;
+  }>;
+  processed: Readonly<{
+    sha256: string;
+    contentType: ProductImageContentType;
+    bytes: Uint8Array;
+  }>;
+}>;
+
+export type AcceptOperatorProductImageResult =
+  | Readonly<{ state: "accepted"; product: CatalogProductRecord }>
+  | Readonly<{ state: "higher_precedence_image"; product: CatalogProductRecord }>
+  | Readonly<{ state: "not_found" }>
+  | Readonly<{ state: "catalog_changed" }>;
 
 export type CatalogVerificationState = "Candidate" | "Verified" | "Quarantined";
 
@@ -183,6 +224,30 @@ export type CatalogState = Readonly<{
   readMappingProfile(mappingProfileId: string): Promise<CatalogMappingProfileRecord | null>;
   saveMappingProfile(record: CatalogMappingProfileRecord): Promise<void>;
   readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
+  acceptOperatorProductImage?(
+    storeId: string,
+    outletId: string,
+    input: Readonly<{
+      expectedPublicationKey: string;
+      productId: string;
+      processedRef: string;
+      provenance: OperatorProductImageProvenance;
+      asset: OperatorProductImageAsset;
+    }>,
+  ): Promise<AcceptOperatorProductImageResult>;
+  readPublicProductImage?(
+    processedSha256: string,
+  ): Promise<Readonly<{ bytes: Uint8Array; contentType: ProductImageContentType }> | null>;
+  readOperatorProductImageOriginal?(
+    storeId: string,
+    outletId: string,
+    productId: string,
+  ): Promise<Readonly<{
+    bytes: Uint8Array;
+    contentType: ProductImageContentType;
+    filename: string;
+    sha256: string;
+  }> | null>;
   publishFirstScope(
     storeId: string,
     outletId: string,
@@ -227,6 +292,30 @@ function historyKey(storeId: string, outletId: string, importId: string): string
   return `${scopeKey(storeId, outletId)}${importId.length}:${importId}`;
 }
 
+function preserveOperatorImages(
+  current: CatalogScopeRecord,
+  next: CatalogScopeRecord,
+): CatalogScopeRecord {
+  const currentProducts = new Map(current.products.map((product) => [product.id, product]));
+  return {
+    ...next,
+    products: next.products.map((product) => {
+      if (product.images.length > 0) return product;
+      const previous = currentProducts.get(product.id);
+      if (!previous?.imageProvenance || previous.imageProvenance.source !== "operator_photo") return product;
+      return {
+        ...product,
+        images: [...previous.images],
+        imageProvenance: structuredClone(previous.imageProvenance),
+      };
+    }),
+  };
+}
+
+function operatorImageMutationKey(processedSha256: string): string {
+  return `operator-image:${processedSha256}`;
+}
+
 function orderedCanonicalDecisions(
   decisions: readonly CanonicalCatalogDecision[],
 ): readonly CanonicalCatalogDecision[] {
@@ -248,6 +337,7 @@ export function createCatalogState(): CatalogState {
   const importHistory = new Map<string, CatalogImportHistoryRecord>();
   const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
+  const operatorImageAssets = new Map<string, OperatorProductImageAsset>();
   const canonicalProvenance = new Map<string, Readonly<{
     storeId: string;
     outletId: string;
@@ -341,6 +431,52 @@ export function createCatalogState(): CatalogState {
       }
       return result;
     },
+    async acceptOperatorProductImage(storeId, outletId, input) {
+      const key = scopeKey(storeId, outletId);
+      const current = scopes.get(key);
+      if (!current) return { state: "not_found" };
+      if (current.publicationKey !== input.expectedPublicationKey) return { state: "catalog_changed" };
+      const productIndex = current.products.findIndex((product) => product.id === input.productId);
+      const product = current.products[productIndex];
+      if (!product) return { state: "not_found" };
+      if (product.images.length > 0) {
+        return { state: "higher_precedence_image", product: structuredClone(product) };
+      }
+      const acceptedProduct: CatalogProductRecord = {
+        ...product,
+        images: [input.processedRef],
+        imageProvenance: structuredClone(input.provenance),
+      };
+      const nextProducts = [...current.products];
+      nextProducts[productIndex] = acceptedProduct;
+      scopes.set(key, cloneRecord({
+        ...current,
+        publicationKey: operatorImageMutationKey(input.asset.processed.sha256),
+        products: nextProducts,
+      }));
+      operatorImageAssets.set(`${key}:${input.productId}`, structuredClone(input.asset));
+      return { state: "accepted", product: structuredClone(acceptedProduct) };
+    },
+    async readPublicProductImage(processedSha256) {
+      for (const asset of operatorImageAssets.values()) {
+        if (asset.processed.sha256 !== processedSha256) continue;
+        return {
+          bytes: new Uint8Array(asset.processed.bytes),
+          contentType: asset.processed.contentType,
+        };
+      }
+      return null;
+    },
+    async readOperatorProductImageOriginal(storeId, outletId, productId) {
+      const asset = operatorImageAssets.get(`${scopeKey(storeId, outletId)}:${productId}`);
+      if (!asset) return null;
+      return {
+        bytes: new Uint8Array(asset.original.bytes),
+        contentType: asset.original.contentType,
+        filename: asset.original.filename,
+        sha256: asset.original.sha256,
+      };
+    },
     async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
       const key = scopeKey(storeId, outletId);
       const existing = scopes.get(key);
@@ -371,7 +507,7 @@ export function createCatalogState(): CatalogState {
       if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
       const before = cloneRecord(current);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
-      const stored = cloneRecord(record);
+      const stored = cloneRecord(preserveOperatorImages(current, record));
       commitCanonicalState(next);
       scopes.set(key, stored);
       importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
@@ -443,6 +579,16 @@ type CatalogImportHistoryRow = Readonly<{
   state: "applied" | "rolled_back";
   before_scope_json: CatalogScopeRecord | null;
   after_scope_json: CatalogScopeRecord;
+}>;
+
+type OperatorProductImageAssetRow = Readonly<{
+  original_sha256: string;
+  original_filename: string;
+  original_content_type: ProductImageContentType;
+  original_bytes: Buffer;
+  processed_sha256: string;
+  processed_content_type: ProductImageContentType;
+  processed_bytes: Buffer;
 }>;
 
 function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
@@ -571,6 +717,28 @@ export function createPostgresCatalogState(
         )
       `;
       await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_operator_product_images (
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          product_id text NOT NULL,
+          listing_id text NOT NULL,
+          original_sha256 text NOT NULL,
+          original_filename text NOT NULL,
+          original_content_type text NOT NULL,
+          original_bytes bytea NOT NULL,
+          processed_sha256 text NOT NULL,
+          processed_content_type text NOT NULL,
+          processed_bytes bytea NOT NULL,
+          policy_version text NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (store_id, outlet_id, product_id)
+        )
+      `;
+      await tx`
+        CREATE INDEX IF NOT EXISTS zapna_v5_operator_product_images_processed_sha256
+        ON zapna_v5_operator_product_images (processed_sha256)
+      `;
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_import_history (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -692,6 +860,151 @@ export function createPostgresCatalogState(
         WHERE normalized_gtin = ANY(${db.array(uniqueGtins, 25)})
       `;
       return new Map(rows.map((row) => [row.normalized_gtin, canonicalVariantFromRow(row)]));
+    },
+    async acceptOperatorProductImage(storeId, outletId, input) {
+      const db = await ensureSchema();
+      return db.begin(async (tx) => {
+        const publications = await tx<Readonly<{ publication_key: string }>[]>`
+          SELECT publication_key
+          FROM zapna_v5_catalog_publications
+          WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+          FOR UPDATE
+        `;
+        const publication = publications[0];
+        if (!publication) return { state: "not_found" as const };
+        if (publication.publication_key !== input.expectedPublicationKey) {
+          return { state: "catalog_changed" as const };
+        }
+        const products = await tx<ProductRow[]>`
+          SELECT product_id, presentation_json
+          FROM zapna_v5_catalog_products
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND product_id = ${input.productId}
+          FOR UPDATE
+        `;
+        const row = products[0];
+        if (!row) return { state: "not_found" as const };
+        if (row.presentation_json.images.length > 0) {
+          const listings = await tx<ListingRow[]>`
+            SELECT product_id, listing_json
+            FROM zapna_v5_store_listings
+            WHERE store_id = ${storeId}
+              AND outlet_id = ${outletId}
+              AND product_id = ${input.productId}
+            ORDER BY sort_index ASC, listing_id ASC
+          `;
+          return {
+            state: "higher_precedence_image" as const,
+            product: { ...row.presentation_json, variants: listings.map((listing) => listing.listing_json) },
+          };
+        }
+        const presentation = {
+          ...row.presentation_json,
+          images: [input.processedRef],
+          imageProvenance: input.provenance,
+        };
+        await tx`
+          UPDATE zapna_v5_catalog_publications
+          SET publication_key = ${operatorImageMutationKey(input.asset.processed.sha256)}
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND publication_key = ${input.expectedPublicationKey}
+        `;
+        await tx`
+          UPDATE zapna_v5_catalog_products
+          SET presentation_json = ${tx.json(presentation)}
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND product_id = ${input.productId}
+        `;
+        await tx`
+          INSERT INTO zapna_v5_operator_product_images (
+            store_id,
+            outlet_id,
+            product_id,
+            listing_id,
+            original_sha256,
+            original_filename,
+            original_content_type,
+            original_bytes,
+            processed_sha256,
+            processed_content_type,
+            processed_bytes,
+            policy_version
+          ) VALUES (
+            ${storeId},
+            ${outletId},
+            ${input.asset.productId},
+            ${input.asset.listingId},
+            ${input.asset.original.sha256},
+            ${input.asset.original.filename},
+            ${input.asset.original.contentType},
+            ${Buffer.from(input.asset.original.bytes)},
+            ${input.asset.processed.sha256},
+            ${input.asset.processed.contentType},
+            ${Buffer.from(input.asset.processed.bytes)},
+            ${input.provenance.processed.policyVersion}
+          )
+          ON CONFLICT (store_id, outlet_id, product_id) DO UPDATE SET
+            listing_id = EXCLUDED.listing_id,
+            original_sha256 = EXCLUDED.original_sha256,
+            original_filename = EXCLUDED.original_filename,
+            original_content_type = EXCLUDED.original_content_type,
+            original_bytes = EXCLUDED.original_bytes,
+            processed_sha256 = EXCLUDED.processed_sha256,
+            processed_content_type = EXCLUDED.processed_content_type,
+            processed_bytes = EXCLUDED.processed_bytes,
+            policy_version = EXCLUDED.policy_version,
+            created_at = now()
+        `;
+        const listings = await tx<ListingRow[]>`
+          SELECT product_id, listing_json
+          FROM zapna_v5_store_listings
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND product_id = ${input.productId}
+          ORDER BY sort_index ASC, listing_id ASC
+        `;
+        return {
+          state: "accepted" as const,
+          product: { ...presentation, variants: listings.map((listing) => listing.listing_json) },
+        };
+      });
+    },
+    async readPublicProductImage(processedSha256) {
+      const db = await ensureSchema();
+      const rows = await db<Pick<OperatorProductImageAssetRow, "processed_content_type" | "processed_bytes">[]>`
+        SELECT processed_content_type, processed_bytes
+        FROM zapna_v5_operator_product_images
+        WHERE processed_sha256 = ${processedSha256}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        bytes: new Uint8Array(row.processed_bytes),
+        contentType: row.processed_content_type,
+      } : null;
+    },
+    async readOperatorProductImageOriginal(storeId, outletId, productId) {
+      const db = await ensureSchema();
+      const rows = await db<Pick<OperatorProductImageAssetRow,
+        "original_sha256" | "original_filename" | "original_content_type" | "original_bytes"
+      >[]>`
+        SELECT original_sha256, original_filename, original_content_type, original_bytes
+        FROM zapna_v5_operator_product_images
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND product_id = ${productId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        bytes: new Uint8Array(row.original_bytes),
+        contentType: row.original_content_type,
+        filename: row.original_filename,
+        sha256: row.original_sha256,
+      } : null;
     },
     async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
       const db = await ensureSchema();
@@ -879,14 +1192,15 @@ export function createPostgresCatalogState(
       if (before.publicationKey !== expectedPublicationKey) {
         return { replaced: false, record: cloneRecord(before) };
       }
+      const stored = preserveOperatorImages(before, record);
 
       const replaced = await db.begin(async (tx) => {
         const updated = await tx<Readonly<{ publication_key: string }>[]>`
           UPDATE zapna_v5_catalog_publications
-          SET publication_key = ${record.publicationKey},
-              result_json = ${tx.json(record.result)},
-              source_parse_run_id = ${record.sourceSnapshot?.parseRunId ?? null},
-              source_snapshot_created_at = ${record.sourceSnapshot?.createdAt ?? null}
+          SET publication_key = ${stored.publicationKey},
+              result_json = ${tx.json(stored.result)},
+              source_parse_run_id = ${stored.sourceSnapshot?.parseRunId ?? null},
+              source_snapshot_created_at = ${stored.sourceSnapshot?.createdAt ?? null}
           WHERE store_id = ${storeId}
             AND outlet_id = ${outletId}
             AND publication_key = ${expectedPublicationKey}
@@ -968,7 +1282,7 @@ export function createPostgresCatalogState(
           `;
         }
 
-        for (const [productIndex, product] of record.products.entries()) {
+        for (const [productIndex, product] of stored.products.entries()) {
           const { variants, ...presentation } = product;
           await tx`
             INSERT INTO zapna_v5_catalog_products (
@@ -1031,10 +1345,10 @@ export function createPostgresCatalogState(
           ) VALUES (
             ${storeId},
             ${outletId},
-            ${record.publicationKey},
+            ${stored.publicationKey},
             'applied',
             ${tx.json(jsonValue(before))},
-            ${tx.json(jsonValue(record))}
+            ${tx.json(jsonValue(stored))}
           )
           ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
             state = 'applied',
@@ -1047,7 +1361,7 @@ export function createPostgresCatalogState(
 
         return true;
       });
-      if (replaced) return { replaced: true, record: cloneRecord(record) };
+      if (replaced) return { replaced: true, record: cloneRecord(stored) };
 
       const current = await readScopeWith(db, storeId, outletId);
       if (!current) throw new Error("catalog scope does not exist");

@@ -2,6 +2,7 @@ import {
   buildApp,
   createCatalogState,
   createPostgresCatalogState,
+  productImageProcessorFromEnvironment,
   type CatalogState,
   type MappingProfileAuthorizationInput,
   type MappingProfileAuthorizationResult,
@@ -92,6 +93,7 @@ export function createMappingProfileGateway(
     authorizeMappingProfile,
     sourceSkuPreviewBackend,
     catalogState,
+    productImageProcessor: productImageProcessorFromEnvironment(),
   });
   const mappingAppReady = mappingApp.ready();
 
@@ -121,11 +123,18 @@ export function createMappingProfileGateway(
       ...(request.method === "POST" ? { payload: await request.text() } : {}),
     });
 
-    return new Response(injected.body, {
+    const responseHeaders = new Headers();
+    for (const name of ["content-type", "cache-control", "content-disposition", "etag"]) {
+      const value = injected.headers[name];
+      if (typeof value === "string") responseHeaders.set(name, value);
+    }
+    if (!responseHeaders.has("content-type")) {
+      responseHeaders.set("content-type", "application/json; charset=utf-8");
+    }
+
+    return new Response(new Uint8Array(injected.rawPayload), {
       status: injected.statusCode,
-      headers: {
-        "content-type": injected.headers["content-type"] ?? "application/json; charset=utf-8",
-      },
+      headers: responseHeaders,
     });
   };
 }

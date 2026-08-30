@@ -24,7 +24,7 @@ const DEFAULT_ROWS = [
 ] as const;
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 
-test("ready Source SKUs publish while invalid rows stay unpublished and customer-safe", async () => {
+test("golden 34: ready Source SKUs publish with safe missing imagery while invalid rows stay unpublished", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;

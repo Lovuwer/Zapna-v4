@@ -470,7 +470,7 @@ export function registerCatalogImportReviewRoutes(
       if (outcome.state === "conflict") {
         return reply.code(409).send({
           code: "catalog.rollback_conflict",
-          title: "A newer import has changed this store catalog. Refresh before choosing what to undo.",
+          title: "The store catalog changed after this import was applied. Refresh before choosing what to undo.",
         });
       }
       return reply.send({ importId: outcome.importId, state: outcome.state });

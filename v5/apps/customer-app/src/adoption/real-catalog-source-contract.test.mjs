@@ -70,3 +70,27 @@ test('PDP refreshes the authoritative Product family instead of trusting the car
   assert.match(source, /getProduct\(next\.id\)/);
   assert.doesNotMatch(source, /renders it without a fetch|no fetch/);
 });
+
+test('customer product artwork safely transitions from placeholder to accepted server imagery', async () => {
+  const [artwork, card, sheet, media, apiConfig, productionAndroid] = await Promise.all([
+    readFile(join(appRoot, 'src', 'components', 'product', 'ProductArtwork.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'components', 'product', 'ProductCard.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'components', 'product', 'ProductSheet.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'api', 'media.ts'), 'utf8'),
+    readFile(join(appRoot, 'src', 'api', 'config.ts'), 'utf8'),
+    readFile(join(repoRoot, '.github', 'workflows', 'production-android.yml'), 'utf8'),
+  ]);
+
+  assert.match(card, /source=\{product\.images\[0\]\}/);
+  assert.match(sheet, /source=\{product\.images\[0\]\}/);
+  assert.match(artwork, /resolveServerMediaUri\(source\)/);
+  assert.match(artwork, /uri \? \(/);
+  assert.match(artwork, /<Image/);
+  assert.match(artwork, /styles\.cap/);
+  assert.match(artwork, /styles\.body/);
+  assert.match(media, /CONTROL_PLANE_MEDIA/);
+  assert.match(media, /media\\\/\[a-z0-9-\]\+/);
+  assert.match(media, /file\/data\/content schemes never cross/);
+  assert.match(apiConfig, /EXPO_PUBLIC_ZAPNA_API_URL/);
+  assert.match(productionAndroid, /EXPO_PUBLIC_ZAPNA_API_URL:\s*https:\/\/api\.zapna\.shop/);
+});
