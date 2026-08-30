@@ -1,0 +1,706 @@
+{
+  "schema_version": "v2-026-step-up-actions.v1",
+  "spec_id": "V2-026",
+  "registry_version": 1,
+  "source": "specs/_step_up_action_registry.md",
+  "actions": [
+    {
+      "action_key": "account_delete",
+      "owner_spec_id": "V2-027",
+      "capability": "customer.account.delete",
+      "allowed_actor_types": [
+        "customer"
+      ],
+      "proof_policy": "customer_otp_device",
+      "ttl_seconds": 180,
+      "target_binding": "actor",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "DELETE /v1/users/me"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "payment_method_remove",
+      "owner_spec_id": "V2-012",
+      "capability": "customer.payment_method.delete",
+      "allowed_actor_types": [
+        "customer"
+      ],
+      "proof_policy": "customer_otp_device",
+      "ttl_seconds": 180,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "DELETE /v1/users/me/payment-methods/{token_id}"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "address_delete",
+      "owner_spec_id": "V2-010",
+      "capability": "customer.address.delete",
+      "allowed_actor_types": [
+        "customer"
+      ],
+      "proof_policy": "customer_otp_device",
+      "ttl_seconds": 180,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "DELETE /v1/users/me/addresses/{address_id}"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "phone_number_change_commit",
+      "owner_spec_id": "V2-055",
+      "capability": "customer.phone.change",
+      "allowed_actor_types": [
+        "customer"
+      ],
+      "proof_policy": "customer_old_and_new_phone_device",
+      "ttl_seconds": 120,
+      "target_binding": "actor",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/users/me/phone-change/{request_id}/commit"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "support_recovery_risk_unlock",
+      "owner_spec_id": "V2-026/V2-055",
+      "capability": "support.auth_recovery.risk_unlock",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "payout_config_change",
+      "owner_spec_id": "V2-030",
+      "capability": "tenant.payout_config.write",
+      "allowed_actor_types": [
+        "tenant_member",
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "tenant",
+      "two_person_policy": "conditional_by_payload",
+      "route_patterns": [
+        "PUT /v1/tenants/{tenant_id}/payout-config"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "platform_config_pricing_write",
+      "owner_spec_id": "V2-030/V2-039",
+      "capability": "platform.config.pricing.write",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "PUT /v1/platform/config/pricing/{key}"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "team_member_suspend",
+      "owner_spec_id": "V2-030",
+      "capability": "platform.team.suspend",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 180,
+      "target_binding": "resource",
+      "two_person_policy": "conditional_by_payload",
+      "route_patterns": [
+        "POST /v1/platform/team/{member_id}/suspend"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "two_person_approve",
+      "owner_spec_id": "V2-030",
+      "capability": "governance.approval.approve",
+      "allowed_actor_types": [
+        "tenant_member",
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/platform/admin-requests/{request_id}/approve"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "risk_list_write",
+      "owner_spec_id": "V2-043",
+      "capability": "risk.list.write",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "conditional_by_payload",
+      "route_patterns": [
+        "POST /v1/admin/risk/lists/{list_id}/entries"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "legal_hold_write",
+      "owner_spec_id": "V2-052",
+      "capability": "legal_hold.write",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/admin/legal-holds"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "compliance_query_run",
+      "owner_spec_id": "V2-052",
+      "capability": "compliance.query.run",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/admin/compliance/queries"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "customer_data_export_download",
+      "owner_spec_id": "V2-053",
+      "capability": "customer.data_export.download",
+      "allowed_actor_types": [
+        "customer"
+      ],
+      "proof_policy": "customer_otp_device",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/users/me/data-exports/{export_id}/download-session"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "session_logout_all",
+      "owner_spec_id": "V2-026",
+      "capability": "auth.session.logout_all_own",
+      "allowed_actor_types": [
+        "customer",
+        "tenant_member",
+        "platform_member"
+      ],
+      "proof_policy": "customer_or_staff_strong",
+      "ttl_seconds": 120,
+      "target_binding": "actor",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/auth/logout-all",
+        "DELETE /v1/auth/sessions/{session_id}"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "session_read_any",
+      "owner_spec_id": "V2-026",
+      "capability": "auth.session.read_any",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "GET /v1/auth/sessions"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "session_revoke_any",
+      "owner_spec_id": "V2-026",
+      "capability": "auth.session.revoke_any",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "DELETE /v1/auth/sessions/{session_id}",
+        "POST /v1/auth/logout-all"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "customer_data_export_on_behalf",
+      "owner_spec_id": "V2-053",
+      "capability": "dpo.customer_export.on_behalf",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "case",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/admin/customer-data-exports/{request_id}/approve"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "tenant_data_export_download",
+      "owner_spec_id": "V2-061",
+      "capability": "tenant.data_export.download",
+      "allowed_actor_types": [
+        "tenant_member",
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/operator/tenant-exports/{export_id}/download-session"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "csam_evidence_view",
+      "owner_spec_id": "V2-022",
+      "capability": "trust_safety.evidence.view",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 60,
+      "target_binding": "case",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "POST /v1/admin/trust-safety/evidence/{case_id}/view-session"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "gstn_credential_update",
+      "owner_spec_id": "V2-040",
+      "capability": "tenant.gstn_credentials.write",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "tenant",
+      "two_person_policy": "conditional_by_payload",
+      "route_patterns": [
+        "PUT /v1/operator/gstn-credentials"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "network_policy_change",
+      "owner_spec_id": "V2-030",
+      "capability": "platform.network_policy.write",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "PUT /v1/admin/network-policy/{policy_id}"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "v2_029_upload_disaster_restore",
+      "owner_spec_id": "V2-029",
+      "capability": "upload.backup",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "CLI upload-recovery restore apply"
+      ],
+      "audit_event": "auth.step_up.consumed",
+      "registry_version": 1
+    },
+    {
+      "action_key": "v2_029_upload_support_case_bind",
+      "owner_spec_id": "V2-029",
+      "capability": "upload.metadata_read",
+      "allowed_actor_types": [
+        "platform_member"
+      ],
+      "proof_policy": "staff_strong_plus_two_person",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "required",
+      "route_patterns": [
+        "CLI upload-access-provision bind"
+      ],
+      "audit_event": "auth.step_up.consumed",
+      "registry_version": 1
+    },
+    {
+      "action_key": "catalog_import_apply",
+      "owner_spec_id": "V2-025",
+      "capability": "catalog.import.apply",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/catalog-import/runs/{import_run_id}/apply"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "catalog_import_approve",
+      "owner_spec_id": "V2-025",
+      "capability": "catalog.import.approve",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/catalog-import/runs/{import_run_id}/approve"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "catalog_import_repair",
+      "owner_spec_id": "V2-025",
+      "capability": "catalog.import.repair",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/catalog-import/runs/{import_run_id}/repair"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "commercial_configuration_activate",
+      "owner_spec_id": "V2-039",
+      "capability": "commercial.configuration.activate",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/operator/commercial-configuration/activations"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "mapping_profile_activate",
+      "owner_spec_id": "V2-035",
+      "capability": "mapping.profile.activate",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/mapping/profiles/{mapping_profile_id}/activate"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    },
+    {
+      "action_key": "mapping_profile_revoke",
+      "owner_spec_id": "V2-035",
+      "capability": "mapping.profile.revoke",
+      "allowed_actor_types": [
+        "tenant_member"
+      ],
+      "proof_policy": "staff_totp_or_webauthn",
+      "ttl_seconds": 120,
+      "target_binding": "resource",
+      "two_person_policy": "not_required",
+      "route_patterns": [
+        "POST /v1/mapping/profiles/{mapping_profile_id}/revoke"
+      ],
+      "audit_event": "auth.step_up.denied",
+      "registry_version": 1
+    }
+  ],
+  "route_inventory": [
+    {
+      "method": "DELETE",
+      "path": "/v1/users/me",
+      "action_key": "account_delete",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/users/me/payment-methods/{token_id}",
+      "action_key": "payment_method_remove",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/users/me/addresses/{address_id}",
+      "action_key": "address_delete",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/me/phone-change/{request_id}/commit",
+      "action_key": "phone_number_change_commit",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/auth-support-recovery/{case_id}/risk-unlock",
+      "action_key": "support_recovery_risk_unlock",
+      "status": "implemented"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tenants/{tenant_id}/payout-config",
+      "action_key": "payout_config_change",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/platform/config/pricing/{key}",
+      "action_key": "platform_config_pricing_write",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/team/{member_id}/suspend",
+      "action_key": "team_member_suspend",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/admin-requests/{request_id}/approve",
+      "action_key": "two_person_approve",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/risk/lists/{list_id}/entries",
+      "action_key": "risk_list_write",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/legal-holds",
+      "action_key": "legal_hold_write",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/compliance/queries",
+      "action_key": "compliance_query_run",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/me/data-exports/{export_id}/download-session",
+      "action_key": "customer_data_export_download",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/logout-all",
+      "action_key": "session_logout_all",
+      "status": "implemented"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/auth/sessions/{session_id}",
+      "action_key": "session_logout_all",
+      "status": "implemented"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/auth/sessions",
+      "action_key": "session_read_any",
+      "status": "implemented"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/auth/sessions/{session_id}",
+      "action_key": "session_revoke_any",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/auth/logout-all",
+      "action_key": "session_revoke_any",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/customer-data-exports/{request_id}/approve",
+      "action_key": "customer_data_export_on_behalf",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/operator/tenant-exports/{export_id}/download-session",
+      "action_key": "tenant_data_export_download",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/trust-safety/evidence/{case_id}/view-session",
+      "action_key": "csam_evidence_view",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/operator/gstn-credentials",
+      "action_key": "gstn_credential_update",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/admin/network-policy/{policy_id}",
+      "action_key": "network_policy_change",
+      "status": "disabled_downstream_route_pending"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/catalog-import/runs/{import_run_id}/apply",
+      "action_key": "catalog_import_apply",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/catalog-import/runs/{import_run_id}/approve",
+      "action_key": "catalog_import_approve",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/catalog-import/runs/{import_run_id}/repair",
+      "action_key": "catalog_import_repair",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/operator/commercial-configuration/activations",
+      "action_key": "commercial_configuration_activate",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/mapping/profiles/{mapping_profile_id}/activate",
+      "action_key": "mapping_profile_activate",
+      "status": "implemented"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/mapping/profiles/{mapping_profile_id}/revoke",
+      "action_key": "mapping_profile_revoke",
+      "status": "implemented"
+    }
+  ],
+  "build_start_route_coverage": [
+    {
+      "owner_spec_id": "V2-032",
+      "route_family": "byo_erp_build_start",
+      "status": "registration_planning_only",
+      "production_execution_enabled": false
+    },
+    {
+      "owner_spec_id": "V2-064",
+      "route_family": "qr_campaign_build_start",
+      "status": "registration_planning_only",
+      "production_execution_enabled": false
+    }
+  ],
+  "blocked_candidate_action_keys": [
+    "account_merge",
+    "dpdp_erasure_request",
+    "dpdp_export_request",
+    "dpdp_export_download",
+    "dpdp_dpo_approve",
+    "dpdp_job_replay"
+  ]
+}

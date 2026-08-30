@@ -75,6 +75,11 @@ const proposal: CatalogEnrichmentProposal = {
       },
     ],
   },
+  references: {
+    summary: { matching: 0, conflicts: 0 },
+    examples: [],
+    conflicts: [],
+  },
 };
 
 describe("catalog enrichment review", () => {
@@ -102,6 +107,44 @@ describe("catalog enrichment review", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /accept 2 ready names/i }));
     expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces conflicting Open Food Facts evidence instead of silently applying it", () => {
+    const proposalWithReferenceConflict = {
+      ...proposal,
+      references: {
+        summary: { matching: 0, conflicts: 1 },
+        examples: [],
+        conflicts: [{
+          sourceProductIdentity: "1002",
+          status: "conflict",
+          gtin: "3017624010701",
+          metadata: { name: "Nutella", brand: "Ferrero", quantity: "350 g" },
+          provenance: {
+            source: "Open Food Facts",
+            sourceRecordId: "3017624010701",
+            dataLicense: "ODbL-1.0",
+            attribution: "Open Food Facts contributors",
+          },
+          reason: "The OFF product identity conflicts with the trusted store product evidence.",
+        }],
+      },
+    } as CatalogEnrichmentProposal;
+
+    render(
+      <CatalogEnrichmentPanel
+        enabled
+        state={{ proposal: proposalWithReferenceConflict }}
+        onReview={() => {}}
+        onAcceptReady={() => {}}
+        onReviewAttention={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/open food facts conflicts/i)).toBeTruthy();
+    expect(screen.getByText(/1002/)).toBeTruthy();
+    expect(screen.getByText(/nutella/i)).toBeTruthy();
+    expect(screen.getByText(/product identity conflicts with the trusted store product evidence/i)).toBeTruthy();
   });
 
   it("keeps ambiguous family proposals in an exception queue with opaque family decisions", () => {

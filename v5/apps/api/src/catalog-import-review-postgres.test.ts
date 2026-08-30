@@ -172,7 +172,16 @@ function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       const snapshot = snapshots.get(`${storeId}/${outletId}/${parseRunId}`);
       assert.ok(snapshot, `unexpected parse run ${storeId}/${outletId}/${parseRunId}`);
-      return { ok: true, data: { parseRunId, version: snapshot.version, state: "staged", stagedRowCount: snapshot.rows.length } };
+      return {
+        ok: true,
+        data: {
+          parseRunId,
+          version: snapshot.version,
+          state: "staged",
+          stagedRowCount: snapshot.rows.length,
+          createdAt: new Date(Date.UTC(2026, 7, 30, 0, snapshot.version, 0)).toISOString(),
+        },
+      };
     },
     listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
       assert.equal(pageSize, 100);

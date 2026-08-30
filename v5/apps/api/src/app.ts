@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import { createCatalogState, type CatalogState } from "./catalog-state.js";
 import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 import { registerMappingProfileRoutes } from "./mapping-profile.js";
+import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
 import {
   decorateSourceSkuPreviewBackend,
   type SourceSkuPreviewBackend,
@@ -39,6 +40,7 @@ export type BuildAppOptions = Readonly<{
   authorizeMappingProfile?: MappingProfileAuthorizer;
   sourceSkuPreviewBackend?: SourceSkuPreviewBackend;
   catalogState?: CatalogState;
+  gtinReferenceLookup?: GtinReferenceLookup;
 }>;
 
 const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
@@ -98,6 +100,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   decorateSourceSkuPreviewBackend(app, options.sourceSkuPreviewBackend);
 
   app.addHook("onClose", async () => {
+    options.gtinReferenceLookup?.close();
     await catalogState.close();
   });
 
@@ -135,7 +138,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   }));
 
   registerCustomerCatalogRoutes(app, catalogState);
-  registerMappingProfileRoutes(app, catalogState);
+  registerMappingProfileRoutes(app, catalogState, options.gtinReferenceLookup);
 
   return app;
 }

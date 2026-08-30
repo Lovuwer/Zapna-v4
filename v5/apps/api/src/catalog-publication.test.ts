@@ -345,6 +345,44 @@ test("publication requests raw staged evidence while keeping customer display no
   }
 });
 
+test("publication fails closed when the parse projection omits snapshot ordering", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const baseBackend = stagedBackend(DEFAULT_ROWS);
+  const backend = {
+    ...baseBackend,
+    readParseRunSummary: async () => ({
+      ok: true as const,
+      data: {
+        parseRunId: PARSE_RUN_ID,
+        version: PARSE_RUN_VERSION,
+        state: "staged",
+        stagedRowCount: DEFAULT_ROWS.length,
+      },
+    }),
+  } as unknown as SourceSkuPreviewBackend;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const publish = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: publicationPayload(mappingProfileId),
+    });
+    assert.equal(publish.statusCode, 503, publish.body);
+    assert.equal(publish.json().code, "contract.incompatible");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("staged parser issueCodes remain blocking while unrelated valid rows can publish", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
@@ -520,6 +558,74 @@ test("golden 24 and 32 reuse the confirmed profile to update known Store Listing
     assert.equal(browse.json().data.products[0].variants[0].inStock, false);
     assert.equal(browse.json().data.products[0].soldOut, true);
     assert.doesNotMatch(JSON.stringify(browse.json()), /COCACOLA PET 750ML/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("a delayed older snapshot cannot overwrite a newer recurring catalog even when its parse version is higher", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const recurringRows = new Map<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+    createdAt?: string;
+  }>>([
+    [PARSE_RUN_ID, {
+      version: PARSE_RUN_VERSION,
+      createdAt: "2026-08-30T01:00:00.000Z",
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+    }],
+    ["parse-newer-b", {
+      version: 8,
+      createdAt: "2026-08-30T03:00:00.000Z",
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "50.00", "49.00", "9"]],
+    }],
+    ["parse-delayed-a", {
+      version: 99,
+      createdAt: "2026-08-30T02:00:00.000Z",
+      rows: [["100482", "8901234567890", "Coca-Cola 750ml", "47.00", "46.00", "3"]],
+    }],
+  ]);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(recurringRows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
+    assert.equal(first.statusCode, 201, first.body);
+
+    const newer = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-newer-b",
+      parseRunVersion: 8,
+    });
+    assert.equal(newer.statusCode, 201, newer.body);
+
+    const stalePayload = await reviewedPublicationPayload(app, {
+      mappingProfileId,
+      parseRunId: "parse-delayed-a",
+      parseRunVersion: 99,
+    });
+    const stale = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications`,
+      payload: stalePayload,
+    });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(stale.json().code, "catalog.stale_snapshot");
+
+    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    assert.equal(browse.statusCode, 200, browse.body);
+    assert.equal(browse.json().data.products[0].variants[0].price, 4900);
+    assert.equal(browse.json().data.products[0].variants[0].source, undefined);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -1583,6 +1689,7 @@ test("overlapping recurring snapshots use the catalog publication key as an opti
   }
 });
 
+
 test("Postgres recurring replacement persists a newly Verified GTIN for reuse by another store", {
   skip: !TEST_DATABASE_URL,
 }, async () => {
@@ -1676,6 +1783,97 @@ test("Postgres recurring replacement persists a newly Verified GTIN for reuse by
     provider.restoreEnvironment();
     if (secondApp) await secondApp.close();
     else await firstApp.close().catch(() => {});
+  }
+});
+
+test("a confirmed Mapping Profile survives API restart and powers a new Postgres-backed recurring snapshot", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const runToken = `${process.pid}-${Date.now()}`;
+  const scope = { storeId: `store-pg-profile-${runToken}`, outletId: `outlet-pg-profile-${runToken}` };
+  const operatorScope = `/api/v1/stores/${scope.storeId}/outlets/${scope.outletId}/operator`;
+  const customerHeaders = {
+    "x-zapna-store-id": scope.storeId,
+    "x-zapna-outlet-id": scope.outletId,
+  };
+  const gtin = testGtin13(`890${String(Date.now() % 1_000_000_000).padStart(9, "0")}`);
+  const initialSnapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>([
+    ["parse-pg-profile-initial", {
+      version: 1,
+      rows: [["pg-profile-sku", gtin, "Restart Cola 750ml", "45.00", "42.00", "10", "Restart Brand"]],
+    }],
+  ]);
+  const firstApp = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: recurringStagedBackend(initialSnapshots, scope),
+    catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+  });
+  let firstClosed = false;
+  let secondApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(firstApp, operatorScope);
+    const first = await publishReviewed(firstApp, {
+      mappingProfileId,
+      parseRunId: "parse-pg-profile-initial",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "pg-profile-sku", categoryId: "cold-drinks-juices" }],
+    }, operatorScope);
+    assert.equal(first.statusCode, 201, first.body);
+    const firstRow = first.json().rows[0];
+
+    await firstApp.close();
+    firstClosed = true;
+
+    globalThis.fetch = async () => {
+      throw new Error("Recurring publication after restart must reuse the durable Mapping Profile without Gemini");
+    };
+    const recurringSnapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>([
+      ["parse-pg-profile-recurring", {
+        version: 2,
+        rows: [["pg-profile-sku", gtin, "Restart Cola 750ml", "45.00", "39.00", "4", "Restart Brand"]],
+      }],
+    ]);
+    secondApp = buildApp({
+      authorizeMappingProfile: async () => ({ ok: true }),
+      sourceSkuPreviewBackend: recurringStagedBackend(recurringSnapshots, scope),
+      catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+    });
+
+    const readBack = await secondApp.inject({
+      method: "GET",
+      url: `${operatorScope}/mapping-profiles/${mappingProfileId}`,
+    });
+    assert.equal(readBack.statusCode, 200, readBack.body);
+    assert.equal(readBack.json().mappingProfileId, mappingProfileId);
+
+    const recurring = await publishReviewed(secondApp, {
+      mappingProfileId,
+      parseRunId: "parse-pg-profile-recurring",
+      parseRunVersion: 2,
+    }, operatorScope);
+    assert.equal(recurring.statusCode, 201, recurring.body);
+    assert.equal(recurring.json().rows[0].productId, firstRow.productId);
+    assert.equal(recurring.json().rows[0].listingId, firstRow.listingId);
+
+    const browse = await secondApp.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: customerHeaders,
+    });
+    assert.equal(browse.statusCode, 200, browse.body);
+    assert.equal(browse.json().data.products[0].id, firstRow.productId);
+    assert.equal(browse.json().data.products[0].variants[0].id, firstRow.listingId);
+    assert.equal(browse.json().data.products[0].variants[0].price, 3900);
+    assert.equal(browse.json().data.products[0].variants[0].inStock, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (secondApp) await secondApp.close();
+    else if (!firstClosed) await firstApp.close();
   }
 });
 
@@ -1807,6 +2005,7 @@ function stagedBackend(
           version: PARSE_RUN_VERSION,
           state: "staged",
           stagedRowCount: rows.length,
+          createdAt: "2026-08-30T00:00:00.000Z",
         },
       };
     },
@@ -1840,12 +2039,14 @@ function stagedBackend(
   };
 }
 
+
 function recurringStagedBackend(
   snapshots: ReadonlyMap<string, Readonly<{
     version: number;
     rows: readonly (readonly string[])[];
     sourceColumns?: readonly string[];
     firstDataRowNumber?: number;
+    createdAt?: string;
   }>>,
   scope: Readonly<{ storeId: string; outletId: string }> = { storeId: "store-1", outletId: "outlet-1" },
 ): SourceSkuPreviewBackend {
@@ -1862,6 +2063,7 @@ function recurringStagedBackend(
           version: snapshot.version,
           state: "staged",
           stagedRowCount: snapshot.rows.length,
+          createdAt: snapshot.createdAt ?? new Date(Date.UTC(2026, 7, 30, 0, 0, snapshot.version)).toISOString(),
         },
       };
     },
@@ -1904,6 +2106,8 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
 
   return {
     readScope: (storeId, outletId) => state.readScope(storeId, outletId),
+    readMappingProfile: (mappingProfileId) => state.readMappingProfile(mappingProfileId),
+    saveMappingProfile: (record) => state.saveMappingProfile(record),
     readCanonicalVariants: (gtins) => state.readCanonicalVariants(gtins),
     publishFirstScope: (storeId, outletId, record, decisions) =>
       state.publishFirstScope(storeId, outletId, record, decisions),

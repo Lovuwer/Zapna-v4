@@ -34,7 +34,7 @@ type MappingProfileLookup = (input: Readonly<{
   mappingProfileId: string;
   storeId: string;
   outletId: string;
-}>) => CatalogPublicationMappingProfile | null;
+}>) => CatalogPublicationMappingProfile | null | Promise<CatalogPublicationMappingProfile | null>;
 
 type PreviewRequest = Readonly<{
   mappingProfileId?: unknown;
@@ -139,7 +139,7 @@ export function registerCatalogImportReviewRoutes(
           title: "Choose the current staged import and reviewed catalog decisions before previewing changes.",
         });
       }
-      const profile = getProfile({
+      const profile = await getProfile({
         mappingProfileId: parsed.mappingProfileId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,

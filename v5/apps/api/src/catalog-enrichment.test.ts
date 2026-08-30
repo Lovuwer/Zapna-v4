@@ -1419,6 +1419,7 @@ function stagedBackend(
           version: PARSE_RUN_VERSION,
           state: "staged",
           stagedRowCount: rows.length,
+          createdAt: "2026-08-30T00:00:00.000Z",
         },
       };
     },

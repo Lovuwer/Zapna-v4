@@ -98,7 +98,7 @@ export function ImportControlRoomView({ model, onIntent, mappingProfileReview, s
     setTransferError(null);
     try {
       mappingProfileReview?.onSample(sample);
-      onIntent({ type: "upload", file, importKind });
+      onIntent({ type: "upload", file, importKind, tableSelection: { sourceSheetName: sample.sheetName, headerRowNumber: sample.headerRowNumber } });
       setTableReview(null);
     } catch {
       setTransferError("The file could not be prepared for secure transfer.");

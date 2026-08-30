@@ -32,7 +32,7 @@ type SourceSkuProfileLookup = (input: Readonly<{
   mappingProfileId: string;
   storeId: string;
   outletId: string;
-}>) => SourceSkuMappingProfile | null;
+}>) => SourceSkuMappingProfile | null | Promise<SourceSkuMappingProfile | null>;
 
 type SourceSkuPreviewParams = Readonly<{
   storeId: string;
@@ -103,6 +103,7 @@ export type SourceSkuPreviewParseRunSummary = Readonly<{
   version: number;
   state: string;
   stagedRowCount?: number;
+  createdAt: string;
 }>;
 
 export type SourceSkuPreviewStagedRow = Readonly<{
@@ -179,7 +180,7 @@ export function registerSourceSkuPreviewRoutes(
         });
       }
 
-      const profile = getProfile({
+      const profile = await getProfile({
         mappingProfileId: request.body.mappingProfileId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,

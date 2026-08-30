@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp } from "./app.js";
+import { buildApp, createCatalogState } from "./app.js";
 
 const PILOT_SCOPE_HEADERS = {
   "x-zapna-store-id": "store:pilot",
@@ -31,6 +31,25 @@ test("health reports the v5 API as ready", async () => {
       service: "zapna-v5-api",
     });
   });
+});
+
+
+test("brand facets deduplicate with the same case-folding used by filtering", async () => {
+  const catalogState = createCatalogState();
+  await catalogState.publishFirstScope("store:case", "outlet:case", {
+    publicationKey: "case-brands",
+    products: [
+      { id: "p1", name: "Cola A", images: [], categoryId: "snacks-drinks", etaMins: 0, brand: "Coca-Cola", variants: [{ id: "v1", label: "1", price: 100, mrp: 100, displayPrice: "Rs 1", unitLabel: "1", inStock: true }] },
+      { id: "p2", name: "Cola B", images: [], categoryId: "snacks-drinks", etaMins: 0, brand: "coca-cola", variants: [{ id: "v2", label: "1", price: 100, mrp: 100, displayPrice: "Rs 1", unitLabel: "1", inStock: true }] },
+    ],
+    result: { summary: { total: 2, published: 2, unpublished: 0 }, rows: [] },
+  });
+  const app = buildApp({ catalogState });
+  try {
+    const response = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: { "x-zapna-store-id": "store:case", "x-zapna-outlet-id": "outlet:case" } });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().data.facets.brands, [{ value: "Coca-Cola", label: "Coca-Cola", count: 2 }]);
+  } finally { await app.close(); }
 });
 
 test("customer catalog requires a server-recognized store and outlet scope", async () => {

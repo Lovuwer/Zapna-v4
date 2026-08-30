@@ -195,9 +195,9 @@ test("apply refuses a preview when the store catalog changed after review", asyn
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
   const snapshots = new Map([
-    ["parse-baseline", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
-    ["parse-reviewed", { version: 2, rows: [["A", "8901234567890", "Cola A 750ml", "50", "39", "7", "A"]] }],
-    ["parse-newer", { version: 3, rows: [["A", "8901234567890", "Cola A 750ml", "50", "38", "6", "A"]] }],
+    ["parse-baseline", { version: 1, createdAt: "2026-08-30T00:01:00.000Z", rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+    ["parse-reviewed", { version: 2, createdAt: "2026-08-30T00:03:00.000Z", rows: [["A", "8901234567890", "Cola A 750ml", "50", "39", "7", "A"]] }],
+    ["parse-newer", { version: 3, createdAt: "2026-08-30T00:02:00.000Z", rows: [["A", "8901234567890", "Cola A 750ml", "50", "38", "6", "A"]] }],
   ] as const);
   const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
   try {
@@ -366,7 +366,7 @@ test("an exact import that was superseded cannot be applied again without a new 
       mappingProfileId, parseRunId: "parse-a", parseRunVersion: 1, presentations: presentation, previewToken: replayPreview.json().previewToken,
     } });
     assert.equal(replay.statusCode, 409, replay.body);
-    assert.equal(replay.json().code, "catalog.import_already_applied");
+    assert.equal(replay.json().code, "catalog.stale_snapshot");
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -383,7 +383,7 @@ test("preview ignores unrelated worksheets and validates only the confirmed mapp
   const backend: SourceSkuPreviewBackend = {
     readParseRunSummary: async ({ parseRunId }) => ({
       ok: true,
-      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 2 },
+      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 2, createdAt: "2026-08-30T00:01:00.000Z" },
     }),
     listParseRows: async ({ parseRunId }) => ({
       ok: true,
@@ -470,7 +470,7 @@ test("preview rejects staged rows missing raw evidence just like publication", a
   const backend: SourceSkuPreviewBackend = {
     readParseRunSummary: async ({ parseRunId }) => ({
       ok: true,
-      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 1 },
+      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 1, createdAt: "2026-08-30T00:01:00.000Z" },
     }),
     listParseRows: async ({ parseRunId }) => ({
       ok: true,
@@ -712,14 +712,27 @@ async function createAcceptedEnrichmentReview(app: ReturnType<typeof buildApp>, 
   return accepted.json().enrichmentReviewId as string;
 }
 
-function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>): SourceSkuPreviewBackend {
+function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{
+  version: number;
+  rows: readonly (readonly string[])[];
+  createdAt?: string;
+}>>): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       assert.equal(storeId, "store-1");
       assert.equal(outletId, "outlet-1");
       const snapshot = snapshots.get(parseRunId);
       assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
-      return { ok: true, data: { parseRunId, version: snapshot.version, state: "staged", stagedRowCount: snapshot.rows.length } };
+      return {
+        ok: true,
+        data: {
+          parseRunId,
+          version: snapshot.version,
+          state: "staged",
+          stagedRowCount: snapshot.rows.length,
+          createdAt: snapshot.createdAt ?? new Date(Date.UTC(2026, 7, 30, 0, snapshot.version, 0)).toISOString(),
+        },
+      };
     },
     listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
       assert.equal(storeId, "store-1");

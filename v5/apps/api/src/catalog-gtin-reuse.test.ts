@@ -565,6 +565,43 @@ test("an unknown explicit flavor cannot hide behind a Verified brand-only identi
   }
 });
 
+
+test("benign soft-drink descriptors do not quarantine an otherwise matching Verified GTIN", async () => {
+  const provider = stubMappingGemini(); const originalFetch = globalThis.fetch; globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-soft-a", [["A", TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "45", "42", "17"]])],
+    ["store-b/outlet-b", stagedScope("parse-soft-b", [["B", TRUSTWORTHY_GTIN, "Coca-Cola Soft Drink 750 ml", "Soft Drinks", "50", "47", "5"]])],
+  ]));
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: backend, catalogState });
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-soft-a");
+    assert.equal((await publish(app, "store-a", "outlet-a", { mappingProfileId: profileA, parseRunId: "parse-soft-a", enrichmentReviewId: reviewA })).statusCode, 201);
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const publishB = await publish(app, "store-b", "outlet-b", { mappingProfileId: profileB, parseRunId: "parse-soft-b", presentations: [] });
+    assert.equal(publishB.statusCode, 201, publishB.body); assert.equal(publishB.json().rows[0].status, "published");
+  } finally { globalThis.fetch = originalFetch; provider.restoreEnvironment(); await app.close(); }
+});
+
+test("multipack configuration cannot reuse a Verified single-pack GTIN", async () => {
+  const provider = stubMappingGemini(); const originalFetch = globalThis.fetch; globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-pack-a", [["A", TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "45", "42", "17"]])],
+    ["store-b/outlet-b", stagedScope("parse-pack-b", [["B", TRUSTWORTHY_GTIN, "Coca-Cola Original 6 \u00D7 750 ml", "Soft Drinks", "250", "240", "5"]])],
+  ]));
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: backend, catalogState });
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-pack-a");
+    assert.equal((await publish(app, "store-a", "outlet-a", { mappingProfileId: profileA, parseRunId: "parse-pack-a", enrichmentReviewId: reviewA })).statusCode, 201);
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const publishB = await publish(app, "store-b", "outlet-b", { mappingProfileId: profileB, parseRunId: "parse-pack-b", presentations: [] });
+    assert.equal(publishB.statusCode, 201, publishB.body); assert.equal(publishB.json().rows[0].status, "unpublished"); assert.equal(publishB.json().rows[0].verificationState, "Quarantined");
+  } finally { globalThis.fetch = originalFetch; provider.restoreEnvironment(); await app.close(); }
+});
+
 test("minor ERP spelling compression does not quarantine a Verified GTIN", async () => {
   const provider = stubMappingGemini();
   const originalFetch = globalThis.fetch;
@@ -1111,6 +1148,74 @@ test("a later abbreviated Maggi pack can join the confirmed Noodles Product fami
   }
 });
 
+test("a locked Product family does not absorb a different consumer flavor that only shares brand and product type", async () => {
+  let familyPlannerCalls = 0;
+  const provider = stubMappingGemini((products) => {
+    familyPlannerCalls += 1;
+    if (familyPlannerCalls === 2) {
+      assert.deepEqual(products.map((product) => product.sourceName), ["Acme Yogurt Raspberry 200 g"]);
+    }
+    return products.map((product) => ({
+      displayName: product.sourceName.replace(/\s+\d+\s*g$/i, ""),
+      confidence: 0.99,
+      members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+    }));
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-yogurt-a", [
+      ["A-BLUE", TRUSTWORTHY_GTIN, "Acme Yogurt Blueberry 100 g", "Dairy", "40", "38", "6"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-yogurt-b", [
+      ["B-BLUE", TRUSTWORTHY_GTIN, "Acme Yogurt Blueberry 100 g", "Dairy", "42", "40", "4"],
+      ["B-RASP", "", "Acme Yogurt Raspberry 200 g", "Dairy", "75", "70", "3"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-yogurt-a");
+    const publishA = await publish(app, "store-a", "outlet-a", {
+      mappingProfileId: profileA,
+      parseRunId: "parse-yogurt-a",
+      enrichmentReviewId: reviewA,
+    });
+    assert.equal(publishA.statusCode, 201, publishA.body);
+
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const proposalB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
+      payload: { mappingProfileId: profileB, parseRunId: "parse-yogurt-b", parseRunVersion: 1 },
+    });
+    assert.equal(proposalB.statusCode, 201, proposalB.body);
+    assert.deepEqual(proposalB.json().families.summary, {
+      sourceSkus: 2,
+      proposedProducts: 2,
+      additionalVariants: 0,
+      confidentFamilies: 2,
+      attentionFamilies: 0,
+    });
+    const families = proposalB.json().families.examples;
+    assert.equal(families.length, 2);
+    assert.ok(families.some((family: { displayName: string; members: readonly unknown[] }) =>
+      /Blueberry/.test(family.displayName) && family.members.length === 1));
+    assert.ok(families.some((family: { displayName: string; members: readonly unknown[] }) =>
+      /Raspberry/.test(family.displayName) && family.members.length === 1));
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("a canonical-anchored family keeps one Product presentation when a new GTIN row arrives before the Verified row", async () => {
   const freshGtin = "8901234567890";
   const provider = stubMappingGemini((products) => [{
@@ -1280,6 +1385,8 @@ test("automatic GTIN reuse fails closed when canonical trust changes before the 
   let injectQuarantineBeforeReuse = true;
   const catalogState: ReturnType<typeof createCatalogState> = {
     readScope: (storeId, outletId) => durableState.readScope(storeId, outletId),
+    readMappingProfile: (mappingProfileId) => durableState.readMappingProfile(mappingProfileId),
+    saveMappingProfile: (record) => durableState.saveMappingProfile(record),
     readCanonicalVariants: (gtins) => durableState.readCanonicalVariants(gtins),
     async publishFirstScope(storeId, outletId, record, decisions = []) {
       const reuse = decisions.find((decision) => decision.type === "reuse");
@@ -1354,6 +1461,7 @@ test("contradictory same-GTIN rows in the first publication leave the canonical 
     ["store-a/outlet-a", stagedScope("parse-batch-conflict-a", [
       ["A-COLA", TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "45", "42", "17"],
       ["A-DETERGENT", TRUSTWORTHY_GTIN, "Surf Excel Liquid 750 ml", "Laundry", "220", "210", "5"],
+      ["A-SHAMPOO", TRUSTWORTHY_GTIN, "Dove Shampoo 750 ml", "Beauty", "320", "300", "4"],
     ])],
     ["store-b/outlet-b", stagedScope("parse-batch-conflict-b", [
       ["B-COLA", TRUSTWORTHY_GTIN, "Coca-Cola 750 ml", "Beverages", "50", "47", "3"],
@@ -1380,8 +1488,9 @@ test("contradictory same-GTIN rows in the first publication leave the canonical 
       enrichmentReviewId: reviewA,
     });
     assert.equal(publishA.statusCode, 201, publishA.body);
-    assert.deepEqual(publishA.json().summary, { total: 2, published: 1, unpublished: 1 });
+    assert.deepEqual(publishA.json().summary, { total: 3, published: 1, unpublished: 2 });
     assert.equal(publishA.json().rows[1].errors[0].code, "catalog.gtin_conflict_quarantined");
+    assert.equal(publishA.json().rows[2].errors[0].code, "catalog.gtin_conflict_quarantined");
 
     const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
     const publishB = await publish(app, "store-b", "outlet-b", {
@@ -1432,6 +1541,7 @@ function stagedBackend(scopes: ReadonlyMap<string, ScopeRows>): SourceSkuPreview
           version: 1,
           state: "staged",
           stagedRowCount: scope.normalizedRows.length,
+          createdAt: "2026-08-30T00:00:00.000Z",
         },
       };
     },

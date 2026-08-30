@@ -32,7 +32,7 @@ func (worker *ImportParseWorker) Work(ctx context.Context, job *river.Job[import
 		return importparser.ErrParseRunWorkerConfiguration
 	}
 	return worker.worker.Run(ctx, importparser.ParseRunWorkerJob{
-		ParseRunID: job.Args.ParseRunID, RequestRef: job.Args.RequestRef, IdempotencyRef: job.Args.IdempotencyRef,
+		ParseRunID: job.Args.ParseRunID, RequestRef: job.Args.RequestRef, IdempotencyRef: job.Args.IdempotencyRef, TableSelection: job.Args.TableSelection,
 		Attempt: job.Attempt, MaxAttempts: job.MaxAttempts,
 	})
 }

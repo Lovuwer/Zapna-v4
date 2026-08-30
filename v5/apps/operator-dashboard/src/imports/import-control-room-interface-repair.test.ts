@@ -240,7 +240,7 @@ describe("design-interface repair reproductions", () => {
     });
     for (const valid of [
       await adapter.readParseRunSummary({ parseRunId: response.parse_run_id }),
-      await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", idempotencyKey: "parse-create-1" })
+      await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", tableSelection: { sourceSheetName: "Stock", headerRowNumber: 3 }, idempotencyKey: "parse-create-1" })
     ]) {
       expect(valid.ok).toBe(true);
       if (valid.ok) expect(valid.data.version).toBe(4);
@@ -249,7 +249,7 @@ describe("design-interface repair reproductions", () => {
       response = { ...response, version } as never;
       for (const invalid of [
         await adapter.readParseRunSummary({ parseRunId: response.parse_run_id }),
-        await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", idempotencyKey: "parse-create-1" })
+        await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", tableSelection: { sourceSheetName: "Stock", headerRowNumber: 3 }, idempotencyKey: "parse-create-1" })
       ]) {
         expect(invalid.ok).toBe(false);
         if (!invalid.ok) expect(invalid.problem.code).toBe("contract.incompatible");

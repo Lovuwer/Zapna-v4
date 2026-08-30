@@ -57,6 +57,19 @@ export function CatalogEnrichmentPanel({
       <div><p><strong>{proposal.families.summary.attentionFamilies}</strong> famil{proposal.families.summary.attentionFamilies === 1 ? "y" : "ies"} needing attention</p></div>
     </div>
 
+    {proposal.references.conflicts.length > 0 ? <div>
+      <p className="section-label">Open Food Facts conflicts</p>
+      <p className="muted-copy">These external candidates conflicted with trusted store or Verified Zapna evidence, so Zapna kept the trusted evidence instead of applying them automatically.</p>
+      <ul>{proposal.references.conflicts.map((reference) => {
+        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity]
+          .filter((value): value is string => Boolean(value))
+          .join(" · ");
+        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}>
+          <strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · OFF candidate: {candidate}</> : null}. {reference.reason ?? "The OFF candidate needs review before it can be reused."}
+        </li>;
+      })}</ul>
+    </div> : null}
+
     {proposal.families.examples.length > 0 ? <div className="table-wrap">
       <table>
         <caption>Representative proposed Product families</caption>

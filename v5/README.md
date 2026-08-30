@@ -38,6 +38,13 @@ pnpm off:prepare ./en.openfoodfacts.org.products.csv.gz ./data/open-food-facts.s
 The generated index is local reference data. Importing it does not create
 Zapna Canonical Products or Canonical Variants.
 
+Point the API at the prepared local index when OFF candidate enrichment is
+enabled. The API never needs a live Open Food Facts request for product lookup:
+
+```bash
+ZAPNA_V5_OFF_INDEX_PATH=./data/open-food-facts.sqlite pnpm dev:api
+```
+
 ## Migration order
 
 1. Catalog import -> publish -> customer browse.

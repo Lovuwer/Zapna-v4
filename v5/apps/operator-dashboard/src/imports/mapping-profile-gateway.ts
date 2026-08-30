@@ -24,6 +24,9 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
     if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
       return { ok: false, problem: sourceBackendContractProblem() };
     }
+    if (typeof response.data.created_at !== "string") {
+      return { ok: false, problem: sourceBackendContractProblem() };
+    }
     const stagedRowCount = (response.data as { row_count_staged?: unknown }).row_count_staged;
     return {
       ok: true,
@@ -32,6 +35,7 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
         version,
         state: response.data.state,
         ...(typeof stagedRowCount === "number" ? { stagedRowCount } : {}),
+        createdAt: response.data.created_at,
       },
     };
   },

@@ -17,6 +17,11 @@ const PREVIEW_ROW_LIMIT = 12;
 const MIN_PRODUCT_LIKE_SHEET_SCORE = 24;
 const AMBIGUOUS_SHEET_SCORE_MARGIN = 8;
 const AMBIGUOUS_SHEET_RELATIVE_MARGIN = 0.08;
+const MAX_XLSX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_XLSX_ENTRIES = 4096;
+const MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
+const MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_XLSX_ENTRY_EXPANSION_RATIO = 20;
 
 const knownHeaders = new Set([
   "itemcode",
@@ -177,7 +182,7 @@ function parseCsv(source: string): string[][] {
 }
 
 type RawSheet = Readonly<{ name: string; rows: string[][] }>;
-type ZipDirectoryEntry = Readonly<{ method: number; compressedSize: number; localHeaderOffset: number }>;
+type ZipDirectoryEntry = Readonly<{ method: number; compressedSize: number; uncompressedSize: number; localHeaderOffset: number }>;
 
 async function readXlsxSheets(bytes: Uint8Array): Promise<RawSheet[]> {
   const zip = readZipDirectory(bytes);
@@ -261,27 +266,41 @@ function decodeXml(bytes: Uint8Array): XMLDocument {
 }
 
 function readZipDirectory(bytes: Uint8Array): Map<string, ZipDirectoryEntry> {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_XLSX_FILE_BYTES) throw new Error("Unsafe XLSX ZIP size.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const endOffset = findEndOfCentralDirectory(view);
   const entryCount = view.getUint16(endOffset + 10, true);
+  if (entryCount === 0 || entryCount > MAX_XLSX_ENTRIES) throw new Error("Unsafe XLSX ZIP entry count.");
   let offset = view.getUint32(endOffset + 16, true);
   const entries = new Map<string, ZipDirectoryEntry>();
+  let totalUncompressedSize = 0;
 
   for (let index = 0; index < entryCount; index += 1) {
-    if (view.getUint32(offset, true) !== 0x02014b50) throw new Error("Invalid XLSX ZIP directory.");
+    if (offset < 0 || offset + 46 > view.byteLength || view.getUint32(offset, true) !== 0x02014b50) {
+      throw new Error("Invalid XLSX ZIP directory.");
+    }
     const method = view.getUint16(offset + 10, true);
     const compressedSize = view.getUint32(offset + 20, true);
+    const uncompressedSize = view.getUint32(offset + 24, true);
+    if (uncompressedSize > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) throw new Error("Unsafe XLSX ZIP entry size.");
+    if (compressedSize === 0 ? uncompressedSize > 0 : uncompressedSize > compressedSize * MAX_XLSX_ENTRY_EXPANSION_RATIO) {
+      throw new Error("Unsafe XLSX ZIP expansion ratio.");
+    }
+    totalUncompressedSize += uncompressedSize;
+    if (totalUncompressedSize > MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES) throw new Error("Unsafe XLSX ZIP expansion size.");
     const nameLength = view.getUint16(offset + 28, true);
     const extraLength = view.getUint16(offset + 30, true);
     const commentLength = view.getUint16(offset + 32, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
+    const nextOffset = offset + 46 + nameLength + extraLength + commentLength;
+    if (nextOffset > view.byteLength) throw new Error("Invalid XLSX ZIP directory.");
     const name = new TextDecoder().decode(bytes.slice(offset + 46, offset + 46 + nameLength));
-    entries.set(name, { method, compressedSize, localHeaderOffset });
-    offset += 46 + nameLength + extraLength + commentLength;
+    if (!name || entries.has(name)) throw new Error("Invalid XLSX ZIP directory.");
+    entries.set(name, { method, compressedSize, uncompressedSize, localHeaderOffset });
+    offset = nextOffset;
   }
   return entries;
 }
-
 function findEndOfCentralDirectory(view: DataView): number {
   const minimumOffset = Math.max(0, view.byteLength - 65_557);
   for (let offset = view.byteLength - 22; offset >= minimumOffset; offset -= 1) {
@@ -295,20 +314,57 @@ async function readZipEntry(bytes: Uint8Array, directory: ReadonlyMap<string, Zi
   if (!entry) throw new Error(`Missing workbook entry: ${path}`);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const localOffset = entry.localHeaderOffset;
-  if (view.getUint32(localOffset, true) !== 0x04034b50) throw new Error("Invalid XLSX ZIP entry.");
+  if (localOffset < 0 || localOffset + 30 > view.byteLength || view.getUint32(localOffset, true) !== 0x04034b50) {
+    throw new Error("Invalid XLSX ZIP entry.");
+  }
   const nameLength = view.getUint16(localOffset + 26, true);
   const extraLength = view.getUint16(localOffset + 28, true);
   const dataStart = localOffset + 30 + nameLength + extraLength;
-  const compressed = bytes.slice(dataStart, dataStart + entry.compressedSize);
-  if (entry.method === 0) return compressed;
-  if (entry.method === 8) return inflateRaw(compressed);
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataStart < 0 || dataEnd > bytes.byteLength) throw new Error("Invalid XLSX ZIP entry.");
+  const compressed = bytes.slice(dataStart, dataEnd);
+  if (entry.method === 0) {
+    if (compressed.byteLength !== entry.uncompressedSize) throw new Error("Invalid XLSX ZIP entry size.");
+    return compressed;
+  }
+  if (entry.method === 8) {
+    const inflated = await inflateRaw(compressed, entry.uncompressedSize);
+    if (inflated.byteLength !== entry.uncompressedSize || inflated.byteLength > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) {
+      throw new Error("Invalid XLSX ZIP expanded size.");
+    }
+    return inflated;
+  }
   throw new Error("Unsupported XLSX ZIP compression.");
 }
-
-async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+async function inflateRaw(bytes: Uint8Array, expectedBytes: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") throw new Error("XLSX decompression is not available in this browser.");
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const compressedStream = new Response(bytes).body;
+  if (!compressedStream) throw new Error("XLSX decompression is not available in this browser.");
+  const stream = compressedStream.pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > expectedBytes || totalBytes > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) {
+        await reader.cancel("XLSX entry expanded beyond its validated size.");
+        throw new Error("Invalid XLSX ZIP expanded size.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const output = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
 }
 
 function readFileAsText(file: File): Promise<string> {
