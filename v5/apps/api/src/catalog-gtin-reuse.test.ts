@@ -98,6 +98,87 @@ test("Store B reuses Verified GTIN presentation while receiving its own Store Li
   }
 });
 
+test("apply rejects a reviewed diff when another store changes a relevant canonical GTIN", async () => {
+  const provider = stubMappingGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const backend = stagedBackend(new Map([
+    ["store-a/outlet-a", stagedScope("parse-a-stale", [
+      ["A-100", TRUSTWORTHY_GTIN, "Coca-Cola Original 750 ml", "Soft Drinks", "45", "42", "17"],
+    ])],
+    ["store-b/outlet-b", stagedScope("parse-b-winner", [
+      ["B-100", TRUSTWORTHY_GTIN, "Coca-Cola Orange 750 ml", "Soft Drinks", "45", "42", "17"],
+    ])],
+  ]));
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+  });
+
+  try {
+    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
+    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-a-stale");
+    const previewA = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-a/outlets/outlet-a/operator/catalog-publication-previews",
+      payload: {
+        mappingProfileId: profileA,
+        parseRunId: "parse-a-stale",
+        parseRunVersion: 1,
+        enrichmentReviewId: reviewA,
+      },
+    });
+    assert.equal(previewA.statusCode, 200, previewA.body);
+    assert.equal(previewA.json().summary.quarantinedConflicts, 0);
+
+    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
+    const reviewB = await createAcceptedEnrichmentReview(app, "store-b", "outlet-b", profileB, "parse-b-winner");
+    const previewB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-publication-previews",
+      payload: {
+        mappingProfileId: profileB,
+        parseRunId: "parse-b-winner",
+        parseRunVersion: 1,
+        enrichmentReviewId: reviewB,
+      },
+    });
+    assert.equal(previewB.statusCode, 200, previewB.body);
+    const publishB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-publications",
+      payload: {
+        mappingProfileId: profileB,
+        parseRunId: "parse-b-winner",
+        parseRunVersion: 1,
+        enrichmentReviewId: reviewB,
+        previewToken: previewB.json().previewToken,
+      },
+    });
+    assert.equal(publishB.statusCode, 201, publishB.body);
+
+    const staleApplyA = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-a/outlets/outlet-a/operator/catalog-publications",
+      payload: {
+        mappingProfileId: profileA,
+        parseRunId: "parse-a-stale",
+        parseRunVersion: 1,
+        enrichmentReviewId: reviewA,
+        previewToken: previewA.json().previewToken,
+      },
+    });
+    assert.equal(staleApplyA.statusCode, 409, staleApplyA.body);
+    assert.equal(staleApplyA.json().code, "catalog.preview_stale");
+    const storeA = await browse(app, "store-a", "outlet-a");
+    assert.equal(storeA.statusCode, 404, storeA.body);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("invalid GTINs, local barcodes, and no-barcode products remain store-scoped", async () => {
   const provider = stubMappingGemini();
   const originalFetch = globalThis.fetch;
@@ -720,6 +801,17 @@ test("known Verified GTINs complete operator enrichment without another Gemini p
     assert.equal(accepted.statusCode, 201, accepted.body);
     assert.equal(accepted.json().accepted.publishableProducts, 0);
 
+    const previewB = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-publication-previews",
+      payload: {
+        mappingProfileId: profileB,
+        parseRunId: "parse-known-b",
+        parseRunVersion: 1,
+        enrichmentReviewId: accepted.json().enrichmentReviewId,
+      },
+    });
+    assert.equal(previewB.statusCode, 200, previewB.body);
     const publishB = await app.inject({
       method: "POST",
       url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-publications",
@@ -728,6 +820,7 @@ test("known Verified GTINs complete operator enrichment without another Gemini p
         parseRunId: "parse-known-b",
         parseRunVersion: 1,
         enrichmentReviewId: accepted.json().enrichmentReviewId,
+        previewToken: previewB.json().previewToken,
       },
     });
     assert.equal(publishB.statusCode, 201, publishB.body);
@@ -1505,7 +1598,7 @@ async function createConfirmedProfile(
   return profile.json().mappingProfileId as string;
 }
 
-function publish(
+async function publish(
   app: ReturnType<typeof buildApp>,
   storeId: string,
   outletId: string,
@@ -1516,16 +1609,32 @@ function publish(
     enrichmentReviewId?: string;
   }>,
 ) {
+  const payload = {
+    mappingProfileId: input.mappingProfileId,
+    parseRunId: input.parseRunId,
+    parseRunVersion: 1,
+    ...(input.enrichmentReviewId
+      ? { enrichmentReviewId: input.enrichmentReviewId }
+      : { presentations: input.presentations ?? [] }),
+  };
+  const scope = `/api/v1/stores/${storeId}/outlets/${outletId}/operator`;
+  const preview = await app.inject({
+    method: "POST",
+    url: `${scope}/catalog-publication-previews`,
+    payload,
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  const reviewed = preview.json();
   return app.inject({
     method: "POST",
-    url: `/api/v1/stores/${storeId}/outlets/${outletId}/operator/catalog-publications`,
+    url: `${scope}/catalog-publications`,
     payload: {
-      mappingProfileId: input.mappingProfileId,
-      parseRunId: input.parseRunId,
-      parseRunVersion: 1,
-      ...(input.enrichmentReviewId
-        ? { enrichmentReviewId: input.enrichmentReviewId }
-        : { presentations: input.presentations ?? [] }),
+      ...payload,
+      previewToken: reviewed.previewToken,
+      ...(reviewed.disappearance ? { disappearanceConfirmationToken: reviewed.disappearance.confirmationToken } : {}),
+      ...(reviewed.disappearance?.massDisappearanceConfirmationToken
+        ? { massDisappearanceConfirmationToken: reviewed.disappearance.massDisappearanceConfirmationToken }
+        : {}),
     },
   });
 }

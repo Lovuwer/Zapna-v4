@@ -35,12 +35,12 @@ test("Postgres rollback survives restart while a canonical variant created by th
 
   try {
     const firstProfile = await createConfirmedProfile(firstApp, firstOperator);
-    const seeded = await firstApp.inject({ method: "POST", url: `${firstOperator}/catalog-publications`, payload: {
+    const seeded = await applyReviewedPublication(firstApp, firstOperator, {
       mappingProfileId: firstProfile,
       parseRunId: "parse-baseline",
       parseRunVersion: 1,
       presentations: [{ sourceProductIdentity: "BASE", categoryId: "cold-drinks-juices" }],
-    } });
+    });
     assert.equal(seeded.statusCode, 201, seeded.body);
     const baselineCatalog = await browse(firstApp, firstScope);
 
@@ -60,10 +60,24 @@ test("Postgres rollback survives restart while a canonical variant created by th
       parseRunId: "parse-bad",
       parseRunVersion: 2,
       enrichmentReviewId,
+      previewToken: preview.json().previewToken,
     } });
     assert.equal(applied.statusCode, 201, applied.body);
     const verified = applied.json().rows.find((row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "NEW");
     assert.equal(verified?.verificationState, "Verified");
+
+    const rollbackBeforeRestart = await firstApp.inject({ method: "POST", url: `${firstOperator}/catalog-publications/${importId}/rollback`, payload: {} });
+    assert.equal(rollbackBeforeRestart.statusCode, 200, rollbackBeforeRestart.body);
+    assert.equal(rollbackBeforeRestart.json().state, "rolled_back");
+    assert.deepEqual(await browse(firstApp, firstScope), baselineCatalog);
+
+    const reapplied = await applyReviewedPublication(firstApp, firstOperator, {
+      mappingProfileId: firstProfile,
+      parseRunId: "parse-bad",
+      parseRunVersion: 2,
+      enrichmentReviewId,
+    });
+    assert.equal(reapplied.statusCode, 201, reapplied.body);
 
     await firstApp.close();
     firstClosed = true;
@@ -75,12 +89,12 @@ test("Postgres rollback survives restart while a canonical variant created by th
     assert.deepEqual(await browse(secondApp, firstScope), baselineCatalog);
 
     const secondProfile = await createConfirmedProfile(secondApp, secondOperator);
-    const reused = await secondApp.inject({ method: "POST", url: `${secondOperator}/catalog-publications`, payload: {
+    const reused = await applyReviewedPublication(secondApp, secondOperator, {
       mappingProfileId: secondProfile,
       parseRunId: "parse-reuse",
       parseRunVersion: 1,
       presentations: [],
-    } });
+    });
     assert.equal(reused.statusCode, 201, reused.body);
     assert.equal(reused.json().rows[0].verificationState, "Verified");
     assert.equal(reused.json().rows[0].productId, verified.productId);
@@ -96,6 +110,24 @@ async function browse(app: ReturnType<typeof buildApp>, scope: Readonly<{ storeI
   const response = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: { "x-zapna-store-id": scope.storeId, "x-zapna-outlet-id": scope.outletId } });
   assert.equal(response.statusCode, 200, response.body);
   return response.json();
+}
+
+async function applyReviewedPublication(
+  app: ReturnType<typeof buildApp>,
+  operator: string,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const preview = await app.inject({
+    method: "POST",
+    url: `${operator}/catalog-publication-previews`,
+    payload,
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  return app.inject({
+    method: "POST",
+    url: `${operator}/catalog-publications`,
+    payload: { ...payload, previewToken: preview.json().previewToken },
+  });
 }
 
 async function createConfirmedProfile(app: ReturnType<typeof buildApp>, operator: string): Promise<string> {
@@ -142,10 +174,9 @@ function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number
       assert.ok(snapshot, `unexpected parse run ${storeId}/${outletId}/${parseRunId}`);
       return { ok: true, data: { parseRunId, version: snapshot.version, state: "staged", stagedRowCount: snapshot.rows.length } };
     },
-    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor, includeRaw }) => {
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
       assert.equal(pageSize, 100);
       assert.equal(cursor, undefined);
-      assert.equal(includeRaw, true);
       const snapshot = snapshots.get(`${storeId}/${outletId}/${parseRunId}`);
       assert.ok(snapshot, `unexpected parse run ${storeId}/${outletId}/${parseRunId}`);
       return { ok: true, data: { items: snapshot.rows.map((values, index) => ({
@@ -189,7 +220,9 @@ function stubGemini(): { fetch: typeof globalThis.fetch; restoreEnvironment(): v
           families: products.map((product) => ({ displayName: product.sourceName, confidence: 0.99, members: [{ productRef: product.productRef, variantLabel: product.sourceName }] })),
         });
       } else {
-        const targetByHeader = new Map(HEADERS.map((sourceHeader, index) => [sourceHeader, TARGETS[index]]));
+        const targetByHeader = new Map<string, (typeof TARGETS)[number]>(
+          HEADERS.map((sourceHeader, index) => [sourceHeader, TARGETS[index]]),
+        );
         text = JSON.stringify({ mappings: (userInput.headers ?? HEADERS).map((sourceHeader) => ({ sourceHeader, targetField: targetByHeader.get(sourceHeader) ?? null, confidence: 0.99, explanation: "The source column matches this commerce fact." })), uncertainties: [] });
       }
       return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200, headers: { "content-type": "application/json" } });

@@ -1,6 +1,9 @@
 "use client";
 
+import React from "react";
 import type { CatalogPublicationPreviewRow, CatalogPublicationViewState } from "./catalog-publication";
+
+const MAX_DIFF_ROWS = 20;
 
 export function CatalogPublicationPanel({
   enabled,
@@ -31,7 +34,16 @@ export function CatalogPublicationPanel({
 
   const preview = state.preview;
   const summary = preview.summary;
-  const anomalyRows = preview.rows.filter((row) => row.anomalies.length > 0);
+  const massDisappearance = preview.disappearance?.suspiciousMassDisappearance === true;
+  const anomalyRows = preview.rows.filter((row) =>
+    row.anomalies.some((anomaly) => anomaly.code !== "catalog_import.mass_disappearance"));
+  const visibleAnomalyRows = anomalyRows.slice(0, MAX_DIFF_ROWS);
+  const diffRows = preview.rows.filter((row) =>
+    !(massDisappearance && row.kind === "newly_unavailable"));
+  const visibleDiffRows = diffRows.slice(0, MAX_DIFF_ROWS);
+  const disappearanceExamples = massDisappearance
+    ? preview.rows.filter((row) => row.kind === "newly_unavailable").slice(0, 3)
+    : [];
   const rollbackComplete = state.rollback !== undefined;
 
   return <section aria-labelledby="catalog-publication-title">
@@ -49,12 +61,27 @@ export function CatalogPublicationPanel({
       <li>{countLabel(summary.quarantinedConflicts, "quarantined conflict")}</li>
     </ul>
 
+    {massDisappearance ? <div role="alert">
+      <strong>Many current products would become unavailable</strong>
+      <p>{countLabel(preview.disappearance!.count, "current listing")} are missing from this complete snapshot. Review this batch-level change before applying.</p>
+      {disappearanceExamples.length > 0 ? <p>Examples: {disappearanceExamples.map(friendlyIdentity).join(", ")}.</p> : null}
+    </div> : null}
+
+    {visibleDiffRows.length > 0 ? <div aria-labelledby="catalog-publication-diff">
+      <p className="section-label" id="catalog-publication-diff">Before / after details</p>
+      <ul>{visibleDiffRows.map((row, index) => <li key={`${row.sourceProductIdentity ?? "missing"}-${row.sourceRowNumber ?? index}`}>
+        <strong>{friendlyIdentity(row)}</strong>{friendlyDiff(row) ? <span>: {friendlyDiff(row)}</span> : null}
+      </li>)}</ul>
+      {diffRows.length > visibleDiffRows.length ? <p className="muted-copy">Showing {visibleDiffRows.length} of {diffRows.length} changed rows. Use the counts above for the full batch.</p> : null}
+    </div> : null}
+
     {anomalyRows.length > 0 ? <div aria-labelledby="catalog-publication-anomalies">
       <p className="section-label" id="catalog-publication-anomalies">Check these unusual changes</p>
-      <ul>{anomalyRows.map((row, index) => <li key={`${row.sourceProductIdentity ?? "missing"}-${row.sourceRowNumber ?? index}`}>
+      <ul>{visibleAnomalyRows.map((row, index) => <li key={`${row.sourceProductIdentity ?? "missing"}-${row.sourceRowNumber ?? index}`}>
         <strong>{friendlyIdentity(row)}</strong>: {row.anomalies.map((anomaly) => friendlyAnomaly(anomaly.code, anomaly.message)).join(" · ")}
         {row.before && row.after ? <span> {friendlyBeforeAfter(row)}</span> : null}
       </li>)}</ul>
+      {anomalyRows.length > visibleAnomalyRows.length ? <p className="muted-copy">Showing {visibleAnomalyRows.length} of {anomalyRows.length} unusual changes.</p> : null}
     </div> : <p role="status">No unusual commercial changes were detected.</p>}
 
     {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
@@ -106,6 +133,17 @@ function friendlyBeforeAfter(row: CatalogPublicationPreviewRow): string {
   if (row.changes.includes("stock")) parts.push(`stock ${before.stockQuantity} → ${after.stockQuantity}`);
   if (row.changes.includes("availability")) parts.push(`${before.available ? "available" : "unavailable"} → ${after.available ? "available" : "unavailable"}`);
   return parts.length > 0 ? `(${parts.join(", ")})` : "";
+}
+
+function friendlyDiff(row: CatalogPublicationPreviewRow): string {
+  if (row.before && row.after) return friendlyBeforeAfter(row);
+  if (row.kind === "created_listing" && row.after) {
+    return `new listing at ${money(row.after.sellingPricePaise)}, stock ${row.after.stockQuantity}, ${row.after.available ? "available" : "unavailable"}`;
+  }
+  if (row.kind === "validation_failure") return "row has validation errors and will not be published";
+  if (row.kind === "enrichment_exception") return "product still needs enrichment before publication";
+  if (row.kind === "quarantined_conflict") return "GTIN conflict remains quarantined";
+  return "";
 }
 
 function money(paise: number): string {

@@ -98,6 +98,7 @@ test("Gate Q surfaces invalid price, MRP contradiction and impossible packaged q
     assert.equal(ordinaryPreview.json().summary.anomalies, 0);
     const ordinaryApply = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
       mappingProfileId, parseRunId: "parse-ordinary", parseRunVersion: 3,
+      previewToken: ordinaryPreview.json().previewToken,
     } });
     assert.equal(ordinaryApply.statusCode, 201, ordinaryApply.body);
     assert.equal(ordinaryApply.json().summary.published, 4);
@@ -159,6 +160,359 @@ test("preview reports created, enrichment, validation, stock, price and unavaila
   }
 });
 
+test("preview counts an in-snapshot listing that becomes unavailable", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-baseline", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+    ["parse-zero-stock", { version: 2, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "0", "A"]] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    await publish(app, mappingProfileId, "parse-baseline", 1, [{ sourceProductIdentity: "A", categoryId: "cold-drinks-juices" }]);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-zero-stock",
+      parseRunVersion: 2,
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(preview.json().summary.newlyUnavailable, 1);
+    const row = preview.json().rows.find((item: { sourceProductIdentity: string }) => item.sourceProductIdentity === "A");
+    assert.equal(row.before.available, true);
+    assert.equal(row.after.available, false);
+    assert.ok(row.changes.includes("availability"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("apply refuses a preview when the store catalog changed after review", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-baseline", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+    ["parse-reviewed", { version: 2, rows: [["A", "8901234567890", "Cola A 750ml", "50", "39", "7", "A"]] }],
+    ["parse-newer", { version: 3, rows: [["A", "8901234567890", "Cola A 750ml", "50", "38", "6", "A"]] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    await publish(app, mappingProfileId, "parse-baseline", 1, [{ sourceProductIdentity: "A", categoryId: "cold-drinks-juices" }]);
+
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-reviewed",
+      parseRunVersion: 2,
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.match(preview.json().previewToken, /^[0-9a-f]{64}$/);
+
+    const newer = await publish(app, mappingProfileId, "parse-newer", 3);
+    assert.equal(newer.statusCode, 201, newer.body);
+    const newerCatalog = await browse(app);
+
+    const stale = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-reviewed",
+      parseRunVersion: 2,
+      previewToken: preview.json().previewToken,
+    } });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal(stale.json().code, "catalog.preview_stale");
+    assert.deepEqual(await browse(app), newerCatalog);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("apply requires the reviewed preview token before mutating catalog state", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-reviewed", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-reviewed",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "A", categoryId: "cold-drinks-juices" }],
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+
+    const unreviewedApply = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-reviewed",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "A", categoryId: "cold-drinks-juices" }],
+    } });
+    assert.equal(unreviewedApply.statusCode, 409, unreviewedApply.body);
+    assert.equal(unreviewedApply.json().code, "catalog.preview_required");
+    const catalog = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    assert.equal(catalog.statusCode, 404, catalog.body);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("preview rejects direct presentations that apply would reject", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-invalid-presentation", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-invalid-presentation",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "A", categoryId: "not-a-zapna-category" }],
+    } });
+    assert.equal(preview.statusCode, 400, preview.body);
+    assert.equal(preview.json().code, "catalog.preview_invalid");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("direct-presentation preview and apply use the same deterministic Unicode import identity", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-unicode-identities", { version: 1, rows: [
+      ["ä", "8901234567890", "Cola Umlaut 750ml", "50", "40", "8", "A"],
+      ["z", "8901234567891", "Cola Zed 750ml", "50", "40", "8", "Z"],
+    ] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const payload = {
+      mappingProfileId,
+      parseRunId: "parse-unicode-identities",
+      parseRunVersion: 1,
+      presentations: [
+        { sourceProductIdentity: "ä", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "z", categoryId: "cold-drinks-juices" },
+      ],
+    };
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const applied = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      ...payload,
+      previewToken: preview.json().previewToken,
+    } });
+    assert.equal(applied.statusCode, 201, applied.body);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("an exact import that was superseded cannot be applied again without a new import identity", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-a", { version: 1, rows: [["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"]] }],
+    ["parse-b", { version: 2, rows: [["A", "8901234567890", "Cola A 750ml", "50", "39", "7", "A"]] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const presentation = [{ sourceProductIdentity: "A", categoryId: "cold-drinks-juices" }] as const;
+    const firstPreview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId, parseRunId: "parse-a", parseRunVersion: 1, presentations: presentation,
+    } });
+    assert.equal(firstPreview.statusCode, 200, firstPreview.body);
+    const firstApply = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId, parseRunId: "parse-a", parseRunVersion: 1, presentations: presentation, previewToken: firstPreview.json().previewToken,
+    } });
+    assert.equal(firstApply.statusCode, 201, firstApply.body);
+
+    const secondPreview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId, parseRunId: "parse-b", parseRunVersion: 2,
+    } });
+    assert.equal(secondPreview.statusCode, 200, secondPreview.body);
+    const secondApply = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId, parseRunId: "parse-b", parseRunVersion: 2, previewToken: secondPreview.json().previewToken,
+    } });
+    assert.equal(secondApply.statusCode, 201, secondApply.body);
+
+    const replayPreview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId, parseRunId: "parse-a", parseRunVersion: 1, presentations: presentation,
+    } });
+    assert.equal(replayPreview.statusCode, 200, replayPreview.body);
+    const replay = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId, parseRunId: "parse-a", parseRunVersion: 1, presentations: presentation, previewToken: replayPreview.json().previewToken,
+    } });
+    assert.equal(replay.statusCode, 409, replay.body);
+    assert.equal(replay.json().code, "catalog.import_already_applied");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("preview ignores unrelated worksheets and validates only the confirmed mapping sheet", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const stockRow = ["A-COLA", "8901234567890", "Coca-Cola Original 750 ml", "50", "45", "8", "Coca-Cola"] as const;
+  const notesRow = ["do not import"] as const;
+  const backend: SourceSkuPreviewBackend = {
+    readParseRunSummary: async ({ parseRunId }) => ({
+      ok: true,
+      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 2 },
+    }),
+    listParseRows: async ({ parseRunId }) => ({
+      ok: true,
+      data: {
+        items: [
+          {
+            stagedRowId: `${parseRunId}-stock`,
+            sourceSheetName: "Stock",
+            sourceColumns: HEADERS,
+            rowNumber: 2,
+            rowHash: `${parseRunId}-stock-hash`,
+            normalizedValues: Object.fromEntries(stockRow.map((value, index) => [`column:${index + 1}`, value])),
+            rawValues: Object.fromEntries(stockRow.map((value, index) => [`column:${index + 1}`, value])),
+            issueCodes: [],
+          },
+          {
+            stagedRowId: `${parseRunId}-notes`,
+            sourceSheetName: "Notes",
+            sourceColumns: ["NOTE"],
+            rowNumber: 2,
+            rowHash: `${parseRunId}-notes-hash`,
+            normalizedValues: { "column:1": notesRow[0] },
+            rawValues: { "column:1": notesRow[0] },
+            issueCodes: [],
+          },
+        ],
+      },
+    }),
+  };
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: backend });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-mixed-sheets",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "A-COLA", categoryId: "cold-drinks-juices" }],
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(preview.json().summary.createdListings, 1);
+    assert.equal(preview.json().rows.length, 1);
+    assert.equal(preview.json().rows[0].sourceProductIdentity, "A-COLA");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("preview reopens mapping review for strong commerce type drift even when headers are unchanged", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-stock-type-drift", { version: 2, rows: [
+      ["100481", "8901234567889", "Cola A", "45.00", "42.00", "plenty", "Brand"],
+      ["100482", "8901234567890", "Cola B", "45.00", "42.00", "none", "Brand"],
+      ["100483", "8901234567891", "Cola C", "45.00", "42.00", "unknown", "Brand"],
+      ["100484", "8901234567892", "Cola D", "45.00", "42.00", "few", "Brand"],
+    ] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-stock-type-drift",
+      parseRunVersion: 2,
+      presentations: [],
+    } });
+    assert.equal(preview.statusCode, 409, preview.body);
+    assert.equal(preview.json().code, "mapping.profile_drift_requires_review");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("preview rejects staged rows missing raw evidence just like publication", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const backend: SourceSkuPreviewBackend = {
+    readParseRunSummary: async ({ parseRunId }) => ({
+      ok: true,
+      data: { parseRunId, version: 1, state: "staged", stagedRowCount: 1 },
+    }),
+    listParseRows: async ({ parseRunId }) => ({
+      ok: true,
+      data: {
+        items: [{
+          stagedRowId: `${parseRunId}-1`,
+          sourceSheetName: "Stock",
+          sourceColumns: HEADERS,
+          rowNumber: 2,
+          rowHash: `${parseRunId}-hash-1`,
+          normalizedValues: {
+            "column:1": "100482",
+            "column:2": "8901234567890",
+            "column:3": "Coca-Cola 750ml",
+            "column:4": "45.00",
+            "column:5": "42.00",
+            "column:6": "17",
+            "column:7": "Coca-Cola",
+          },
+          issueCodes: [],
+        }],
+      },
+    }),
+  };
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: backend });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-missing-raw",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    } });
+    assert.equal(preview.statusCode, 503, preview.body);
+    assert.equal(preview.json().code, "contract.incompatible");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("preview counts a material same-GTIN semantic conflict as quarantined", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
@@ -174,8 +528,13 @@ test("preview counts a material same-GTIN semantic conflict as quarantined", asy
   try {
     const mappingProfileId = await createConfirmedProfile(app);
     const enrichmentReviewId = await createAcceptedEnrichmentReview(app, mappingProfileId, "parse-seed", 1);
+    const seedPreview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId, parseRunId: "parse-seed", parseRunVersion: 1, enrichmentReviewId,
+    } });
+    assert.equal(seedPreview.statusCode, 200, seedPreview.body);
     const seeded = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
       mappingProfileId, parseRunId: "parse-seed", parseRunVersion: 1, enrichmentReviewId,
+      previewToken: seedPreview.json().previewToken,
     } });
     assert.equal(seeded.statusCode, 201, seeded.body);
     assert.equal(seeded.json().rows[0].verificationState, "Verified");
@@ -186,6 +545,38 @@ test("preview counts a material same-GTIN semantic conflict as quarantined", asy
     assert.equal(preview.statusCode, 200, preview.body);
     assert.equal(preview.json().summary.quarantinedConflicts, 1);
     const conflict = preview.json().rows.find((row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "B-PEPSI");
+    assert.equal(conflict.kind, "quarantined_conflict");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("preview models a same-batch Verified GTIN before evaluating a conflicting later row", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-same-batch-conflict", { version: 1, rows: [
+      ["A-COLA", "8901234567890", "Coca-Cola Original 750ml", "50", "45", "8", "Coca-Cola"],
+      ["B-COLA", "8901234567890", "Coca-Cola Orange 750ml", "50", "45", "8", "Coca-Cola"],
+    ] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const enrichmentReviewId = await createAcceptedEnrichmentReview(app, mappingProfileId, "parse-same-batch-conflict", 1);
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-same-batch-conflict",
+      parseRunVersion: 1,
+      enrichmentReviewId,
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(preview.json().summary.createdListings, 1);
+    assert.equal(preview.json().summary.quarantinedConflicts, 1);
+    const conflict = preview.json().rows.find((row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "B-COLA");
     assert.equal(conflict.kind, "quarantined_conflict");
   } finally {
     globalThis.fetch = originalFetch;
@@ -225,6 +616,7 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
     const badImportId = preview.json().importId as string;
     const applied = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
       mappingProfileId, parseRunId: "parse-bad", parseRunVersion: 2,
+      previewToken: preview.json().previewToken,
     } });
     assert.equal(applied.statusCode, 201, applied.body);
     assert.notDeepEqual(await browse(app), baseline);
@@ -237,13 +629,16 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
     assert.equal(repeated.statusCode, 200, repeated.body);
     assert.equal(repeated.json().state, "already_rolled_back");
 
-    const badAgain = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+    const badAgainPreview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
       mappingProfileId, parseRunId: "parse-bad", parseRunVersion: 2,
     } });
-    assert.equal(badAgain.statusCode, 201, badAgain.body);
-    const newer = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
-      mappingProfileId, parseRunId: "parse-newer", parseRunVersion: 3,
+    assert.equal(badAgainPreview.statusCode, 200, badAgainPreview.body);
+    const badAgain = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId, parseRunId: "parse-bad", parseRunVersion: 2,
+      previewToken: badAgainPreview.json().previewToken,
     } });
+    assert.equal(badAgain.statusCode, 201, badAgain.body);
+    const newer = await publish(app, mappingProfileId, "parse-newer", 3);
     assert.equal(newer.statusCode, 201, newer.body);
     const newerCatalog = await browse(app);
     const conflict = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications/${badImportId}/rollback`, payload: {} });
@@ -264,8 +659,19 @@ async function publish(
   parseRunVersion: number,
   presentations?: readonly Readonly<{ sourceProductIdentity: string; categoryId: string }>[],
 ) {
-  const response = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+  const payload = {
     mappingProfileId, parseRunId, parseRunVersion, ...(presentations ? { presentations } : {}),
+  };
+  const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload });
+  assert.equal(preview.statusCode, 200, preview.body);
+  const reviewed = preview.json();
+  const response = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+    ...payload,
+    previewToken: reviewed.previewToken,
+    ...(reviewed.disappearance ? { disappearanceConfirmationToken: reviewed.disappearance.confirmationToken } : {}),
+    ...(reviewed.disappearance?.massDisappearanceConfirmationToken
+      ? { massDisappearanceConfirmationToken: reviewed.disappearance.massDisappearanceConfirmationToken }
+      : {}),
   } });
   assert.equal(response.statusCode, 201, response.body);
   return response;
@@ -315,12 +721,11 @@ function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number
       assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
       return { ok: true, data: { parseRunId, version: snapshot.version, state: "staged", stagedRowCount: snapshot.rows.length } };
     },
-    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor, includeRaw }) => {
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
       assert.equal(storeId, "store-1");
       assert.equal(outletId, "outlet-1");
       assert.equal(pageSize, 100);
       assert.equal(cursor, undefined);
-      assert.equal(includeRaw, true);
       const snapshot = snapshots.get(parseRunId);
       assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
       return { ok: true, data: { items: snapshot.rows.map((values, index) => ({
@@ -363,7 +768,9 @@ function stubGemini(): { fetch: typeof globalThis.fetch; restoreEnvironment(): v
           families: products.map((product) => ({ displayName: product.sourceName, confidence: 0.99, members: [{ productRef: product.productRef, variantLabel: product.sourceName }] })),
         });
       } else {
-        const targetByHeader = new Map(HEADERS.map((sourceHeader, index) => [sourceHeader, TARGETS[index]]));
+        const targetByHeader = new Map<string, (typeof TARGETS)[number]>(
+          HEADERS.map((sourceHeader, index) => [sourceHeader, TARGETS[index]]),
+        );
         responseText = JSON.stringify({ mappings: (userInput.headers ?? HEADERS).map((sourceHeader) => ({
           sourceHeader,
           targetField: targetByHeader.get(sourceHeader) ?? null,

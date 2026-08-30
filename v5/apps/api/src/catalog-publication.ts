@@ -11,6 +11,8 @@ import type {
   CatalogPublicationResultRecord,
   CatalogState,
 } from "./catalog-state.js";
+import { CatalogImportReplayConflictError } from "./catalog-state.js";
+import { catalogPreviewBindingToken } from "./catalog-preview-proof.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
@@ -58,6 +60,7 @@ type PublicationRequest = Readonly<{
   enrichmentReviewId?: unknown;
   disappearanceConfirmationToken?: unknown;
   massDisappearanceConfirmationToken?: unknown;
+  previewToken?: unknown;
 }>;
 
 type Presentation = Readonly<{
@@ -85,6 +88,7 @@ type ParsedPublicationRequest = Readonly<{
   enrichmentReviewId: string | null;
   disappearanceConfirmationToken: string | null;
   massDisappearanceConfirmationToken: string | null;
+  previewToken: string | null;
 }>;
 
 type PublicationIssue = CatalogPublicationIssue;
@@ -274,8 +278,8 @@ export function registerCatalogPublicationRoutes(
         trustedPresentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
       );
       let canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>;
+      const gtins = new Set<string>();
       try {
-        const gtins = new Set<string>();
         for (const row of loaded.rows) {
           if (!row.barcode) continue;
           const gtin = normalizeTrustworthyGtin(row.barcode);
@@ -286,6 +290,23 @@ export function registerCatalogPublicationRoutes(
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
           title: "Catalog persistence is unavailable. The existing catalog was not changed.",
+        });
+      }
+      if (parsed.previewToken === null) {
+        return reply.code(409).send({
+          code: "catalog.preview_required",
+          title: "Review the current before/after import diff before applying it.",
+        });
+      }
+      if (parsed.previewToken !== catalogPreviewBindingToken({
+        importId: publicationKey,
+        baselinePublicationKey: existingScope?.publicationKey ?? null,
+        relevantGtins: [...gtins],
+        canonicalVariants,
+      })) {
+        return reply.code(409).send({
+          code: "catalog.preview_stale",
+          title: "The store or shared catalog changed after this import was reviewed. Review the current diff again before applying it.",
         });
       }
       const canonicalDecisions: CanonicalCatalogDecision[] = [];
@@ -346,7 +367,13 @@ export function registerCatalogPublicationRoutes(
             });
           }
           return reply.code(201).send(persisted.record.result);
-        } catch {
+        } catch (error) {
+          if (error instanceof CatalogImportReplayConflictError) {
+            return reply.code(409).send({
+              code: "catalog.import_already_applied",
+              title: "This exact import was already applied earlier and is no longer current. Review a new import snapshot instead.",
+            });
+          }
           return reply.code(503).send({
             code: "catalog.persistence_unavailable",
             title: "Catalog persistence is unavailable. The existing catalog was not changed.",
@@ -362,7 +389,13 @@ export function registerCatalogPublicationRoutes(
           { publicationKey, products, result },
           canonicalDecisions,
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof CatalogImportReplayConflictError) {
+          return reply.code(409).send({
+            code: "catalog.import_already_applied",
+            title: "This exact import was already applied earlier and is no longer current. Review a new import snapshot instead.",
+          });
+        }
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
           title: "Catalog persistence is unavailable. The existing catalog was not changed.",
@@ -1479,12 +1512,17 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
     (typeof input.disappearanceConfirmationToken !== "string" || input.disappearanceConfirmationToken.trim().length === 0)) return null;
   if (input.massDisappearanceConfirmationToken !== undefined &&
     (typeof input.massDisappearanceConfirmationToken !== "string" || input.massDisappearanceConfirmationToken.trim().length === 0)) return null;
+  if (input.previewToken !== undefined &&
+    (typeof input.previewToken !== "string" || !/^[0-9a-f]{64}$/i.test(input.previewToken.trim()))) return null;
 
   const disappearanceConfirmationToken = typeof input.disappearanceConfirmationToken === "string"
     ? input.disappearanceConfirmationToken.trim()
     : null;
   const massDisappearanceConfirmationToken = typeof input.massDisappearanceConfirmationToken === "string"
     ? input.massDisappearanceConfirmationToken.trim()
+    : null;
+  const previewToken = typeof input.previewToken === "string"
+    ? input.previewToken.trim().toLowerCase()
     : null;
 
   const hasReview = typeof input.enrichmentReviewId === "string";
@@ -1500,6 +1538,7 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
       enrichmentReviewId: (input.enrichmentReviewId as string).trim(),
       disappearanceConfirmationToken,
       massDisappearanceConfirmationToken,
+      previewToken,
     };
   }
 
@@ -1512,6 +1551,7 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
       enrichmentReviewId: null,
       disappearanceConfirmationToken,
       massDisappearanceConfirmationToken,
+      previewToken,
     };
   }
 
@@ -1536,6 +1576,7 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
     enrichmentReviewId: null,
     disappearanceConfirmationToken,
     massDisappearanceConfirmationToken,
+    previewToken,
   };
 }
 

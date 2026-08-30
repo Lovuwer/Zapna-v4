@@ -128,6 +128,13 @@ export type CatalogImportRollbackResult = Readonly<{
   record: CatalogScopeRecord | null;
 }>;
 
+export class CatalogImportReplayConflictError extends Error {
+  constructor() {
+    super("This exact catalog import was already applied and is no longer the current store catalog.");
+    this.name = "CatalogImportReplayConflictError";
+  }
+}
+
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
   readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
@@ -261,6 +268,8 @@ export function createCatalogState(): CatalogState {
       const key = scopeKey(storeId, outletId);
       const existing = scopes.get(key);
       if (existing) return { created: false, record: cloneRecord(existing) };
+      const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
+      if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
 
       const stored = cloneRecord(record);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
@@ -281,6 +290,8 @@ export function createCatalogState(): CatalogState {
       if (current.publicationKey !== expectedPublicationKey) {
         return { replaced: false, record: cloneRecord(current) };
       }
+      const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
+      if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
       const before = cloneRecord(current);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       const stored = cloneRecord(record);
@@ -667,7 +678,7 @@ export function createPostgresCatalogState(
           }
         }
 
-        await tx`
+        const historyRows = await tx<Readonly<{ import_id: string }>[]>`
           INSERT INTO zapna_v5_catalog_import_history (
             store_id,
             outlet_id,
@@ -683,7 +694,14 @@ export function createPostgresCatalogState(
             NULL,
             ${tx.json(jsonValue(record))}
           )
+          ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
+            state = 'applied',
+            before_scope_json = EXCLUDED.before_scope_json,
+            after_scope_json = EXCLUDED.after_scope_json
+          WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
+          RETURNING import_id
         `;
+        if (historyRows.length === 0) throw new CatalogImportReplayConflictError();
 
         return true;
       });
@@ -822,7 +840,7 @@ export function createPostgresCatalogState(
           }
         }
 
-        await tx`
+        const historyRows = await tx<Readonly<{ import_id: string }>[]>`
           INSERT INTO zapna_v5_catalog_import_history (
             store_id,
             outlet_id,
@@ -838,7 +856,14 @@ export function createPostgresCatalogState(
             ${tx.json(jsonValue(before))},
             ${tx.json(jsonValue(record))}
           )
+          ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
+            state = 'applied',
+            before_scope_json = EXCLUDED.before_scope_json,
+            after_scope_json = EXCLUDED.after_scope_json
+          WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
+          RETURNING import_id
         `;
+        if (historyRows.length === 0) throw new CatalogImportReplayConflictError();
 
         return true;
       });
@@ -946,7 +971,7 @@ export function createPostgresCatalogState(
 
         await tx`
           UPDATE zapna_v5_catalog_import_history
-          SET state = 'rolled_back', rolled_back_at = now()
+          SET state = 'rolled_back', rolled_back_at = COALESCE(rolled_back_at, now())
           WHERE store_id = ${storeId}
             AND outlet_id = ${outletId}
             AND import_id = ${importId}

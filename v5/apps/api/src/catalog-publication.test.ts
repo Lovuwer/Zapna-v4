@@ -35,11 +35,7 @@ test("ready Source SKUs publish while invalid rows stay unpublished and customer
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const publish = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId),
-    });
+    const publish = await publishReviewed(app, publicationPayload(mappingProfileId));
 
     assert.equal(publish.statusCode, 201);
     const publication = publish.json();
@@ -130,17 +126,13 @@ test("golden case 44: customer catalog preserves the imported search/sort/filter
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const publish = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [
-          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
-          { sourceProductIdentity: "100488", categoryId: "grocery-kitchen" },
-          { sourceProductIdentity: "100490", categoryId: "tea-coffee-milk-drinks" },
-        ],
-      }),
-    });
+    const publish = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [
+        { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "100488", categoryId: "grocery-kitchen" },
+        { sourceProductIdentity: "100490", categoryId: "tea-coffee-milk-drinks" },
+      ],
+    }));
     assert.equal(publish.statusCode, 201);
 
     const browse = await app.inject({
@@ -312,15 +304,11 @@ test("publication requests raw staged evidence while keeping customer display no
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const publish = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      },
+    const publish = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
     });
     assert.equal(publish.statusCode, 201);
 
@@ -374,11 +362,7 @@ test("staged parser issueCodes remain blocking while unrelated valid rows can pu
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const publish = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId),
-    });
+    const publish = await publishReviewed(app, publicationPayload(mappingProfileId));
 
     assert.equal(publish.statusCode, 201);
     const publication = publish.json();
@@ -428,10 +412,11 @@ test("an exact publication retry reuses Product and Store Listing identities wit
     const payload = publicationPayload(mappingProfileId, {
       presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
     });
+    const reviewedPayload = await reviewedPublicationPayload(firstApp, payload);
     const first = await firstApp.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload,
+      payload: reviewedPayload,
     });
     assert.equal(first.statusCode, 201);
     const firstPublication = first.json();
@@ -498,11 +483,7 @@ test("golden 24 and 32 reuse the confirmed profile to update known Store Listing
     const firstPayload = publicationPayload(mappingProfileId, {
       presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
     });
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: firstPayload,
-    });
+    const first = await publishReviewed(app, firstPayload);
     assert.equal(first.statusCode, 201);
     const firstPublishedRow = first.json().rows[0];
     assert.equal(firstPublishedRow.status, "published");
@@ -511,14 +492,10 @@ test("golden 24 and 32 reuse the confirmed profile to update known Store Listing
       throw new Error("Gemini is unavailable during recurring stock sync");
     };
 
-    const recurring = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-publish-2",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-publish-2",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(recurring.statusCode, 201);
     assert.deepEqual(recurring.json().summary, { total: 1, published: 1, unpublished: 0 });
@@ -580,29 +557,21 @@ test("golden 25 and 45 keep a malformed-present known row Not updated while vali
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [
-          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
-          { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
-        ],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [
+        { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
+      ],
+    }));
     assert.equal(first.statusCode, 201);
     const colaListingId = first.json().rows.find(
       (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
     ).listingId;
 
-    const recurring = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-malformed-present",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-malformed-present",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(recurring.statusCode, 201);
     assert.deepEqual(recurring.json().summary, {
@@ -665,13 +634,9 @@ test("golden 33 keeps unknown new rows pending without blocking known recurring 
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
     const firstPublishedRow = first.json().rows[0];
 
@@ -679,14 +644,10 @@ test("golden 33 keeps unknown new rows pending without blocking known recurring 
       throw new Error("Gemini is unavailable during recurring stock sync");
     };
 
-    const recurring = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-publish-2",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-publish-2",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(recurring.statusCode, 201);
     assert.deepEqual(recurring.json().summary, { total: 2, published: 1, unpublished: 1 });
@@ -754,15 +715,11 @@ test("golden 26 immediately reuses Verified canonical metadata for a new recurri
       PARSE_RUN_ID,
       PARSE_RUN_VERSION,
     );
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        enrichmentReviewId,
-      },
+    const first = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      enrichmentReviewId,
     });
     assert.equal(first.statusCode, 201);
     const canonicalProductId = first.json().rows[0].productId;
@@ -772,14 +729,10 @@ test("golden 26 immediately reuses Verified canonical metadata for a new recurri
     globalThis.fetch = async () => {
       throw new Error("Gemini must not be needed for a new row with a Verified GTIN");
     };
-    const recurring = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-known-gtin-new-sku",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-known-gtin-new-sku",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(recurring.statusCode, 201);
     assert.deepEqual(recurring.json().summary, { total: 2, published: 2, unpublished: 0 });
@@ -846,23 +799,15 @@ test("golden 26 enriches unknown recurring GTINs while no-GTIN rows stay store-l
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
 
-    const pending = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-new-enrichment",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const pending = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-new-enrichment",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(pending.statusCode, 201);
     assert.deepEqual(pending.json().summary, { total: 3, published: 1, unpublished: 2 });
@@ -880,15 +825,11 @@ test("golden 26 enriches unknown recurring GTINs while no-GTIN rows stay store-l
       "parse-run-new-enrichment",
       PARSE_RUN_VERSION + 1,
     );
-    const enriched = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-new-enrichment",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-        enrichmentReviewId,
-      },
+    const enriched = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-new-enrichment",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
+      enrichmentReviewId,
     });
     assert.equal(enriched.statusCode, 201);
     assert.deepEqual(enriched.json().summary, { total: 3, published: 3, unpublished: 0 });
@@ -905,14 +846,10 @@ test("golden 26 enriches unknown recurring GTINs while no-GTIN rows stay store-l
     globalThis.fetch = async () => {
       throw new Error("Verified recurring GTIN enrichment must be reusable without Gemini");
     };
-    const reused = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-reuse-enriched-gtin",
-        parseRunVersion: PARSE_RUN_VERSION + 2,
-      },
+    const reused = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-reuse-enriched-gtin",
+      parseRunVersion: PARSE_RUN_VERSION + 2,
     });
     assert.equal(reused.statusCode, 201);
     const reusedCanonical = reused.json().rows.find(
@@ -959,24 +896,20 @@ test("golden 27 and 45 surface a genuinely absent listing before a confirmed com
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [
-          { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
-          { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
-          { sourceProductIdentity: "100484", categoryId: "grocery-kitchen" },
-        ],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [
+        { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "100484", categoryId: "grocery-kitchen" },
+      ],
+    }));
     assert.equal(first.statusCode, 201);
     const firstRows = first.json().rows;
     const missingBefore = firstRows.find(
       (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100483",
     );
 
-    const preview = await app.inject({
+    const confirmationRequired = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
       payload: {
@@ -985,11 +918,25 @@ test("golden 27 and 45 surface a genuinely absent listing before a confirmed com
         parseRunVersion: PARSE_RUN_VERSION + 1,
       },
     });
-    assert.equal(preview.statusCode, 409);
-    assert.equal(preview.json().code, "catalog.recurring_disappearance_confirmation_required");
+    assert.equal(confirmationRequired.statusCode, 409);
+    assert.equal(confirmationRequired.json().code, "catalog.recurring_disappearance_confirmation_required");
+    assert.equal(confirmationRequired.json().disappearance.count, 1);
+    assert.equal(confirmationRequired.json().disappearance.suspiciousMassDisappearance, false);
+    assert.match(confirmationRequired.json().disappearance.consequence, /unavailable/i);
+    assert.equal(typeof confirmationRequired.json().disappearance.confirmationToken, "string");
+
+    const preview = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publication-previews`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-one-absent",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
     assert.equal(preview.json().disappearance.count, 1);
     assert.equal(preview.json().disappearance.suspiciousMassDisappearance, false);
-    assert.match(preview.json().disappearance.consequence, /unavailable/i);
     assert.equal(typeof preview.json().disappearance.confirmationToken, "string");
 
     const unchanged = await app.inject({
@@ -1010,6 +957,7 @@ test("golden 27 and 45 surface a genuinely absent listing before a confirmed com
         mappingProfileId,
         parseRunId: "parse-run-one-absent",
         parseRunVersion: PARSE_RUN_VERSION + 1,
+        previewToken: preview.json().previewToken,
         disappearanceConfirmationToken: preview.json().disappearance.confirmationToken,
       },
     });
@@ -1077,16 +1025,12 @@ test("golden 28 blocks suspicious mass disappearance until the stronger exact-sn
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: firstRows.map((row) => ({
-          sourceProductIdentity: row[0],
-          categoryId: "cold-drinks-juices",
-        })),
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: firstRows.map((row) => ({
+        sourceProductIdentity: row[0],
+        categoryId: "cold-drinks-juices",
+      })),
+    }));
     assert.equal(first.statusCode, 201);
 
     const anomaly = await app.inject({
@@ -1105,6 +1049,21 @@ test("golden 28 blocks suspicious mass disappearance until the stronger exact-sn
     assert.equal(typeof anomaly.json().disappearance.confirmationToken, "string");
     assert.equal(typeof anomaly.json().disappearance.massDisappearanceConfirmationToken, "string");
 
+    const preview = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publication-previews`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-run-mass-disappearance",
+        parseRunVersion: PARSE_RUN_VERSION + 1,
+      },
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(preview.json().disappearance.count, 4);
+    assert.equal(preview.json().disappearance.suspiciousMassDisappearance, true);
+    assert.equal(typeof preview.json().disappearance.confirmationToken, "string");
+    assert.equal(typeof preview.json().disappearance.massDisappearanceConfirmationToken, "string");
+
     const ordinaryConfirmationOnly = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
@@ -1112,7 +1071,8 @@ test("golden 28 blocks suspicious mass disappearance until the stronger exact-sn
         mappingProfileId,
         parseRunId: "parse-run-mass-disappearance",
         parseRunVersion: PARSE_RUN_VERSION + 1,
-        disappearanceConfirmationToken: anomaly.json().disappearance.confirmationToken,
+        previewToken: preview.json().previewToken,
+        disappearanceConfirmationToken: preview.json().disappearance.confirmationToken,
       },
     });
     assert.equal(ordinaryConfirmationOnly.statusCode, 409);
@@ -1133,8 +1093,9 @@ test("golden 28 blocks suspicious mass disappearance until the stronger exact-sn
         mappingProfileId,
         parseRunId: "parse-run-mass-disappearance",
         parseRunVersion: PARSE_RUN_VERSION + 1,
-        disappearanceConfirmationToken: anomaly.json().disappearance.confirmationToken,
-        massDisappearanceConfirmationToken: anomaly.json().disappearance.massDisappearanceConfirmationToken,
+        previewToken: preview.json().previewToken,
+        disappearanceConfirmationToken: preview.json().disappearance.confirmationToken,
+        massDisappearanceConfirmationToken: preview.json().disappearance.massDisappearanceConfirmationToken,
       },
     });
     assert.equal(confirmed.statusCode, 201);
@@ -1181,13 +1142,9 @@ test("golden 30 material mapped-column drift requires a fresh deterministic Gemi
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
 
     const drifted = await app.inject({
@@ -1265,14 +1222,10 @@ test("golden 30 material mapped-column drift requires a fresh deterministic Gemi
     assert.equal(remapped.statusCode, 201, remapped.body);
     assert.notEqual(remapped.json().mappingProfileId, mappingProfileId);
 
-    const applied = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId: remapped.json().mappingProfileId,
-        parseRunId: "parse-run-drifted-stock-header",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const applied = await publishReviewed(app, {
+      mappingProfileId: remapped.json().mappingProfileId,
+      parseRunId: "parse-run-drifted-stock-header",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(applied.statusCode, 201, applied.body);
     const browse = await app.inject({
@@ -1315,13 +1268,9 @@ test("recurring publication rejects the same headers when the authoritative head
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
 
     const drifted = await app.inject({
@@ -1378,26 +1327,18 @@ test("golden 31 ignores an added irrelevant column while rebinding mapped column
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
 
     globalThis.fetch = async () => {
       throw new Error("an irrelevant added column must not reopen Gemini mapping review");
     };
-    const recurring = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: "parse-run-extra-irrelevant-column",
-        parseRunVersion: PARSE_RUN_VERSION + 1,
-      },
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: "parse-run-extra-irrelevant-column",
+      parseRunVersion: PARSE_RUN_VERSION + 1,
     });
     assert.equal(recurring.statusCode, 201, recurring.body);
     assert.deepEqual(recurring.json().summary, { total: 1, published: 1, unpublished: 0 });
@@ -1452,16 +1393,12 @@ test("material recurring commerce type drift reopens Mapping Profile review inst
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: baselineRows.map((row) => ({
-          sourceProductIdentity: row[0],
-          categoryId: "cold-drinks-juices",
-        })),
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: baselineRows.map((row) => ({
+        sourceProductIdentity: row[0],
+        categoryId: "cold-drinks-juices",
+      })),
+    }));
     assert.equal(first.statusCode, 201);
 
     const drifted = await app.inject({
@@ -1522,16 +1459,12 @@ test("material recurring source-identity drift reopens Mapping Profile review be
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: baselineRows.map((row) => ({
-          sourceProductIdentity: row[0],
-          categoryId: "cold-drinks-juices",
-        })),
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: baselineRows.map((row) => ({
+        sourceProductIdentity: row[0],
+        categoryId: "cold-drinks-juices",
+      })),
+    }));
     assert.equal(first.statusCode, 201);
 
     const drifted = await app.inject({
@@ -1590,13 +1523,9 @@ test("overlapping recurring snapshots use the catalog publication key as an opti
 
   try {
     const mappingProfileId = await createConfirmedProfile(app);
-    const first = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: publicationPayload(mappingProfileId, {
-        presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
-      }),
-    });
+    const first = await publishReviewed(app, publicationPayload(mappingProfileId, {
+      presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
+    }));
     assert.equal(first.statusCode, 201);
 
     globalThis.fetch = async () => {
@@ -1615,7 +1544,8 @@ test("overlapping recurring snapshots use the catalog publication key as an opti
         parseRunVersion: PARSE_RUN_VERSION + 1,
       },
     ] as const;
-    const responses = await Promise.all(requests.map((payload) => app.inject({
+    const reviewedRequests = await Promise.all(requests.map((payload) => reviewedPublicationPayload(app, payload)));
+    const responses = await Promise.all(reviewedRequests.map((payload) => app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
       payload,
@@ -1689,16 +1619,12 @@ test("Postgres recurring replacement persists a newly Verified GTIN for reuse by
 
   try {
     const firstProfile = await createConfirmedProfile(firstApp, firstOperatorScope);
-    const seeded = await firstApp.inject({
-      method: "POST",
-      url: `${firstOperatorScope}/catalog-publications`,
-      payload: {
-        mappingProfileId: firstProfile,
-        parseRunId: "parse-pg-recurring-seed",
-        parseRunVersion: 1,
-        presentations: [{ sourceProductIdentity: "pg-seed", categoryId: "cold-drinks-juices" }],
-      },
-    });
+    const seeded = await publishReviewed(firstApp, {
+      mappingProfileId: firstProfile,
+      parseRunId: "parse-pg-recurring-seed",
+      parseRunVersion: 1,
+      presentations: [{ sourceProductIdentity: "pg-seed", categoryId: "cold-drinks-juices" }],
+    }, firstOperatorScope);
     assert.equal(seeded.statusCode, 201, seeded.body);
 
     const enrichmentReviewId = await createAcceptedEnrichmentReview(
@@ -1708,16 +1634,12 @@ test("Postgres recurring replacement persists a newly Verified GTIN for reuse by
       2,
       firstOperatorScope,
     );
-    const recurring = await firstApp.inject({
-      method: "POST",
-      url: `${firstOperatorScope}/catalog-publications`,
-      payload: {
-        mappingProfileId: firstProfile,
-        parseRunId: "parse-pg-recurring-new",
-        parseRunVersion: 2,
-        enrichmentReviewId,
-      },
-    });
+    const recurring = await publishReviewed(firstApp, {
+      mappingProfileId: firstProfile,
+      parseRunId: "parse-pg-recurring-new",
+      parseRunVersion: 2,
+      enrichmentReviewId,
+    }, firstOperatorScope);
     assert.equal(recurring.statusCode, 201, recurring.body);
     const verified = recurring.json().rows.find(
       (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "pg-new",
@@ -1739,16 +1661,12 @@ test("Postgres recurring replacement persists a newly Verified GTIN for reuse by
       catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
     });
     const secondProfile = await createConfirmedProfile(secondApp, secondOperatorScope);
-    const reused = await secondApp.inject({
-      method: "POST",
-      url: `${secondOperatorScope}/catalog-publications`,
-      payload: {
-        mappingProfileId: secondProfile,
-        parseRunId: "parse-pg-reuse",
-        parseRunVersion: 1,
-        presentations: [],
-      },
-    });
+    const reused = await publishReviewed(secondApp, {
+      mappingProfileId: secondProfile,
+      parseRunId: "parse-pg-reuse",
+      parseRunVersion: 1,
+      presentations: [],
+    }, secondOperatorScope);
     assert.equal(reused.statusCode, 201, reused.body);
     assert.equal(reused.json().rows[0].status, "published");
     assert.equal(reused.json().rows[0].verificationState, "Verified");
@@ -1782,10 +1700,11 @@ test("Postgres-backed catalog survives a fresh app instance with stable identiti
     const payload = publicationPayload(mappingProfileId, {
       presentations: [{ sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" }],
     });
+    const reviewedPayload = await reviewedPublicationPayload(firstApp, payload);
     const first = await firstApp.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload,
+      payload: reviewedPayload,
     });
     assert.equal(first.statusCode, 201);
     const firstPublication = first.json();
@@ -1824,6 +1743,34 @@ test("Postgres-backed catalog survives a fresh app instance with stable identiti
     else if (!firstClosed) await firstApp.close();
   }
 });
+
+async function reviewedPublicationPayload(
+  app: ReturnType<typeof buildApp>,
+  payload: Readonly<Record<string, unknown>>,
+  operatorScope = OPERATOR_SCOPE,
+): Promise<Record<string, unknown>> {
+  const preview = await app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-publication-previews`,
+    payload,
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.match(preview.json().previewToken, /^[0-9a-f]{64}$/);
+  return { ...payload, previewToken: preview.json().previewToken };
+}
+
+async function publishReviewed(
+  app: ReturnType<typeof buildApp>,
+  payload: Readonly<Record<string, unknown>>,
+  operatorScope = OPERATOR_SCOPE,
+) {
+  const reviewedPayload = await reviewedPublicationPayload(app, payload, operatorScope);
+  return app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-publications`,
+    payload: reviewedPayload,
+  });
+}
 
 function publicationPayload(
   mappingProfileId: string,

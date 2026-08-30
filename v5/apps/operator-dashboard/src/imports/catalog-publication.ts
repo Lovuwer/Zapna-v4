@@ -32,6 +32,7 @@ export type CatalogPublicationPreviewRow = Readonly<{
 
 export type CatalogPublicationPreview = Readonly<{
   importId: string;
+  previewToken: string;
   mappingProfileId: string;
   parseRunId: string;
   parseRunVersion: number;
@@ -159,6 +160,7 @@ export function createCatalogPublicationClient(options: Readonly<{
           parseRunId: input.preview.parseRunId,
           parseRunVersion: input.preview.parseRunVersion,
           enrichmentReviewId: input.enrichmentReviewId,
+          previewToken: input.preview.previewToken,
           ...(input.preview.disappearance ? { disappearanceConfirmationToken: input.preview.disappearance.confirmationToken } : {}),
           ...(input.preview.disappearance?.massDisappearanceConfirmationToken ? { massDisappearanceConfirmationToken: input.preview.disappearance.massDisappearanceConfirmationToken } : {}),
         },
@@ -195,7 +197,7 @@ function scopePath(scope: Readonly<{ storeId: string; outletId: string }>, resou
 }
 
 function parsePreview(input: unknown): CatalogPublicationPreview | null {
-  if (!isRecord(input) || !hexHash(input.importId) || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.summary) || !Array.isArray(input.rows)) return null;
+  if (!isRecord(input) || !hexHash(input.importId) || !hexHash(input.previewToken) || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.summary) || !Array.isArray(input.rows)) return null;
   const summary = input.summary;
   const countKeys = ["createdListings", "priceMrpChanges", "stockChanges", "newlyUnavailable", "enrichmentExceptions", "validationFailures", "quarantinedConflicts", "anomalies"] as const;
   if (countKeys.some((key) => !nonNegativeInteger(summary[key]))) return null;
@@ -217,6 +219,7 @@ function parsePreview(input: unknown): CatalogPublicationPreview | null {
   }
   return {
     importId: input.importId,
+    previewToken: input.previewToken,
     mappingProfileId: input.mappingProfileId,
     parseRunId: input.parseRunId,
     parseRunVersion: input.parseRunVersion,

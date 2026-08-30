@@ -1,10 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CatalogPublicationPanel } from "./catalog-publication-panel";
 import type { CatalogPublicationPreview } from "./catalog-publication";
 
 const preview: CatalogPublicationPreview = {
   importId: "a".repeat(64),
+  previewToken: "b".repeat(64),
   mappingProfileId: "profile-1",
   parseRunId: "parse-1",
   parseRunVersion: 7,
@@ -28,6 +30,8 @@ const preview: CatalogPublicationPreview = {
     anomalies: [{ code: "catalog_import.extreme_price_change", message: "Large price change compared with the current listing." }],
   }],
 };
+
+afterEach(cleanup);
 
 describe("catalog publication review", () => {
   it("shows the batch diff, calls out only unusual changes, applies once, and offers a dedicated undo", () => {
@@ -59,8 +63,67 @@ describe("catalog publication review", () => {
   });
 
   it("keeps an ordinary batch simple when there are no anomalies", () => {
-    render(<CatalogPublicationPanel enabled state={{ preview: { ...preview, summary: { ...preview.summary, anomalies: 0 }, rows: [] } }} onPreview={() => {}} onApply={() => {}} onRollback={() => {}} />);
+    const ordinary = {
+      ...preview,
+      summary: { ...preview.summary, anomalies: 0 },
+      rows: [{
+        ...preview.rows[0]!,
+        after: { ...preview.rows[0]!.after!, sellingPricePaise: 3900, stockQuantity: 7, onlineStockQuantity: 7 },
+        changes: ["price_mrp", "stock"] as const,
+        anomalies: [],
+      }],
+    };
+    render(<CatalogPublicationPanel enabled state={{ preview: ordinary }} onPreview={() => {}} onApply={() => {}} onRollback={() => {}} />);
     expect(screen.getByText("No unusual commercial changes were detected.")).toBeTruthy();
+    expect(screen.getByText(/price ₹40 → ₹39/)).toBeTruthy();
+    expect(screen.getByText(/stock 8 → 7/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Apply import" })).toBeTruthy();
+  });
+
+  it("summarizes mass disappearance once instead of rendering every missing row", () => {
+    const missingRows = Array.from({ length: 25 }, (_, index) => ({
+      sourceRowNumber: null,
+      sourceProductIdentity: `MISSING-${index + 1}`,
+      kind: "newly_unavailable" as const,
+      before: { sellingPricePaise: 4000, mrpPaise: 4500, stockQuantity: 8, onlineStockQuantity: 8, available: true },
+      after: { sellingPricePaise: 4000, mrpPaise: 4500, stockQuantity: 8, onlineStockQuantity: 0, available: false },
+      changes: ["availability"] as const,
+      anomalies: [{ code: "catalog_import.mass_disappearance", message: "Most current listings would become unavailable." }],
+    }));
+    render(<CatalogPublicationPanel enabled state={{ preview: {
+      ...preview,
+      summary: { ...preview.summary, newlyUnavailable: 25, anomalies: 1 },
+      rows: missingRows,
+      disappearance: {
+        count: 25,
+        suspiciousMassDisappearance: true,
+        confirmationToken: "c".repeat(64),
+        massDisappearanceConfirmationToken: "d".repeat(64),
+      },
+    } }} onPreview={() => {}} onApply={() => {}} onRollback={() => {}} />);
+    expect(screen.getByRole("alert").textContent).toContain("25 current listings");
+    expect(screen.getByRole("alert").textContent).toContain("Product MISSING-1");
+    expect(screen.queryByText(/Product MISSING-25/)).toBeNull();
+    expect(screen.queryByText("Check these unusual changes")).toBeNull();
+  });
+
+  it("bounds unusual-change details for very large anomalous batches", () => {
+    const anomalyRows = Array.from({ length: 25 }, (_, index) => ({
+      ...preview.rows[0]!,
+      sourceRowNumber: index + 2,
+      sourceProductIdentity: `ANOMALY-${index + 1}`,
+      anomalies: [{
+        code: "catalog_import.extreme_price_change" as const,
+        message: `Anomaly ${index + 1}`,
+      }],
+    }));
+    render(<CatalogPublicationPanel enabled state={{ preview: {
+      ...preview,
+      summary: { ...preview.summary, anomalies: 25 },
+      rows: anomalyRows,
+    } }} onPreview={() => {}} onApply={() => {}} onRollback={() => {}} />);
+    expect(screen.getAllByText("Product ANOMALY-20").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Product ANOMALY-21")).toBeNull();
+    expect(screen.getByText("Showing 20 of 25 unusual changes.")).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { createCatalogPublicationClient } from "./catalog-publication";
 const HASH = "a".repeat(64);
 const CONFIRMATION = "b".repeat(64);
 const MASS_CONFIRMATION = "c".repeat(64);
+const PREVIEW_TOKEN = "d".repeat(64);
 
 describe("catalog publication client", () => {
   it("uses the server preview as the exact apply and rollback coordinate", async () => {
@@ -39,6 +40,7 @@ describe("catalog publication client", () => {
       parseRunId: "parse-1",
       parseRunVersion: 7,
       enrichmentReviewId: "review-1",
+      previewToken: PREVIEW_TOKEN,
       disappearanceConfirmationToken: CONFIRMATION,
       massDisappearanceConfirmationToken: MASS_CONFIRMATION,
     });
@@ -77,6 +79,7 @@ describe("catalog publication client", () => {
 function previewPayload() {
   return {
     importId: HASH,
+    previewToken: PREVIEW_TOKEN,
     mappingProfileId: "profile-1",
     parseRunId: "parse-1",
     parseRunVersion: 7,

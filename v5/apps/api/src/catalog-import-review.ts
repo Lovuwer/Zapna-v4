@@ -9,7 +9,9 @@ import type {
   CatalogVariantRecord,
   StoreListingSourceFacts,
 } from "./catalog-state.js";
+import { catalogPreviewBindingToken } from "./catalog-preview-proof.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import { categoryPlacement } from "./phase1-taxonomy.js";
 import {
   bindCurrentSourceColumns,
   hasStrongCommerceTypeDrift,
@@ -111,6 +113,13 @@ type LoadedRows =
   | Readonly<{ ok: true; rows: readonly PreparedRow[] }>
   | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
 
+type PreviewPresentation = Readonly<{
+  categoryId: string;
+  displayName: string | null;
+  productName: string | null;
+  variantLabel: string | null;
+}>;
+
 export function registerCatalogImportReviewRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
@@ -142,7 +151,7 @@ export function registerCatalogImportReviewRoutes(
         });
       }
 
-      let presentationIdentities: ReadonlySet<string>;
+      let presentations: ReadonlyMap<string, PreviewPresentation>;
       if (parsed.enrichmentReviewId) {
         const review = getEnrichmentReview({
           enrichmentReviewId: parsed.enrichmentReviewId,
@@ -165,11 +174,19 @@ export function registerCatalogImportReviewRoutes(
             title: "The accepted catalog review belongs to a different staged import.",
           });
         }
-        presentationIdentities = new Set(review.presentations.map((item) => item.sourceProductIdentity));
+        presentations = new Map(review.presentations.map((item) => [item.sourceProductIdentity, {
+          categoryId: item.categoryId,
+          displayName: item.displayName,
+          productName: item.productFamily.displayName,
+          variantLabel: item.productFamily.variantLabel,
+        }]));
       } else {
-        presentationIdentities = new Set(
-          (parsed.presentations ?? []).map((item) => item.sourceProductIdentity),
-        );
+        presentations = new Map((parsed.presentations ?? []).map((item) => [item.sourceProductIdentity, {
+          categoryId: item.categoryId,
+          displayName: null,
+          productName: null,
+          variantLabel: null,
+        }]));
       }
 
       const backend = readDecoratedBackend(app);
@@ -238,6 +255,7 @@ export function registerCatalogImportReviewRoutes(
       let validationFailures = 0;
       let quarantinedConflicts = 0;
       let anomalyCount = 0;
+      const pendingCanonicalVariants = new Map<string, CanonicalVariantRecord>();
 
       for (const row of loaded.rows) {
         const existing = row.sourceProductIdentity
@@ -272,7 +290,10 @@ export function registerCatalogImportReviewRoutes(
             stockChanges += 1;
             changes.push("stock");
           }
-          if (before && before.available !== after.available) changes.push("availability");
+          if (before && before.available !== after.available) {
+            changes.push("availability");
+            if (before.available && !after.available) newlyUnavailable += 1;
+          }
           if (changes.length > 0 || rowAnomalies.length > 0) {
             rows.push({
               sourceRowNumber: row.sourceRowNumber,
@@ -288,7 +309,7 @@ export function registerCatalogImportReviewRoutes(
         }
 
         const gtin = row.barcode ? normalizeTrustworthyGtin(row.barcode) : undefined;
-        const canonical = gtin ? canonicalVariants.get(gtin) : undefined;
+        const canonical = gtin ? canonicalVariants.get(gtin) ?? pendingCanonicalVariants.get(gtin) : undefined;
         if (
           canonical?.verificationState === "Quarantined" ||
           (canonical?.verificationState === "Verified" && materialCanonicalConflict(row, canonical))
@@ -306,7 +327,8 @@ export function registerCatalogImportReviewRoutes(
           continue;
         }
 
-        const hasTrustedPresentation = row.sourceProductIdentity !== null && presentationIdentities.has(row.sourceProductIdentity);
+        const presentation = row.sourceProductIdentity === null ? undefined : presentations.get(row.sourceProductIdentity);
+        const hasTrustedPresentation = presentation !== undefined;
         if (canonical?.verificationState === "Verified" || hasTrustedPresentation) {
           createdListings += 1;
           rows.push({
@@ -318,6 +340,10 @@ export function registerCatalogImportReviewRoutes(
             changes: ["price_mrp", "stock", ...(after.available ? ["availability" as const] : [])],
             anomalies: rowAnomalies,
           });
+          if (gtin && canonical === undefined && presentation && presentation.displayName !== null) {
+            const pending = previewCanonicalVariant(gtin, row, presentation);
+            if (pending) pendingCanonicalVariants.set(gtin, pending);
+          }
         } else {
           enrichmentExceptions += 1;
           rows.push({
@@ -336,7 +362,7 @@ export function registerCatalogImportReviewRoutes(
         ? disappearancePlan(existingScope.publicationKey, parsed, loaded.rows, existingListings)
         : null;
       if (disappearance) {
-        newlyUnavailable = disappearance.items.length;
+        newlyUnavailable += disappearance.items.length;
         for (const item of disappearance.items) {
           const before = listingFacts(item.listing.source!);
           rows.push({
@@ -368,8 +394,15 @@ export function registerCatalogImportReviewRoutes(
         return (left.sourceProductIdentity ?? "").localeCompare(right.sourceProductIdentity ?? "");
       });
 
+      const importId = exactPublicationKey(parsed);
       return reply.send({
-        importId: exactPublicationKey(parsed),
+        importId,
+        previewToken: catalogPreviewBindingToken({
+          importId,
+          baselinePublicationKey: existingScope?.publicationKey ?? null,
+          relevantGtins: [...gtins],
+          canonicalVariants,
+        }),
         mappingProfileId: parsed.mappingProfileId,
         parseRunId: parsed.parseRunId,
         parseRunVersion: parsed.parseRunVersion,
@@ -513,12 +546,11 @@ async function loadRows(
   if (summary.data.stagedRowCount !== undefined && summary.data.stagedRowCount !== staged.length) return incompatibleContract();
   if (staged.length === 0) return { ok: true, rows: [] };
 
-  const first = staged[0]!;
-  if (staged.some((row) => row.sourceSheetName !== first.sourceSheetName || !sameSourceColumns(row.sourceColumns, first.sourceColumns))) {
-    return incompatibleContract();
-  }
-  if (first.sourceSheetName !== profile.sourceShape.sheetName) return mappingDrift();
-  if (inferredSourceHeaderRowNumber(staged) !== profile.sourceShape.headerRowNumber) return mappingDrift();
+  const selected = staged.filter((row) => row.sourceSheetName === profile.sourceShape.sheetName);
+  if (selected.length === 0) return mappingDrift();
+  const first = selected[0]!;
+  if (selected.some((row) => !sameSourceColumns(row.sourceColumns, first.sourceColumns))) return mappingDrift();
+  if (inferredSourceHeaderRowNumber(selected) !== profile.sourceShape.headerRowNumber) return mappingDrift();
 
   const relevantHeaders = [...new Set([
     profile.sourceProductIdentity.sourceHeader,
@@ -529,7 +561,7 @@ async function loadRows(
   const binding = bindCurrentSourceColumns(profile.sourceShape.headers, relevantHeaders, first.sourceColumns);
   if (!binding.ok) return mappingDrift();
 
-  const boundRows = staged.map((row) => ({
+  const boundRows = selected.map((row) => ({
     sourceRowNumber: row.rowNumber,
     values: profile.sourceShape.headers.map((_, index) => {
       const currentIndex = binding.profileColumnIndexes[index] ?? -1;
@@ -538,14 +570,11 @@ async function loadRows(
     rawValues: profile.sourceShape.headers.map((_, index) => {
       const currentIndex = binding.profileColumnIndexes[index] ?? -1;
       if (currentIndex < 0) return "";
-      return row.rawValues?.[`column:${currentIndex + 1}`] ?? row.normalizedValues[`column:${currentIndex + 1}`] ?? "";
+      return row.rawValues![`column:${currentIndex + 1}`] ?? "";
     }),
     issueCodes: row.issueCodes,
   }));
-  if (
-    !sameSourceColumns(profile.sourceShape.headers, first.sourceColumns) &&
-    (hasStrongCommerceTypeDrift(profile, boundRows) || hasStrongIdentityDrift(profile, boundRows))
-  ) return mappingDrift();
+  if (hasStrongCommerceTypeDrift(profile, boundRows) || hasStrongIdentityDrift(profile, boundRows)) return mappingDrift();
 
   const columns = columnIndexes(profile);
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
@@ -683,10 +712,14 @@ function parsePreviewRequest(input: PreviewRequest): ParsedPreviewRequest | null
   if (hasReview && hasPresentations) return null;
   let presentations: Array<{ sourceProductIdentity: string; categoryId: string }> | null = null;
   if (hasPresentations) {
+    if (input.presentations!.length > MAX_ROWS) return null;
     presentations = [];
     const seen = new Set<string>();
     for (const item of input.presentations as unknown[]) {
-      if (!isRecord(item) || typeof item.sourceProductIdentity !== "string" || !item.sourceProductIdentity.trim() || typeof item.categoryId !== "string" || !item.categoryId.trim()) return null;
+      if (!isRecord(item)) return null;
+      if (Object.keys(item).some((key) => key !== "sourceProductIdentity" && key !== "categoryId")) return null;
+      if (typeof item.sourceProductIdentity !== "string" || !item.sourceProductIdentity.trim()) return null;
+      if (typeof item.categoryId !== "string" || !categoryPlacement(item.categoryId.trim())) return null;
       const sourceProductIdentity = item.sourceProductIdentity.trim();
       if (seen.has(sourceProductIdentity)) return null;
       seen.add(sourceProductIdentity);
@@ -720,8 +753,13 @@ function exactPublicationKey(input: ParsedPreviewRequest): string {
       parseRunVersion: input.parseRunVersion,
     })).digest("hex");
   }
-  const presentations = [...input.presentations].sort((left, right) =>
-    left.sourceProductIdentity.localeCompare(right.sourceProductIdentity) || left.categoryId.localeCompare(right.categoryId));
+  const presentations = [...input.presentations].sort((left, right) => {
+    if (left.sourceProductIdentity < right.sourceProductIdentity) return -1;
+    if (left.sourceProductIdentity > right.sourceProductIdentity) return 1;
+    if (left.categoryId < right.categoryId) return -1;
+    if (left.categoryId > right.categoryId) return 1;
+    return 0;
+  });
   return createHash("sha256").update(JSON.stringify({
     version: "v5-t05",
     mappingProfileId: input.mappingProfileId,
@@ -844,6 +882,33 @@ function disappearancePlan(
 }
 
 type PackSemantic = Readonly<{ dimension: "mass" | "volume"; baseQuantity: number }>;
+
+function previewCanonicalVariant(
+  gtin: string,
+  row: PreparedRow,
+  presentation: PreviewPresentation,
+): CanonicalVariantRecord | null {
+  const placement = categoryPlacement(presentation.categoryId);
+  const productName = presentation.productName ?? presentation.displayName ?? row.sourceName;
+  const variantLabel = presentation.variantLabel ?? presentation.displayName ?? row.sourceName;
+  if (!placement || !productName || !variantLabel) return null;
+  return {
+    canonicalVariantId: `preview:${gtin}`,
+    gtin,
+    verificationState: "Verified",
+    product: {
+      id: `preview:${gtin}`,
+      name: productName,
+      images: [],
+      categoryId: placement.rootCategoryId,
+      ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
+    },
+    variant: {
+      label: variantLabel,
+      unitLabel: variantLabel,
+    },
+  };
+}
 
 function materialCanonicalConflict(row: PreparedRow, canonicalVariant: CanonicalVariantRecord): boolean {
   const sourcePack = row.sourceName ? packSemantic(row.sourceName) : null;
@@ -1031,7 +1096,9 @@ function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {
     typeof row.rowHash === "string" && row.rowHash.length > 0 &&
     isRecord(row.normalizedValues) &&
     Object.entries(row.normalizedValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
-    (row.rawValues === undefined || (isRecord(row.rawValues) && Object.entries(row.rawValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string"))) &&
+    isRecord(row.rawValues) &&
+    Object.entries(row.rawValues).every(([key, value]) => /^column:[1-9][0-9]*$/.test(key) && typeof value === "string") &&
+    Object.keys(row.normalizedValues).every((key) => typeof row.rawValues?.[key] === "string") &&
     Array.isArray(row.issueCodes) && row.issueCodes.every((code) => typeof code === "string" && code.trim().length > 0);
 }
 
