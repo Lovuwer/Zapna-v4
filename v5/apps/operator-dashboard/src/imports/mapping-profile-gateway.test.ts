@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { handleMappingProfileGateway } from "./mapping-profile-gateway";
+import { createCatalogState } from "@zapna/v5-api";
+import { createMappingProfileGateway } from "./mapping-profile-gateway";
+
+const handleMappingProfileGateway = createMappingProfileGateway(createCatalogState());
 
 function mappingRequest(storeId: string, outletId: string, authenticated = false): Request {
   return new Request(

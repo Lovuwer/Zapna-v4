@@ -1,6 +1,8 @@
 import {
   buildApp,
+  createCatalogState,
   createPostgresCatalogState,
+  type CatalogState,
   type MappingProfileAuthorizationInput,
   type MappingProfileAuthorizationResult,
   type SourceSkuPreviewBackend,
@@ -83,46 +85,52 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
   },
 };
 
-const mappingApp = buildApp({
-  authorizeMappingProfile,
-  sourceSkuPreviewBackend,
-  catalogState: createPostgresCatalogState(),
-});
-const mappingAppReady = mappingApp.ready();
-
-export async function handleMappingProfileGateway(request: Request): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "POST") {
-    return new Response(null, { status: 405 });
-  }
-
-  await mappingAppReady;
-  const url = new URL(request.url);
-  const headers: Record<string, string> = {};
-  for (const name of [
-    "authorization",
-    "cookie",
-    "content-type",
-    "x-device-binding-proof",
-    "x-zapna-client-surface",
-  ]) {
-    const value = request.headers.get(name);
-    if (value) headers[name] = value;
-  }
-
-  const injected = await mappingApp.inject({
-    method: request.method,
-    url: `${url.pathname}${url.search}`,
-    headers,
-    ...(request.method === "POST" ? { payload: await request.text() } : {}),
+export function createMappingProfileGateway(
+  catalogState: CatalogState = createPostgresCatalogState(),
+): (request: Request) => Promise<Response> {
+  const mappingApp = buildApp({
+    authorizeMappingProfile,
+    sourceSkuPreviewBackend,
+    catalogState,
   });
+  const mappingAppReady = mappingApp.ready();
 
-  return new Response(injected.body, {
-    status: injected.statusCode,
-    headers: {
-      "content-type": injected.headers["content-type"] ?? "application/json; charset=utf-8",
-    },
-  });
+  return async (request: Request): Promise<Response> => {
+    if (request.method !== "GET" && request.method !== "POST") {
+      return new Response(null, { status: 405 });
+    }
+
+    await mappingAppReady;
+    const url = new URL(request.url);
+    const headers: Record<string, string> = {};
+    for (const name of [
+      "authorization",
+      "cookie",
+      "content-type",
+      "x-device-binding-proof",
+      "x-zapna-client-surface",
+    ]) {
+      const value = request.headers.get(name);
+      if (value) headers[name] = value;
+    }
+
+    const injected = await mappingApp.inject({
+      method: request.method,
+      url: `${url.pathname}${url.search}`,
+      headers,
+      ...(request.method === "POST" ? { payload: await request.text() } : {}),
+    });
+
+    return new Response(injected.body, {
+      status: injected.statusCode,
+      headers: {
+        "content-type": injected.headers["content-type"] ?? "application/json; charset=utf-8",
+      },
+    });
+  };
 }
+
+export const handleMappingProfileGateway = createMappingProfileGateway();
 
 async function authorizeMappingProfile(
   input: MappingProfileAuthorizationInput,
