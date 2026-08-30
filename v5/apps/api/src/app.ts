@@ -73,7 +73,15 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     ["mapping.suggestion.review"],
   ],
   [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publication-previews",
+    ["catalog.import.validate"],
+  ],
+  [
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications",
+    ["catalog.import.apply"],
+  ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications/:importId/rollback",
     ["catalog.import.apply"],
   ],
 ]);

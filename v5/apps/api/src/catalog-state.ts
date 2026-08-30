@@ -165,6 +165,19 @@ export type CatalogMappingProfileRecord = Readonly<{
   profile: unknown;
 }>;
 
+export type CatalogImportRollbackResult = Readonly<{
+  state: "rolled_back" | "already_rolled_back" | "not_found" | "conflict";
+  importId: string;
+  record: CatalogScopeRecord | null;
+}>;
+
+export class CatalogImportReplayConflictError extends Error {
+  constructor() {
+    super("This exact catalog import was already applied and is no longer the current store catalog.");
+    this.name = "CatalogImportReplayConflictError";
+  }
+}
+
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
   readMappingProfile(mappingProfileId: string): Promise<CatalogMappingProfileRecord | null>;
@@ -183,15 +196,35 @@ export type CatalogState = Readonly<{
     record: CatalogScopeRecord,
     canonicalDecisions?: readonly CanonicalCatalogDecision[],
   ): Promise<Readonly<{ replaced: boolean; record: CatalogScopeRecord }>>;
+  rollbackImport?(
+    storeId: string,
+    outletId: string,
+    importId: string,
+  ): Promise<CatalogImportRollbackResult>;
   close(): Promise<void>;
+}>;
+
+type CatalogImportHistoryRecord = Readonly<{
+  importId: string;
+  before: CatalogScopeRecord | null;
+  after: CatalogScopeRecord;
+  state: "applied" | "rolled_back";
 }>;
 
 function cloneRecord(record: CatalogScopeRecord): CatalogScopeRecord {
   return structuredClone(record);
 }
 
+function cloneNullableRecord(record: CatalogScopeRecord | null): CatalogScopeRecord | null {
+  return record ? cloneRecord(record) : null;
+}
+
 function scopeKey(storeId: string, outletId: string): string {
   return `${storeId.length}:${storeId}${outletId.length}:${outletId}`;
+}
+
+function historyKey(storeId: string, outletId: string, importId: string): string {
+  return `${scopeKey(storeId, outletId)}${importId.length}:${importId}`;
 }
 
 function orderedCanonicalDecisions(
@@ -212,6 +245,7 @@ function orderedCanonicalDecisions(
 
 export function createCatalogState(): CatalogState {
   const scopes = new Map<string, CatalogScopeRecord>();
+  const importHistory = new Map<string, CatalogImportHistoryRecord>();
   const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
   const canonicalProvenance = new Map<string, Readonly<{
@@ -311,11 +345,19 @@ export function createCatalogState(): CatalogState {
       const key = scopeKey(storeId, outletId);
       const existing = scopes.get(key);
       if (existing) return { created: false, record: cloneRecord(existing) };
+      const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
+      if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
 
       const stored = cloneRecord(record);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       commitCanonicalState(next);
       scopes.set(key, stored);
+      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+        importId: record.publicationKey,
+        before: null,
+        after: cloneRecord(stored),
+        state: "applied",
+      });
       return { created: true, record: cloneRecord(stored) };
     },
     async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
@@ -325,11 +367,45 @@ export function createCatalogState(): CatalogState {
       if (current.publicationKey !== expectedPublicationKey) {
         return { replaced: false, record: cloneRecord(current) };
       }
+      const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
+      if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
+      const before = cloneRecord(current);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       const stored = cloneRecord(record);
       commitCanonicalState(next);
       scopes.set(key, stored);
+      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+        importId: record.publicationKey,
+        before,
+        after: cloneRecord(stored),
+        state: "applied",
+      });
       return { replaced: true, record: cloneRecord(stored) };
+    },
+    async rollbackImport(storeId, outletId, importId) {
+      const historyId = historyKey(storeId, outletId, importId);
+      const history = importHistory.get(historyId);
+      if (!history) return { state: "not_found", importId, record: null };
+      if (history.state === "rolled_back") {
+        return {
+          state: "already_rolled_back",
+          importId,
+          record: cloneNullableRecord(history.before),
+        };
+      }
+      const key = scopeKey(storeId, outletId);
+      const current = scopes.get(key);
+      if (!current || current.publicationKey !== history.after.publicationKey) {
+        return { state: "conflict", importId, record: current ? cloneRecord(current) : null };
+      }
+      if (history.before) scopes.set(key, cloneRecord(history.before));
+      else scopes.delete(key);
+      importHistory.set(historyId, { ...history, state: "rolled_back" });
+      return {
+        state: "rolled_back",
+        importId,
+        record: cloneNullableRecord(history.before),
+      };
     },
     async close() {},
   };
@@ -362,6 +438,13 @@ type CanonicalVariantRow = Readonly<{
   public_variant_json: CanonicalVariantRecord["variant"];
 }>;
 
+type CatalogImportHistoryRow = Readonly<{
+  import_id: string;
+  state: "applied" | "rolled_back";
+  before_scope_json: CatalogScopeRecord | null;
+  after_scope_json: CatalogScopeRecord;
+}>;
+
 function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
   return {
     canonicalVariantId: row.canonical_variant_id,
@@ -370,6 +453,10 @@ function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantReco
     product: row.public_product_json,
     variant: row.public_variant_json,
   };
+}
+
+function jsonValue(value: unknown): any {
+  return JSON.parse(JSON.stringify(value));
 }
 
 export function createPostgresCatalogState(
@@ -481,6 +568,19 @@ export function createPostgresCatalogState(
           FOREIGN KEY (store_id, outlet_id, product_id)
             REFERENCES zapna_v5_catalog_products (store_id, outlet_id, product_id)
             ON DELETE RESTRICT
+        )
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_catalog_import_history (
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          import_id text NOT NULL,
+          state text NOT NULL CHECK (state IN ('applied', 'rolled_back')),
+          before_scope_json jsonb,
+          after_scope_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          rolled_back_at timestamptz,
+          PRIMARY KEY (store_id, outlet_id, import_id)
         )
       `;
     });
@@ -736,6 +836,31 @@ export function createPostgresCatalogState(
           }
         }
 
+        const historyRows = await tx<Readonly<{ import_id: string }>[]>`
+          INSERT INTO zapna_v5_catalog_import_history (
+            store_id,
+            outlet_id,
+            import_id,
+            state,
+            before_scope_json,
+            after_scope_json
+          ) VALUES (
+            ${storeId},
+            ${outletId},
+            ${record.publicationKey},
+            'applied',
+            NULL,
+            ${tx.json(jsonValue(record))}
+          )
+          ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
+            state = 'applied',
+            before_scope_json = EXCLUDED.before_scope_json,
+            after_scope_json = EXCLUDED.after_scope_json
+          WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
+          RETURNING import_id
+        `;
+        if (historyRows.length === 0) throw new CatalogImportReplayConflictError();
+
         return true;
       });
 
@@ -749,6 +874,12 @@ export function createPostgresCatalogState(
     },
     async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
       const db = await ensureSchema();
+      const before = await readScopeWith(db, storeId, outletId);
+      if (!before) throw new Error("catalog scope does not exist");
+      if (before.publicationKey !== expectedPublicationKey) {
+        return { replaced: false, record: cloneRecord(before) };
+      }
+
       const replaced = await db.begin(async (tx) => {
         const updated = await tx<Readonly<{ publication_key: string }>[]>`
           UPDATE zapna_v5_catalog_publications
@@ -888,6 +1019,32 @@ export function createPostgresCatalogState(
             `;
           }
         }
+
+        const historyRows = await tx<Readonly<{ import_id: string }>[]>`
+          INSERT INTO zapna_v5_catalog_import_history (
+            store_id,
+            outlet_id,
+            import_id,
+            state,
+            before_scope_json,
+            after_scope_json
+          ) VALUES (
+            ${storeId},
+            ${outletId},
+            ${record.publicationKey},
+            'applied',
+            ${tx.json(jsonValue(before))},
+            ${tx.json(jsonValue(record))}
+          )
+          ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
+            state = 'applied',
+            before_scope_json = EXCLUDED.before_scope_json,
+            after_scope_json = EXCLUDED.after_scope_json
+          WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
+          RETURNING import_id
+        `;
+        if (historyRows.length === 0) throw new CatalogImportReplayConflictError();
+
         return true;
       });
       if (replaced) return { replaced: true, record: cloneRecord(record) };
@@ -895,6 +1052,117 @@ export function createPostgresCatalogState(
       const current = await readScopeWith(db, storeId, outletId);
       if (!current) throw new Error("catalog scope does not exist");
       return { replaced: false, record: cloneRecord(current) };
+    },
+    async rollbackImport(storeId, outletId, importId) {
+      const db = await ensureSchema();
+      return db.begin(async (tx) => {
+        const histories = await tx<CatalogImportHistoryRow[]>`
+          SELECT import_id, state, before_scope_json, after_scope_json
+          FROM zapna_v5_catalog_import_history
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND import_id = ${importId}
+          FOR UPDATE
+        `;
+        const history = histories[0];
+        if (!history) return { state: "not_found" as const, importId, record: null };
+        if (history.state === "rolled_back") {
+          return {
+            state: "already_rolled_back" as const,
+            importId,
+            record: cloneNullableRecord(history.before_scope_json),
+          };
+        }
+
+        const currentRows = await tx<Readonly<{ publication_key: string }>[]>`
+          SELECT publication_key
+          FROM zapna_v5_catalog_publications
+          WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+          FOR UPDATE
+        `;
+        const current = currentRows[0];
+        if (!current || current.publication_key !== history.after_scope_json.publicationKey) {
+          return { state: "conflict" as const, importId, record: null };
+        }
+
+        await tx`
+          DELETE FROM zapna_v5_store_listings
+          WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+        `;
+        await tx`
+          DELETE FROM zapna_v5_catalog_products
+          WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+        `;
+
+        const before = history.before_scope_json;
+        if (!before) {
+          await tx`
+            DELETE FROM zapna_v5_catalog_publications
+            WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+          `;
+        } else {
+          await tx`
+            UPDATE zapna_v5_catalog_publications
+            SET publication_key = ${before.publicationKey},
+                result_json = ${tx.json(before.result)}
+            WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+          `;
+          for (const [productIndex, product] of before.products.entries()) {
+            const { variants, ...presentation } = product;
+            await tx`
+              INSERT INTO zapna_v5_catalog_products (
+                store_id,
+                outlet_id,
+                product_id,
+                sort_index,
+                presentation_json
+              ) VALUES (
+                ${storeId},
+                ${outletId},
+                ${product.id},
+                ${productIndex},
+                ${tx.json(presentation)}
+              )
+            `;
+            for (const [listingIndex, listing] of variants.entries()) {
+              if (!listing.source) throw new Error("rollback snapshot lost Store Listing source facts");
+              await tx`
+                INSERT INTO zapna_v5_store_listings (
+                  store_id,
+                  outlet_id,
+                  listing_id,
+                  product_id,
+                  sort_index,
+                  source_product_identity,
+                  listing_json
+                ) VALUES (
+                  ${storeId},
+                  ${outletId},
+                  ${listing.id},
+                  ${product.id},
+                  ${listingIndex},
+                  ${listing.source.sourceProductIdentity},
+                  ${tx.json({ ...listing })}
+                )
+              `;
+            }
+          }
+        }
+
+        await tx`
+          UPDATE zapna_v5_catalog_import_history
+          SET state = 'rolled_back', rolled_back_at = COALESCE(rolled_back_at, now())
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND import_id = ${importId}
+        `;
+
+        return {
+          state: "rolled_back" as const,
+          importId,
+          record: cloneNullableRecord(before),
+        };
+      });
     },
     async close() {
       if (!sql) return;

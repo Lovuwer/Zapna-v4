@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { CatalogState } from "./catalog-state.js";
 import { registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
+import { registerCatalogImportReviewRoutes } from "./catalog-import-review.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
 import { sourceHeaderIdentity } from "./source-column-shape.js";
@@ -409,6 +410,7 @@ export function registerMappingProfileRoutes(
   registerSourceSkuPreviewRoutes(app, getProfile);
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
+  registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }
 
 function isConfirmedMappingProfile(value: unknown): value is ConfirmedMappingProfile {

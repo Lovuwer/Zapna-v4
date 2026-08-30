@@ -124,15 +124,11 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     assert.deepEqual(accepted.json().accepted, { names: 3, categories: 4, families: 4, publishableProducts: 3 });
     assert.deepEqual(accepted.json().attention, { names: 1, categories: 1, families: 0 });
 
-    const publication = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        enrichmentReviewId: accepted.json().enrichmentReviewId,
-      },
+    const publication = await applyReviewedPublication(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      enrichmentReviewId: accepted.json().enrichmentReviewId,
     });
     assert.equal(publication.statusCode, 201);
     assert.deepEqual(publication.json().summary, { total: 4, published: 3, unpublished: 1 });
@@ -481,15 +477,11 @@ test("operator attention review resolves uncertain names and source categories b
     assert.deepEqual(accepted.json().accepted, { names: 4, categories: 4, families: 4, publishableProducts: 4 });
     assert.deepEqual(accepted.json().attention, { names: 0, categories: 0, families: 0 });
 
-    const publication = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        enrichmentReviewId: accepted.json().enrichmentReviewId,
-      },
+    const publication = await applyReviewedPublication(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      enrichmentReviewId: accepted.json().enrichmentReviewId,
     });
     assert.equal(publication.statusCode, 201);
     assert.deepEqual(publication.json().summary, { total: 4, published: 4, unpublished: 0 });
@@ -800,15 +792,11 @@ test("golden 17 bulk-accepts an obvious pack family and publishes distinct sella
     assert.equal(accepted.statusCode, 201);
     assert.equal(accepted.json().accepted.families, 2);
 
-    const publication = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        enrichmentReviewId: accepted.json().enrichmentReviewId,
-      },
+    const publication = await applyReviewedPublication(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      enrichmentReviewId: accepted.json().enrichmentReviewId,
     });
     assert.equal(publication.statusCode, 201);
     assert.deepEqual(publication.json().summary, { total: 4, published: 4, unpublished: 0 });
@@ -1373,15 +1361,11 @@ test("golden 43 bulk-groups obvious size and count families while keeping ambigu
     assert.equal(accepted.statusCode, 201, accepted.body);
     assert.equal(accepted.json().accepted.publishableProducts, 9);
 
-    const publication = await app.inject({
-      method: "POST",
-      url: `${OPERATOR_SCOPE}/catalog-publications`,
-      payload: {
-        mappingProfileId,
-        parseRunId: PARSE_RUN_ID,
-        parseRunVersion: PARSE_RUN_VERSION,
-        enrichmentReviewId: accepted.json().enrichmentReviewId,
-      },
+    const publication = await applyReviewedPublication(app, {
+      mappingProfileId,
+      parseRunId: PARSE_RUN_ID,
+      parseRunVersion: PARSE_RUN_VERSION,
+      enrichmentReviewId: accepted.json().enrichmentReviewId,
     });
     assert.equal(publication.statusCode, 201, publication.body);
     assert.deepEqual(publication.json().summary, { total: 9, published: 9, unpublished: 0 });
@@ -1401,6 +1385,23 @@ test("golden 43 bulk-groups obvious size and count families while keeping ambigu
     await app.close();
   }
 });
+
+async function applyReviewedPublication(
+  app: ReturnType<typeof buildApp>,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const preview = await app.inject({
+    method: "POST",
+    url: `${OPERATOR_SCOPE}/catalog-publication-previews`,
+    payload,
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  return app.inject({
+    method: "POST",
+    url: `${OPERATOR_SCOPE}/catalog-publications`,
+    payload: { ...payload, previewToken: preview.json().previewToken },
+  });
+}
 
 function stagedBackend(
   rows: readonly (readonly string[])[] = ROWS,

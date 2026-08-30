@@ -111,16 +111,16 @@ test("golden 35 uses a semantically matching local OFF candidate without changin
       assert.equal(accepted.statusCode, 201, accepted.body);
       assert.equal(accepted.json().accepted.publishableProducts, 1);
 
-      const publication = await app.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications",
-        payload: {
+      const publication = await publishReviewed(
+        app,
+        "/api/v1/stores/store-1/outlets/outlet-1/operator",
+        {
           mappingProfileId,
           parseRunId: "parse-off-match",
           parseRunVersion: 1,
           enrichmentReviewId: accepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(publication.statusCode, 201, publication.body);
       assert.equal(publication.json().rows[0].verificationState, "Verified");
 
@@ -203,16 +203,16 @@ test("golden 36 surfaces a semantic OFF conflict and falls back to trusted store
       assert.equal(accepted.statusCode, 201, accepted.body);
       assert.equal(accepted.json().accepted.publishableProducts, 1);
 
-      const publication = await app.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications",
-        payload: {
+      const publication = await publishReviewed(
+        app,
+        "/api/v1/stores/store-1/outlets/outlet-1/operator",
+        {
           mappingProfileId,
           parseRunId: "parse-off-conflict",
           parseRunVersion: 1,
           enrichmentReviewId: accepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(publication.statusCode, 201, publication.body);
 
       const browse = await app.inject({
@@ -274,16 +274,16 @@ test("Verified Zapna GTIN identity wins before OFF lookup and a conflicting late
       payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(firstAccepted.statusCode, 201, firstAccepted.body);
-    const firstPublication = await firstApp.inject({
-      method: "POST",
-      url: `${firstScope}/catalog-publications`,
-      payload: {
+    const firstPublication = await publishReviewed(
+      firstApp,
+      firstScope,
+      {
         mappingProfileId: firstProfile,
         parseRunId: "parse-first",
         parseRunVersion: 1,
         enrichmentReviewId: firstAccepted.json().enrichmentReviewId,
       },
-    });
+    );
     assert.equal(firstPublication.statusCode, 201, firstPublication.body);
     assert.equal(firstPublication.json().rows[0].verificationState, "Verified");
 
@@ -330,16 +330,16 @@ test("Verified Zapna GTIN identity wins before OFF lookup and a conflicting late
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(secondAccepted.statusCode, 201, secondAccepted.body);
-      const secondPublication = await secondApp.inject({
-        method: "POST",
-        url: `${secondScope}/catalog-publications`,
-        payload: {
+      const secondPublication = await publishReviewed(
+        secondApp,
+        secondScope,
+        {
           mappingProfileId: secondProfile,
           parseRunId: "parse-second",
           parseRunVersion: 1,
           enrichmentReviewId: secondAccepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(secondPublication.statusCode, 201, secondPublication.body);
       assert.equal(secondPublication.json().rows[0].status, "unpublished");
       assert.equal(secondPublication.json().rows[0].verificationState, "Quarantined");
@@ -407,16 +407,16 @@ test("OFF near-identity evidence cannot turn Colgate Total into MaxFresh", async
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(accepted.statusCode, 201, accepted.body);
-      const publication = await app.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications",
-        payload: {
+      const publication = await publishReviewed(
+        app,
+        "/api/v1/stores/store-1/outlets/outlet-1/operator",
+        {
           mappingProfileId,
           parseRunId: "parse-off-near-identity",
           parseRunVersion: 1,
           enrichmentReviewId: accepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(publication.statusCode, 201, publication.body);
 
       const browse = await app.inject({
@@ -518,16 +518,16 @@ test("OFF pack evidence must agree with explicit mapped pack size and unit", asy
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(accepted.statusCode, 201, accepted.body);
-      const publication = await app.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications",
-        payload: {
+      const publication = await publishReviewed(
+        app,
+        "/api/v1/stores/store-1/outlets/outlet-1/operator",
+        {
           mappingProfileId,
           parseRunId: "parse-off-explicit-pack",
           parseRunVersion: 1,
           enrichmentReviewId: accepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(publication.statusCode, 201, publication.body);
 
       const browse = await app.inject({
@@ -600,16 +600,16 @@ test("OFF cannot erase trusted product-defining source detail", async () => {
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(accepted.statusCode, 201, accepted.body);
-      const publication = await app.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications",
-        payload: {
+      const publication = await publishReviewed(
+        app,
+        "/api/v1/stores/store-1/outlets/outlet-1/operator",
+        {
           mappingProfileId,
           parseRunId: "parse-off-source-detail",
           parseRunVersion: 1,
           enrichmentReviewId: accepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(publication.statusCode, 201, publication.body);
 
       const browse = await app.inject({
@@ -733,16 +733,16 @@ test("validated OFF images fill an image-less Verified family but never replace 
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(firstAccepted.statusCode, 201, firstAccepted.body);
-      const firstPublication = await firstApp.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-a/outlets/outlet-a/operator/catalog-publications",
-        payload: {
+      const firstPublication = await publishReviewed(
+        firstApp,
+        "/api/v1/stores/store-a/outlets/outlet-a/operator",
+        {
           mappingProfileId: firstProfile,
           parseRunId: "parse-image-a",
           parseRunVersion: 1,
           enrichmentReviewId: firstAccepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(firstPublication.statusCode, 201, firstPublication.body);
       assert.equal(firstPublication.json().rows[0].verificationState, "Verified", firstPublication.body);
     } finally {
@@ -786,16 +786,16 @@ test("validated OFF images fill an image-less Verified family but never replace 
         payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
       });
       assert.equal(secondAccepted.statusCode, 201, secondAccepted.body);
-      const secondPublication = await secondApp.inject({
-        method: "POST",
-        url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-publications",
-        payload: {
+      const secondPublication = await publishReviewed(
+        secondApp,
+        "/api/v1/stores/store-b/outlets/outlet-b/operator",
+        {
           mappingProfileId: secondProfile,
           parseRunId: "parse-image-b",
           parseRunVersion: 1,
           enrichmentReviewId: secondAccepted.json().enrichmentReviewId,
         },
-      });
+      );
       assert.equal(secondPublication.statusCode, 201, secondPublication.body);
       const canonicalAfterSecondStore = (await catalogState.readCanonicalVariants([normalizedGtin])).get(normalizedGtin);
       assert.ok(canonicalAfterSecondStore);
@@ -1011,4 +1011,24 @@ async function createConfirmedProfile(
   });
   assert.equal(profile.statusCode, 201, profile.body);
   return profile.json().mappingProfileId as string;
+}
+
+async function publishReviewed(
+  app: ReturnType<typeof buildApp>,
+  operatorScope: string,
+  payload: Readonly<Record<string, unknown>>,
+) {
+  const preview = await app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-publication-previews`,
+    payload,
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.match(preview.json().previewToken, /^[0-9a-f]{64}$/);
+
+  return app.inject({
+    method: "POST",
+    url: `${operatorScope}/catalog-publications`,
+    payload: { ...payload, previewToken: preview.json().previewToken },
+  });
 }
