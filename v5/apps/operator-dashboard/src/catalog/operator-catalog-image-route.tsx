@@ -1,26 +1,29 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import type { components } from "@zapna/api-client-ts";
 import {
   createOperatorDashboardApiClient,
-  type OperatorScope,
+  type OperatorDashboardApiClient,
+  type OperatorScope
 } from "../api-client";
 import { ensureOperatorDeviceBindingProof } from "../auth/operator-device-binding";
 import { readOperatorAuthToken } from "../auth/operator-auth-token";
 import {
   bootstrapOperatorSession,
-  type DeviceBindingProofSource,
+  newIdempotencyKey,
+  type DeviceBindingProofSource
 } from "../auth/operator-session-bootstrap";
 import {
   parseOperatorRuntimeConfig,
-  type OperatorRuntimeConfig,
+  type OperatorRuntimeConfig
 } from "../config/operator-runtime-config";
 import {
-  createProductImageryClient,
-  type ProductImageryProduct,
-  type ProductImageryProposal,
-} from "./product-imagery-client";
+  sha256Blob,
+  transferPresignedPost
+} from "../imports/presigned-post-transfer";
 
+type CatalogListing = components["schemas"]["OperatorCatalogListing"];
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
   authMode?: unknown;
@@ -28,21 +31,10 @@ type RuntimeInput = Readonly<{
   production?: unknown;
 }>;
 
-type ProductImageryClient = ReturnType<typeof createProductImageryClient>;
-
 type CatalogState =
   | Readonly<{ kind: "loading" }>
   | Readonly<{ kind: "error"; message: string; retryable: boolean }>
-  | Readonly<{
-      kind: "ready";
-      products: readonly ProductImageryProduct[];
-      scope: OperatorScope;
-    }>;
-
-type ReviewState = Readonly<{
-  proposal: ProductImageryProposal;
-  originalPreviewUrl: string;
-}>;
+  | Readonly<{ kind: "ready"; listings: readonly CatalogListing[]; scope: OperatorScope }>;
 
 export type OperatorCatalogImageHostCallbacks = Readonly<{
   deviceBindingProofSource?: DeviceBindingProofSource;
@@ -50,7 +42,7 @@ export type OperatorCatalogImageHostCallbacks = Readonly<{
 
 export function OperatorCatalogImageRoute({
   runtimeInput,
-  hostCallbacks: injectedHostCallbacks,
+  hostCallbacks: injectedHostCallbacks
 }: {
   runtimeInput: RuntimeInput;
   hostCallbacks?: OperatorCatalogImageHostCallbacks;
@@ -66,7 +58,7 @@ export function OperatorCatalogImageRoute({
   const [state, setState] = useState<CatalogState>({ kind: "loading" });
   const hostCallbacks = useMemo(
     () => injectedHostCallbacks ?? readHostCallbacks(),
-    [injectedHostCallbacks],
+    [injectedHostCallbacks]
   );
   const transport = useMemo(() => {
     if (!runtime) return null;
@@ -80,36 +72,22 @@ export function OperatorCatalogImageRoute({
       baseUrl: runtime.apiOrigin,
       authMode: runtime.authMode,
       authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
-      deviceBindingProof: proofSource,
+      deviceBindingProof: proofSource
     });
-    const imagery = createProductImageryClient({
-      authMode: runtime.authMode,
-      authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
-      deviceBindingProof: proofSource,
-    });
-    return { api, imagery, proofSource };
+    return { api, proofSource };
   }, [hostCallbacks.deviceBindingProofSource, runtime]);
 
   useEffect(() => {
     if (!runtime || !transport) return;
     const lifecycle = new AbortController();
     setState({ kind: "loading" });
-    void loadCatalogWorkspace(
-      transport.api,
-      transport.imagery,
-      transport.proofSource,
-      lifecycle.signal,
-    )
+    void loadCatalogWorkspace(transport.api, transport.proofSource, lifecycle.signal)
       .then((result) => {
         if (!lifecycle.signal.aborted) setState(result);
       })
       .catch((error) => {
         if (!lifecycle.signal.aborted && !isAbortError(error)) {
-          setState({
-            kind: "error",
-            message: "The product image workspace is unavailable.",
-            retryable: true,
-          });
+          setState({ kind: "error", message: "The operator catalogue is unavailable.", retryable: true });
         }
       });
     return () => lifecycle.abort();
@@ -118,268 +96,279 @@ export function OperatorCatalogImageRoute({
   if (!runtime) {
     return <CatalogBoundary
       heading="Catalogue configuration is unavailable."
-      copy="The deployment must provide the operator API configuration."
+      copy="The deployment must provide the operator API and approved upload-storage origins."
     />;
   }
   if (state.kind === "loading") {
     return <CatalogBoundary
-      heading="Loading product images"
-      copy="Zapna is confirming the operator session and reading the imported catalogue."
+      heading="Loading the protected catalogue"
+      copy="Zapna is confirming the operator session and reading canonical imported listings."
       loading
     />;
   }
   if (state.kind === "error") {
     return <CatalogBoundary
-      heading="Product images could not be loaded."
+      heading="Catalogue could not be loaded."
       copy={state.message}
       onRetry={state.retryable ? () => setAttempt((value) => value + 1) : undefined}
     />;
   }
   if (!transport) {
-    return <CatalogBoundary
-      heading="Catalogue transport is unavailable."
-      copy="The protected operator transport could not be composed."
-    />;
+    return <CatalogBoundary heading="Catalogue transport is unavailable." copy="The generated client could not be composed." />;
   }
   return <OperatorCatalogImageView
-    client={transport.imagery}
-    initialProducts={state.products}
+    api={transport.api}
+    initialListings={state.listings}
     scope={state.scope}
+    storageOrigins={runtime.uploadStorageOrigins}
+    production={runtime.production}
   />;
 }
 
 export function OperatorCatalogImageView({
-  client,
-  initialProducts,
+  api,
+  initialListings,
   scope,
+  storageOrigins,
+  production
 }: {
-  client: ProductImageryClient;
-  initialProducts: readonly ProductImageryProduct[];
+  api: OperatorDashboardApiClient;
+  initialListings: readonly CatalogListing[];
   scope: OperatorScope;
+  storageOrigins: ReadonlySet<string>;
+  production: boolean;
 }) {
-  const [products, setProducts] = useState(initialProducts);
-  const [busyProductId, setBusyProductId] = useState<string | null>(null);
-  const [review, setReview] = useState<ReviewState | null>(null);
+  const [listings, setListings] = useState(initialListings);
+  const [busyListingID, setBusyListingID] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
-  useEffect(() => () => {
-    if (review) URL.revokeObjectURL(review.originalPreviewUrl);
-  }, [review]);
-
-  async function stageImage(event: React.FormEvent<HTMLFormElement>, product: ProductImageryProduct) {
+  async function submitImage(event: React.FormEvent<HTMLFormElement>, listing: CatalogListing) {
     event.preventDefault();
-    if (busyProductId || product.image.source !== "placeholder" || !product.listingId) return;
-    const imageInput = event.currentTarget.elements.namedItem("image");
-    const file = imageInput instanceof HTMLInputElement ? imageInput.files?.[0] : undefined;
+    if (busyListingID) return;
+    if (!canAttachPrimaryImage(listing)) {
+      setFailure("This listing state does not accept a primary image.");
+      return;
+    }
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const file = form.get("image");
     if (!(file instanceof File) || !acceptedProductImage(file)) {
-      setFailure("Choose one genuine JPEG, PNG, or WebP product photo up to 10 MB.");
+      setFailure("Choose one JPEG, PNG, or WebP product image.");
       return;
     }
-    setBusyProductId(product.productId);
-    setFailure(null);
+    setBusyListingID(listing.listing_id);
     setNotice(null);
-    const result = await client.propose({
-      scope,
-      productId: product.productId,
-      listingId: product.listingId,
-      file,
-    });
-    setBusyProductId(null);
+    setFailure(null);
+    const result = await attachProductImage({
+      api, file, listing, scope, storageOrigins, production
+    }).catch((error) => ({
+      ok: false as const,
+      message: error instanceof Error ? error.message : "The image could not be attached."
+    }));
+    setBusyListingID(null);
     if (!result.ok) {
-      setFailure(result.problem.title);
+      setFailure(result.message);
       return;
     }
-    if (review) URL.revokeObjectURL(review.originalPreviewUrl);
-    setReview({ proposal: result.data, originalPreviewUrl: URL.createObjectURL(file) });
-  }
-
-  function retake() {
-    if (review) URL.revokeObjectURL(review.originalPreviewUrl);
-    setReview(null);
-    setFailure(null);
-    setNotice("Photo discarded. Choose another genuine photo for this product.");
-  }
-
-  async function acceptProcessedImage() {
-    if (!review || busyProductId) return;
-    setBusyProductId(review.proposal.productId);
-    setFailure(null);
-    setNotice(null);
-    const result = await client.accept({
-      scope,
-      proposalId: review.proposal.proposalId,
-    });
-    setBusyProductId(null);
-    if (!result.ok) {
-      setFailure(result.problem.title);
-      return;
-    }
-    const acceptedRef = result.data.image.ref;
-    setProducts((current) => current.map((product) => product.productId === result.data.productId
+    setListings((current) => current.map((candidate) => candidate.listing_id === listing.listing_id
       ? {
-          ...product,
-          image: {
-            source: "operator_photo" as const,
-            ref: acceptedRef,
-            provenance: result.data.image.provenance,
-          },
+          ...candidate,
+          image_upload_id: result.listing.image_upload_id,
+          primary_image_state: result.listing.primary_image_state,
+          status: result.listing.status,
+          is_orderable: result.listing.is_orderable,
+          version: result.listing.version
         }
-      : product));
-    URL.revokeObjectURL(review.originalPreviewUrl);
-    setReview(null);
-    setNotice("Processed photo accepted. Customers can now see the genuine product image.");
+      : candidate));
+    setNotice(`${listing.display_name} now has a server-approved primary image.`);
+    formElement.reset();
   }
 
   return <section className="catalog-page">
     <header className="page-header">
       <div>
-        <p className="eyebrow">Catalogue imagery</p>
+        <p className="eyebrow">V2-024 catalogue</p>
         <h1>Product images</h1>
-        <p>Photograph the exact product being sold. Zapna may clean the presentation, but never changes the package, logo, printed text, flavour, size or claims.</p>
+        <p>Attach one real product image. Zapna scans and transforms it before the listing can become customer-visible.</p>
       </div>
-      <div className="header-meta"><strong>{products.length}</strong><br />catalogue products</div>
+      <div className="header-meta"><strong>{listings.length}</strong><br />catalogue listings</div>
     </header>
-
-    {(notice || failure) && <div
-      className="state-banner"
-      data-tone={failure ? "failure" : "success"}
-      role={failure ? "alert" : "status"}
-    >
-      <div>
-        <strong>{failure ? "Photo not accepted" : "Product image updated"}</strong>
-        <span>{failure ?? notice}</span>
-      </div>
+    {(notice || failure) && <div className="state-banner" data-tone={failure ? "failure" : "success"} role={failure ? "alert" : "status"}>
+      <div><strong>{failure ? "Image not attached" : "Server confirmed"}</strong><span>{failure ?? notice}</span></div>
     </div>}
-
-    {review && <section className="catalog-image-review" aria-labelledby="processed-image-review-title">
-      <div>
-        <p className="eyebrow">Review before customers see it</p>
-        <h2 id="processed-image-review-title">{review.proposal.displayName}</h2>
-        <p>Confirm the processed result is still the same genuine product. Retake it if packaging, text, logo, flavour, size or container looks changed.</p>
-      </div>
-      <div className="catalog-image-review-grid">
-        <figure>
-          <img src={review.originalPreviewUrl} alt={`Original ${review.proposal.displayName}`} />
-          <figcaption>Original operator photo</figcaption>
-        </figure>
-        <figure>
-          <img src={review.proposal.processed.previewDataUrl} alt={`Processed ${review.proposal.displayName}`} />
-          <figcaption>Processed customer image</figcaption>
-        </figure>
-      </div>
-      <div className="catalog-image-review-actions">
-        <button type="button" onClick={retake} disabled={busyProductId !== null}>Retake</button>
-        <button className="action-button" type="button" onClick={() => void acceptProcessedImage()} disabled={busyProductId !== null}>
-          {busyProductId === review.proposal.productId ? "Accepting…" : "Accept processed image"}
-        </button>
-      </div>
-    </section>}
-
-    {products.length === 0
-      ? <section className="orders-state">
-          <h2>No catalogue products yet</h2>
-          <p>Import products first, then return here to add genuine photos where images are missing.</p>
-        </section>
-      : <div className="catalog-list" aria-label="Imported catalogue products">
-          {products.map((product) => <article className="catalog-card" key={product.productId}>
+    {listings.length === 0
+      ? <section className="orders-state"><h2>No catalogue rows yet</h2><p>Publish a stock import before attaching product images.</p></section>
+      : <div className="catalog-list" aria-label="Imported catalogue listings">
+          {listings.map((listing) => <article className="catalog-card" key={listing.listing_id}>
             <div className="catalog-card-copy">
-              <p className="eyebrow">{product.sourceProductIdentity ?? product.productId}</p>
-              <h2>{product.displayName}</h2>
-              <p>{[product.brand, product.variantLabel].filter(Boolean).join(" · ")}</p>
+              <p className="eyebrow">{listing.local_sku || listing.listing_id}</p>
+              <h2>{listing.display_name}</h2>
+              <p>{[listing.brand, `${listing.pack_size} ${listing.unit_of_measure}`].filter(Boolean).join(" · ")}</p>
               <dl className="evidence-list">
-                <div><dt>Image source</dt><dd>{imageSourceLabel(product.image.source)}</dd></div>
-                <div><dt>Product identity</dt><dd>{product.sourceProductIdentity ?? "Imported product"}</dd></div>
+                <div><dt>Image</dt><dd>{humanize(listing.primary_image_state)}</dd></div>
+                <div><dt>Customer listing</dt><dd>{listing.is_orderable ? "Visible and orderable" : "Hidden until ready"}</dd></div>
+                <div><dt>Stock</dt><dd>{listing.available_stock || "Not observed"} {listing.stock_state ? `(${humanize(listing.stock_state)})` : ""}</dd></div>
+                <div><dt>Version</dt><dd>{listing.version}</dd></div>
               </dl>
             </div>
-            <div className="catalog-image-workflow">
-              {product.image.ref
-                ? <img className="catalog-product-image" src={product.image.ref} alt={product.displayName} />
-                : <div className="catalog-product-placeholder" aria-label={`${product.displayName} has no accepted image`}>No product image yet</div>}
-              {product.image.source === "placeholder" && product.listingId
-                ? <form className="catalog-image-form" onSubmit={(event) => void stageImage(event, product)}>
-                    <label>
-                      Genuine product photo
-                      <input
-                        name="image"
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        aria-label={`Photo for ${product.displayName}`}
-                        required
-                      />
-                    </label>
-                    <button className="action-button" type="submit" disabled={busyProductId !== null}>
-                      {busyProductId === product.productId ? "Preparing review…" : "Process photo for review"}
-                    </button>
-                  </form>
-                : <p className="catalog-image-unavailable">
-                    {product.image.source === "operator_photo"
-                      ? "Accepted operator photo in use."
-                      : "A higher-precedence Verified or validated OFF image is already in use."}
-                  </p>}
-            </div>
+            {canAttachPrimaryImage(listing)
+              ? <form className="catalog-image-form" onSubmit={(event) => void submitImage(event, listing)}>
+                  <label>Primary image<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+                  <button className="action-button" type="submit" disabled={busyListingID !== null}>
+                    {busyListingID === listing.listing_id
+                      ? "Scanning and attaching…"
+                      : listing.primary_image_state === "ready"
+                        ? "Replace approved image"
+                        : "Upload and approve image"}
+                  </button>
+                </form>
+              : <p className="catalog-image-unavailable">Restore this listing to published or hidden before attaching an image.</p>}
           </article>)}
         </div>}
   </section>;
 }
 
+export async function attachProductImage({
+  api,
+  file,
+  listing,
+  scope,
+  storageOrigins,
+  production,
+  wait = defaultWait
+}: {
+  api: OperatorDashboardApiClient;
+  file: File;
+  listing: CatalogListing;
+  scope: OperatorScope;
+  storageOrigins: ReadonlySet<string>;
+  production: boolean;
+  wait?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+}) {
+  if (!acceptedProductImage(file)) return { ok: false as const, message: "The selected image type is not supported." };
+  const digest = await sha256Blob(file);
+  const create = await api.createUpload({
+    kind: "product_image", filename: file.name, contentType: file.type,
+    sizeBytes: file.size, sha256: digest, idempotencyKey: newIdempotencyKey(), scope
+  });
+  if (!create.ok) return { ok: false as const, message: create.error.title };
+  await transferPresignedPost({
+    target: create.data.transfer, source: file, declaredSizeBytes: file.size,
+    declaredContentType: file.type, declaredSha256: digest,
+    allowedOrigins: storageOrigins, production
+  });
+  const finalized = await api.finalizeUpload({
+    uploadId: create.data.upload_id, scope, idempotencyKey: newIdempotencyKey()
+  });
+  if (!finalized.ok) return { ok: false as const, message: finalized.error.title };
+  const ready = await waitForReadyProductImage(api, create.data.upload_id, scope, wait);
+  if (!ready.ok) return ready;
+  const attached = await api.attachCatalogPrimaryImage({
+    listingId: listing.listing_id, imageUploadId: create.data.upload_id,
+    expectedListingVersion: listing.version, scope, idempotencyKey: newIdempotencyKey()
+  });
+  return attached.ok
+    ? { ok: true as const, listing: attached.data.listing }
+    : { ok: false as const, message: attached.error.title };
+}
+
 async function loadCatalogWorkspace(
-  api: ReturnType<typeof createOperatorDashboardApiClient>,
-  imagery: ProductImageryClient,
+  api: OperatorDashboardApiClient,
   proofSource: DeviceBindingProofSource,
-  signal: AbortSignal,
+  signal: AbortSignal
 ): Promise<CatalogState> {
   const bootstrap = await bootstrapOperatorSession(api, proofSource, {
-    requiredCapabilities: ["catalog.import.validate", "catalog.import.apply"],
-    signal,
+    requiredCapabilities: [
+      "catalog.import.run.read",
+      "catalog.import.apply",
+      "upload.request",
+      "upload.finalize.request",
+      "upload.metadata_read"
+    ],
+    signal
   });
   if (!bootstrap.ok) {
     return {
       kind: "error",
       message: bootstrap.failure.code === "capability_denied"
-        ? "This identity cannot manage catalogue images."
+        ? "This identity cannot manage pilot catalogue images."
         : "The protected operator session could not be confirmed.",
-      retryable: bootstrap.failure.retryable,
+      retryable: bootstrap.failure.retryable
     };
   }
   const workspace = await api.readOperatorWorkspace({ signal });
   if (!workspace.ok ||
     workspace.data.actor_id !== bootstrap.session.facts.actorId ||
     workspace.data.tenant_id !== bootstrap.session.facts.tenantId) {
-    return {
-      kind: "error",
-      message: "The authenticated catalogue workspace is unavailable.",
-      retryable: !workspace.ok && workspace.error.retryable,
-    };
+    return { kind: "error", message: "The authenticated catalogue workspace is unavailable.", retryable: !workspace.ok && workspace.error.retryable };
   }
-  const scope = { storeId: workspace.data.store_id, outletId: workspace.data.outlet_id };
-  const images = await imagery.list({ scope, signal });
-  if (!images.ok) {
-    return {
-      kind: "error",
-      message: images.problem.title,
-      retryable: images.problem.retryable,
-    };
+  const listings: CatalogListing[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 100; page += 1) {
+    const response = await api.listOperatorCatalog({ pageSize: 200, ...(cursor ? { cursor } : {}), signal });
+    if (!response.ok) return { kind: "error", message: response.error.title, retryable: response.error.retryable };
+    listings.push(...response.data.listings);
+    if (!response.data.has_more) {
+      return {
+        kind: "ready",
+        listings,
+        scope: { storeId: workspace.data.store_id, outletId: workspace.data.outlet_id }
+      };
+    }
+    if (!response.data.next_cursor || response.data.next_cursor === cursor) {
+      return { kind: "error", message: "The catalogue page cursor is invalid.", retryable: false };
+    }
+    cursor = response.data.next_cursor;
   }
-  return { kind: "ready", products: images.data.products, scope };
+  return { kind: "error", message: "The pilot catalogue exceeds the supported page limit.", retryable: false };
+}
+
+async function waitForReadyProductImage(
+  api: OperatorDashboardApiClient,
+  uploadId: string,
+  scope: OperatorScope,
+  wait: (milliseconds: number, signal?: AbortSignal) => Promise<void>
+) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const metadata = await api.readUploadMetadata({ uploadId, scope });
+    if (!metadata.ok) return { ok: false as const, message: metadata.error.title };
+    if (metadata.data.state === "ready" &&
+      metadata.data.scan_state === "clean" &&
+      metadata.data.processing_state === "complete") {
+      return { ok: true as const };
+    }
+    if (["quarantined", "failed_validation", "failed_processing", "cancelled", "deleted"].includes(metadata.data.state)) {
+      return { ok: false as const, message: "The image failed Zapna's safety processing and was not attached." };
+    }
+    await wait(2_000);
+  }
+  return { ok: false as const, message: "Image processing did not finish within two minutes." };
 }
 
 function acceptedProductImage(file: File): boolean {
-  return file.size > 0 && file.size <= 10 * 1024 * 1024 &&
-    ["image/jpeg", "image/png", "image/webp"].includes(file.type);
+  return file.size > 0 && ["image/jpeg", "image/png", "image/webp"].includes(file.type);
 }
 
-function imageSourceLabel(source: ProductImageryProduct["image"]["source"]): string {
-  if (source === "canonical_or_off") return "Verified / Open Food Facts";
-  if (source === "operator_photo") return "Accepted operator photo";
-  return "Safe placeholder";
+function canAttachPrimaryImage(listing: CatalogListing): boolean {
+  return listing.status === "published" || listing.status === "hidden";
+}
+
+function defaultWait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, milliseconds);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new DOMException("The request was aborted.", "AbortError"));
+    }, { once: true });
+  });
 }
 
 function CatalogBoundary({
   heading,
   copy,
   loading = false,
-  onRetry,
+  onRetry
 }: {
   heading: string;
   copy: string;
@@ -393,6 +382,11 @@ function CatalogBoundary({
     {loading && <div className="loading-line" />}
     {onRetry && <button type="button" onClick={onRetry}>Retry catalogue</button>}
   </section>;
+}
+
+function humanize(value: string): string {
+  const normalized = value.replaceAll("_", " ");
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 
 function readHostCallbacks(): OperatorCatalogImageHostCallbacks {
