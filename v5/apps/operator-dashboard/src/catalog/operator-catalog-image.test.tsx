@@ -1,171 +1,173 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import type { components } from "@zapna/api-client-ts";
-import type { OperatorDashboardApiClient } from "../api-client";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
-  attachProductImage,
-  OperatorCatalogImageView
+  OperatorCatalogImageView,
 } from "./operator-catalog-image-route";
+import type {
+  ProductImageryProduct,
+  ProductImageryProposal,
+} from "./product-imagery-client";
 
-const listing: components["schemas"]["OperatorCatalogListing"] = {
-  listing_id: "44444444-4444-4444-8444-444444444444",
-  product_id: "55555555-5555-4555-8555-555555555555",
-  category_id: "66666666-6666-4666-8666-666666666666",
-  category_name: "Staples",
-  display_name: "Pilot rice",
-  pack_size: "1",
-  unit_of_measure: "kg",
-  local_sku: "PILOT-1",
-  available_stock: "4.000",
-  stock_state: "in_stock",
-  primary_image_state: "pending",
-  status: "published",
-  is_orderable: false,
-  version: 42,
-  source_import_run_id: "77777777-7777-4777-8777-777777777777"
+const product: ProductImageryProduct = {
+  productId: "product:store-bread",
+  listingId: "listing:store-bread",
+  sourceProductIdentity: "BAKERY-42",
+  displayName: "Store-made Bread",
+  brand: "In-house Bakery",
+  variantLabel: "400 g",
+  image: { source: "placeholder", ref: null, provenance: null },
+};
+
+const proposal: ProductImageryProposal = {
+  proposalId: "proposal-1",
+  state: "ready_for_review",
+  productId: product.productId,
+  listingId: product.listingId!,
+  displayName: product.displayName,
+  original: {
+    ref: "private://operator-images/original/store-bread.jpg",
+    sha256: `sha256:${"a".repeat(64)}`,
+    filename: "bread.jpg",
+    contentType: "image/jpeg",
+  },
+  processed: {
+    ref: `/media/product-images/${"b".repeat(64)}.webp`,
+    sha256: `sha256:${"b".repeat(64)}`,
+    contentType: "image/webp",
+    previewDataUrl: "data:image/webp;base64,UklGRgQAAABXRUJQ",
+  },
+  policy: {
+    version: "v5-002-image-cleanup-v1",
+    allowedEdits: ["crop_or_straighten", "remove_shelf_clutter"],
+    prohibitedEdits: ["change_printed_text", "redesign_packaging"],
+  },
 };
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-describe("operator catalogue image boundary", () => {
-  it("transfers, waits for safety processing, and attaches the server-issued upload", async () => {
-    const calls: Array<{ name: string; input: unknown }> = [];
-    let metadataReads = 0;
-    const api = {
-      createUpload: async (input: unknown) => {
-        calls.push({ name: "create", input });
-        return {
-          ok: true as const,
-          status: 201,
-          data: {
-            upload_id: "88888888-8888-4888-8888-888888888888",
-            transfer: {
-              url: "https://storage.example.test/upload",
-              expires_at: new Date(Date.now() + 30_000).toISOString(),
-              fields: { policy: "signed-policy" }
-            }
-          }
-        };
-      },
-      finalizeUpload: async (input: unknown) => {
-        calls.push({ name: "finalize", input });
-        return { ok: true as const, status: 200, data: uploadMetadata("scan_queued", "queued", "not_started") };
-      },
-      readUploadMetadata: async (input: unknown) => {
-        calls.push({ name: "metadata", input });
-        metadataReads += 1;
-        return metadataReads === 1
-          ? { ok: true as const, status: 200, data: uploadMetadata("processing", "clean", "in_progress") }
-          : { ok: true as const, status: 200, data: uploadMetadata("ready", "clean", "complete") };
-      },
-      attachCatalogPrimaryImage: async (input: unknown) => {
-        calls.push({ name: "attach", input });
-        return {
-          ok: true as const,
-          status: 200,
-          data: {
-            listing: {
-              listing_id: listing.listing_id,
-              product_id: listing.product_id,
-              image_upload_id: "88888888-8888-4888-8888-888888888888",
-              primary_image_ref: "images/products/safe.webp",
-              primary_image_state: "ready" as const,
-              status: "published" as const,
-              is_orderable: true,
-              version: 43,
-              source_import_run_id: listing.source_import_run_id
-            },
-            audit_event_ref: `sha256:${"a".repeat(64)}`
-          }
-        };
-      }
-    } as unknown as OperatorDashboardApiClient;
-    const transfers: Request[] = [];
-    vi.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
-      transfers.push(new Request(request, init));
-      return new Response(null, { status: 204 });
-    });
-    const file = new File(["real-image-bytes"], "rice.jpg", { type: "image/jpeg" });
-    Object.defineProperty(file, "arrayBuffer", {
-      value: async () => new TextEncoder().encode("real-image-bytes").buffer
-    });
+describe("operator catalogue image workflow", () => {
+  it("identifies the exact imported product and keeps missing imagery on the safe placeholder", () => {
+    render(<OperatorCatalogImageView
+      client={clientStub()}
+      initialProducts={[product]}
+      scope={{ storeId: "store-1", outletId: "outlet-1" }}
+    />);
 
-    const result = await attachProductImage({
-      api,
+    expect(screen.getByRole("heading", { name: "Store-made Bread" })).toBeTruthy();
+    expect(screen.getAllByText("BAKERY-42").length).toBeGreaterThan(0);
+    expect(screen.getByText("Safe placeholder")).toBeTruthy();
+    expect(screen.getByLabelText("Store-made Bread has no accepted image")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Process photo for review" })).toBeTruthy();
+  });
+
+  it("stages the genuine photo for side-by-side review and Retake discards it without acceptance", async () => {
+    const propose = vi.fn(async () => ({ ok: true as const, data: proposal }));
+    const accept = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:operator-original"),
+      revokeObjectURL: vi.fn(),
+    });
+    render(<OperatorCatalogImageView
+      client={clientStub({ propose, accept })}
+      initialProducts={[product]}
+      scope={{ storeId: "store-1", outletId: "outlet-1" }}
+    />);
+
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "bread.jpg", { type: "image/jpeg" });
+    const input = screen.getByLabelText("Photo for Store-made Bread");
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.submit(input.closest("form")!);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Store-made Bread", level: 2 })).toBeTruthy());
+    expect(screen.getByAltText("Original Store-made Bread").getAttribute("src")).toBe("blob:operator-original");
+    expect(screen.getByAltText("Processed Store-made Bread").getAttribute("src")).toBe(proposal.processed.previewDataUrl);
+    expect(screen.getByRole("button", { name: "Retake" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Accept processed image" })).toBeTruthy();
+    expect(propose).toHaveBeenCalledWith(expect.objectContaining({
+      productId: product.productId,
+      listingId: product.listingId,
       file,
-      listing,
-      scope: { storeId: "store-1", outletId: "outlet-1" },
-      storageOrigins: new Set(["https://storage.example.test"]),
-      production: true,
-      wait: async () => undefined
-    });
+    }));
 
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.listing.is_orderable).toBe(true);
-    expect(calls.map((call) => call.name)).toEqual(["create", "finalize", "metadata", "metadata", "attach"]);
-    expect(calls[0]?.input).toMatchObject({ kind: "product_image", filename: "rice.jpg" });
-    expect(calls[4]?.input).toMatchObject({
-      listingId: listing.listing_id,
-      imageUploadId: "88888888-8888-4888-8888-888888888888",
-      expectedListingVersion: 42
-    });
-    expect(transfers).toHaveLength(1);
-    expect(transfers[0]?.credentials).toBe("omit");
+    fireEvent.click(screen.getByRole("button", { name: "Retake" }));
+    expect(screen.queryByRole("button", { name: "Accept processed image" })).toBeNull();
+    expect(accept).not.toHaveBeenCalled();
+    expect(screen.getByText(/Photo discarded/i)).toBeTruthy();
   });
 
-  it("renders imported image-pending products without pretending they are visible", () => {
+  it("requires explicit acceptance before replacing the placeholder with the processed customer image", async () => {
+    const propose = vi.fn(async () => ({ ok: true as const, data: proposal }));
+    const accept = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        state: "accepted" as const,
+        productId: product.productId,
+        listingId: product.listingId!,
+        image: {
+          source: "operator_photo" as const,
+          ref: proposal.processed.ref,
+          provenance: { original: proposal.original, processed: proposal.processed },
+        },
+      },
+    }));
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:operator-original"),
+      revokeObjectURL: vi.fn(),
+    });
     render(<OperatorCatalogImageView
-      api={{} as OperatorDashboardApiClient}
-      initialListings={[listing]}
+      client={clientStub({ propose, accept })}
+      initialProducts={[product]}
       scope={{ storeId: "store-1", outletId: "outlet-1" }}
-      storageOrigins={new Set(["https://storage.example.test"])}
-      production
     />);
 
-    expect(screen.getByRole("heading", { name: "Pilot rice" })).toBeTruthy();
-    expect(screen.getByText("Hidden until ready")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Upload and approve image" })).toBeTruthy();
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "bread.jpg", { type: "image/jpeg" });
+    const input = screen.getByLabelText("Photo for Store-made Bread");
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.submit(input.closest("form")!);
+    await screen.findByRole("button", { name: "Accept processed image" });
+
+    expect(screen.getByText("Safe placeholder")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Accept processed image" }));
+
+    await waitFor(() => expect(screen.getByText("Accepted operator photo")).toBeTruthy());
+    expect(accept).toHaveBeenCalledWith(expect.objectContaining({
+      proposalId: proposal.proposalId,
+    }));
+    expect(screen.getByRole("img", { name: "Store-made Bread" }).getAttribute("src")).toBe(proposal.processed.ref);
+    expect(screen.getByText(/Customers can now see the genuine product image/i)).toBeTruthy();
   });
 
-  it("does not offer image attachment for terminal listing states", () => {
+  it("does not offer an operator-photo override when a Verified or validated OFF image is already present", () => {
     render(<OperatorCatalogImageView
-      api={{} as OperatorDashboardApiClient}
-      initialListings={[{ ...listing, status: "archived" }]}
+      client={clientStub()}
+      initialProducts={[{
+        ...product,
+        image: {
+          source: "canonical_or_off",
+          ref: "https://images.openfoodfacts.org/product.webp",
+          provenance: null,
+        },
+      }]}
       scope={{ storeId: "store-1", outletId: "outlet-1" }}
-      storageOrigins={new Set(["https://storage.example.test"])}
-      production
     />);
 
-    expect(screen.queryByRole("button", { name: /image/i })).toBeNull();
-    expect(screen.getByText("Restore this listing to published or hidden before attaching an image.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Process photo for review" })).toBeNull();
+    expect(screen.getByText(/higher-precedence Verified or validated OFF image/i)).toBeTruthy();
   });
 });
 
-function uploadMetadata(
-  state: string,
-  scanState: string,
-  processingState: string
-): components["schemas"]["SafeMetadata"] {
+function clientStub(overrides: Record<string, unknown> = {}) {
   return {
-    upload_id: "88888888-8888-4888-8888-888888888888",
-    kind: "product_image",
-    original_filename: "rice.jpg",
-    declared_content_type: "image/jpeg",
-    final_size_bytes: 16,
-    state,
-    scan_state: scanState,
-    processing_state: processingState,
-    created_at: "2026-08-12T00:00:00Z",
-    updated_at: "2026-08-12T00:00:00Z",
-    uploaded_by_actor_id: "11111111-1111-4111-8111-111111111111",
-    scope: {
-      tenant_id: "22222222-2222-4222-8222-222222222222",
-      store_id: "33333333-3333-4333-8333-333333333333",
-      outlet_id: "44444444-4444-4444-8444-444444444444"
-    }
-  };
+    list: async () => ({ ok: true as const, data: { products: [product] } }),
+    propose: async () => ({ ok: false as const, problem: { code: "unused", title: "unused", retryable: false } }),
+    accept: async () => ({ ok: false as const, problem: { code: "unused", title: "unused", retryable: false } }),
+    ...overrides,
+  } as ReturnType<typeof import("./product-imagery-client").createProductImageryClient>;
 }

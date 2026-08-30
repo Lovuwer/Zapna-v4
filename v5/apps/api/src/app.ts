@@ -5,11 +5,21 @@ import { registerCustomerCatalogRoutes } from "./customer-catalog.js";
 import { registerMappingProfileRoutes } from "./mapping-profile.js";
 import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
 import {
+  registerProductImageryRoutes,
+  type ProductImageProcessor,
+} from "./product-imagery.js";
+import {
   decorateSourceSkuPreviewBackend,
   type SourceSkuPreviewBackend,
 } from "./source-sku-preview.js";
 
 export type { SourceSkuPreviewBackend } from "./source-sku-preview.js";
+export type { ProductImageProcessor } from "./product-imagery.js";
+export {
+  createGeminiProductImageProcessor,
+  productImageProcessorFromEnvironment,
+  PRODUCT_IMAGE_PROCESSING_POLICY,
+} from "./product-imagery.js";
 export {
   createCatalogState,
   createPostgresCatalogState,
@@ -41,6 +51,7 @@ export type BuildAppOptions = Readonly<{
   sourceSkuPreviewBackend?: SourceSkuPreviewBackend;
   catalogState?: CatalogState;
   gtinReferenceLookup?: GtinReferenceLookup;
+  productImageProcessor?: ProductImageProcessor;
 }>;
 
 const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
@@ -82,6 +93,22 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
   ],
   [
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications/:importId/rollback",
+    ["catalog.import.apply"],
+  ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/product-image-proposals",
+    ["catalog.import.validate"],
+  ],
+  [
+    "GET /api/v1/stores/:storeId/outlets/:outletId/operator/product-images",
+    ["catalog.import.validate"],
+  ],
+  [
+    "GET /api/v1/stores/:storeId/outlets/:outletId/operator/product-images/:productId/original",
+    ["catalog.import.validate"],
+  ],
+  [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/product-image-proposals/:proposalId/accept",
     ["catalog.import.apply"],
   ],
 ]);
@@ -139,6 +166,7 @@ export function buildApp(options: BuildAppOptions = {}) {
 
   registerCustomerCatalogRoutes(app, catalogState);
   registerMappingProfileRoutes(app, catalogState, options.gtinReferenceLookup);
+  registerProductImageryRoutes(app, catalogState, options.productImageProcessor);
 
   return app;
 }
