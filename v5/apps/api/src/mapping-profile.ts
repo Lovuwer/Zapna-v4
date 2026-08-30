@@ -4,6 +4,7 @@ import type { CatalogState } from "./catalog-state.js";
 import { registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
+import { sourceHeaderIdentity } from "./source-column-shape.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
@@ -348,12 +349,24 @@ export function registerMappingProfileRoutes(
         },
         mappings: parsed.mappings,
       };
-      profiles.set(mappingProfileId, {
+      const record: ProfileRecord = {
         storeId: request.params.storeId,
         outletId: request.params.outletId,
         proposalId: proposal.proposalId,
         profile,
-      });
+      };
+      try {
+        await catalogState.saveMappingProfile({
+          mappingProfileId,
+          ...record,
+        });
+      } catch {
+        return reply.code(503).send({
+          code: "mapping.persistence_unavailable",
+          title: "The confirmed mapping could not be saved. No recurring sync was enabled.",
+        });
+      }
+      profiles.set(mappingProfileId, record);
       confirmedProposalIds.add(proposal.proposalId);
 
       return reply.code(201).send(profile);
@@ -363,7 +376,7 @@ export function registerMappingProfileRoutes(
   app.get<{ Params: MappingProfileReadParams }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profiles/:mappingProfileId",
     async (request, reply) => {
-      const record = profiles.get(request.params.mappingProfileId);
+      const record = await readProfileRecord(request.params.mappingProfileId);
       if (!record || record.storeId !== request.params.storeId || record.outletId !== request.params.outletId) {
         return reply.code(404).send({
           code: "mapping.profile_not_found",
@@ -374,14 +387,39 @@ export function registerMappingProfileRoutes(
     },
   );
 
-  const getProfile = ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
-    const record = profiles.get(mappingProfileId);
+  const readProfileRecord = async (mappingProfileId: string): Promise<ProfileRecord | null> => {
+    const cached = profiles.get(mappingProfileId);
+    if (cached) return cached;
+    const persisted = await catalogState.readMappingProfile(mappingProfileId);
+    if (!persisted || !isConfirmedMappingProfile(persisted.profile)) return null;
+    const record: ProfileRecord = {
+      storeId: persisted.storeId,
+      outletId: persisted.outletId,
+      proposalId: persisted.proposalId,
+      profile: persisted.profile,
+    };
+    profiles.set(mappingProfileId, record);
+    return record;
+  };
+  const getProfile = async ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
+    const record = await readProfileRecord(mappingProfileId);
     if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
     return record.profile;
   };
   registerSourceSkuPreviewRoutes(app, getProfile);
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
+}
+
+function isConfirmedMappingProfile(value: unknown): value is ConfirmedMappingProfile {
+  if (!isRecord(value) || typeof value.mappingProfileId !== "string" || value.profileVersion !== 1 || value.confirmationState !== "human_confirmed") return false;
+  if (!isRecord(value.sourceShape) || typeof value.sourceShape.sheetName !== "string" || !Number.isSafeInteger(value.sourceShape.headerRowNumber) || !Array.isArray(value.sourceShape.headers)) return false;
+  if (!value.sourceShape.headers.every((header) => typeof header === "string")) return false;
+  if (!isRecord(value.sourceProductIdentity) || typeof value.sourceProductIdentity.sourceHeader !== "string") return false;
+  if (!["item_code", "barcode", "source_field"].includes(String(value.sourceProductIdentity.mappedFact))) return false;
+  if (!Array.isArray(value.mappings)) return false;
+  return value.mappings.every((mapping) => isRecord(mapping) && typeof mapping.sourceHeader === "string" &&
+    (mapping.targetField === null || typeof mapping.targetField === "string") && typeof mapping.ignored === "boolean");
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
@@ -453,7 +491,7 @@ function parseConfirmationInput(
 }
 
 function normalizeHeader(header: string): string {
-  return header.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+  return sourceHeaderIdentity(header);
 }
 
 function duplicateNormalizedHeader(headers: readonly string[]): string | null {

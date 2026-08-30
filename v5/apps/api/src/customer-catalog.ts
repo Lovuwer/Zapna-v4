@@ -471,10 +471,12 @@ function buildBrowseOptions(products: readonly CustomerCatalogProduct[]) {
 }
 
 function buildFacetOptions(products: readonly CustomerCatalogProduct[]) {
-  const brandCounts = new Map<string, number>();
+  const brandCounts = new Map<string, { label: string; count: number }>();
   for (const product of products) {
     if (!product.brand) continue;
-    brandCounts.set(product.brand, (brandCounts.get(product.brand) ?? 0) + 1);
+    const key = product.brand.toLocaleLowerCase("en-US");
+    const current = brandCounts.get(key);
+    brandCounts.set(key, { label: current?.label ?? product.brand, count: (current?.count ?? 0) + 1 });
   }
 
   const priceLabels = new Map<number, string>();
@@ -492,7 +494,7 @@ function buildFacetOptions(products: readonly CustomerCatalogProduct[]) {
   return {
     brands: [...brandCounts.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([value, count]) => ({ value, label: value, count })),
+      .map(([, brand]) => ({ value: brand.label, label: brand.label, count: brand.count })),
     priceCaps: selectedPrices.map((value) => ({
       value,
       label: `Up to ${priceLabels.get(value) ?? ""}`,

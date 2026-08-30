@@ -328,7 +328,7 @@ async function readZipEntry(bytes: Uint8Array, directory: ReadonlyMap<string, Zi
     return compressed;
   }
   if (entry.method === 8) {
-    const inflated = await inflateRaw(compressed);
+    const inflated = await inflateRaw(compressed, entry.uncompressedSize);
     if (inflated.byteLength !== entry.uncompressedSize || inflated.byteLength > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) {
       throw new Error("Invalid XLSX ZIP expanded size.");
     }
@@ -336,10 +336,35 @@ async function readZipEntry(bytes: Uint8Array, directory: ReadonlyMap<string, Zi
   }
   throw new Error("Unsupported XLSX ZIP compression.");
 }
-async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+async function inflateRaw(bytes: Uint8Array, expectedBytes: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") throw new Error("XLSX decompression is not available in this browser.");
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const compressedStream = new Response(bytes).body;
+  if (!compressedStream) throw new Error("XLSX decompression is not available in this browser.");
+  const stream = compressedStream.pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > expectedBytes || totalBytes > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) {
+        await reader.cancel("XLSX entry expanded beyond its validated size.");
+        throw new Error("Invalid XLSX ZIP expanded size.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const output = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
 }
 
 function readFileAsText(file: File): Promise<string> {

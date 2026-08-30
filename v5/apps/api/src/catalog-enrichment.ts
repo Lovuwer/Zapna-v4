@@ -43,7 +43,7 @@ type MappingProfileLookup = (input: Readonly<{
   mappingProfileId: string;
   storeId: string;
   outletId: string;
-}>) => CatalogEnrichmentMappingProfile | null;
+}>) => CatalogEnrichmentMappingProfile | null | Promise<CatalogEnrichmentMappingProfile | null>;
 
 export type AcceptedCatalogEnrichment = Readonly<{
   enrichmentReviewId: string;
@@ -195,6 +195,12 @@ type FamilyProposal = Readonly<{
   reason?: string;
 }>;
 
+type VerifiedImageFallback = Readonly<{
+  sourceProductIdentity: string;
+  canonicalVariant: CanonicalVariantRecord;
+  reference: OpenFoodFactsReferenceCandidate;
+}>;
+
 type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
@@ -209,6 +215,7 @@ type ProposalRecord = Readonly<{
   sourceSkuCount: number;
   products: readonly ProductEvidence[];
   references: readonly ReferenceAssessment[];
+  verifiedImageFallbacks: readonly VerifiedImageFallback[];
 }>;
 
 type Coordinates = Readonly<{
@@ -254,6 +261,7 @@ type EnrichmentProducts = Readonly<{
   lockedFamilies: readonly FamilyProposal[];
   sourceSkuCount: number;
   references: readonly ReferenceAssessment[];
+  verifiedImageFallbacks: readonly VerifiedImageFallback[];
 }>;
 
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
@@ -282,7 +290,7 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      const profile = getProfile({
+      const profile = await getProfile({
         mappingProfileId: coordinates.mappingProfileId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,
@@ -500,6 +508,7 @@ export function registerCatalogEnrichmentRoutes(
         sourceSkuCount: enrichment.sourceSkuCount,
         products,
         references: enrichment.references,
+        verifiedImageFallbacks: enrichment.verifiedImageFallbacks,
       };
       proposals.set(proposalId, record);
 
@@ -781,6 +790,22 @@ export function registerCatalogEnrichmentRoutes(
           },
         }];
       });
+
+      presentations.push(...proposal.verifiedImageFallbacks.map((fallback) => ({
+        sourceProductIdentity: fallback.sourceProductIdentity,
+        displayName: fallback.canonicalVariant.product.name,
+        categoryId: fallback.canonicalVariant.product.categoryId,
+        ...(fallback.canonicalVariant.product.brand ? { brand: fallback.canonicalVariant.product.brand } : {}),
+        openFoodFactsReference: fallback.reference,
+        productFamily: {
+          productId: fallback.canonicalVariant.product.id,
+          displayName: fallback.canonicalVariant.product.name,
+          variantLabel: fallback.canonicalVariant.variant.label,
+          ...(fallback.canonicalVariant.variant.packBaseQuantity === undefined
+            ? {}
+            : { packBaseQuantity: fallback.canonicalVariant.variant.packBaseQuantity }),
+        },
+      })));
 
       const enrichmentReviewId = randomUUID();
       const accepted: AcceptedCatalogEnrichment = {
@@ -1229,6 +1254,7 @@ async function classifyEnrichmentProducts(
   const canonicalVariants = await catalogState.readCanonicalVariants([...gtins]);
   const result: ProductEvidence[] = [];
   const references: ReferenceAssessment[] = [];
+  const verifiedImageFallbacks: VerifiedImageFallback[] = [];
   const lockedByProductId = new Map<string, {
     canonical: CanonicalVariantRecord;
     members: Array<FamilyProposal["members"][number]>;
@@ -1263,6 +1289,30 @@ async function classifyEnrichmentProducts(
       result.push(product);
       continue;
     }
+    if (canonicalVariant.product.images.length === 0 && gtinReferenceLookup) {
+      let candidate: OpenFoodFactsReferenceCandidate | undefined;
+      try {
+        candidate = gtinReferenceLookup.lookupByGtin(gtin);
+      } catch {
+        candidate = undefined;
+      }
+      if (candidate?.image) {
+        const conflict = verifiedReferenceConflictReason(product, gtin, candidate, canonicalVariant);
+        references.push({
+          sourceProductIdentity: product.sourceProductIdentity,
+          status: conflict ? "conflict" : "matching",
+          candidate,
+          ...(conflict ? { reason: conflict } : {}),
+        });
+        if (!conflict) {
+          verifiedImageFallbacks.push({
+            sourceProductIdentity: product.sourceProductIdentity,
+            canonicalVariant,
+            reference: candidate,
+          });
+        }
+      }
+    }
     const pack = understoodPack(product.sourceName);
     const locked = lockedByProductId.get(canonicalVariant.product.id) ?? {
       canonical: canonicalVariant,
@@ -1290,7 +1340,30 @@ async function classifyEnrichmentProducts(
     canonicalProductId: canonical.product.id,
     members,
   }));
-  return { products: result, lockedFamilies, sourceSkuCount: unknownProducts.length, references };
+  return { products: result, lockedFamilies, sourceSkuCount: unknownProducts.length, references, verifiedImageFallbacks };
+}
+
+function verifiedReferenceConflictReason(
+  product: ProductEvidence,
+  gtin: string,
+  candidate: OpenFoodFactsReferenceCandidate,
+  canonicalVariant: CanonicalVariantRecord,
+): string | null {
+  const sourceConflict = referenceConflictReason(product, gtin, candidate);
+  if (sourceConflict) return sourceConflict;
+  if (!candidate.name || !referenceIdentityCouldMatch(canonicalVariant.product.name, candidate)) {
+    return "The OFF product identity conflicts with the existing Verified Zapna canonical identity.";
+  }
+  if (canonicalVariant.product.brand && candidate.brand &&
+    canonicalName(canonicalVariant.product.brand) !== canonicalName(candidate.brand)) {
+    return "The OFF brand conflicts with the existing Verified Zapna canonical brand.";
+  }
+  const canonicalPack = understoodPack(`${canonicalVariant.variant.label} ${canonicalVariant.variant.unitLabel}`);
+  const candidatePack = candidate.quantity ? understoodPack(candidate.quantity) : understoodPack(candidate.name);
+  if (canonicalPack && candidatePack && canonicalPack.configurationKey !== candidatePack.configurationKey) {
+    return "The OFF pack evidence conflicts with the existing Verified Zapna canonical pack.";
+  }
+  return null;
 }
 
 function referenceConflictReason(
@@ -1826,13 +1899,22 @@ function mergeLockedAndProposedFamilies(
 
 function familyCanAttachToLocked(proposed: FamilyProposal, locked: FamilyProposal): boolean {
   if (!locked.canonicalProductId || !proposed.canAcceptProposal) return false;
-  if (!familyIdentitiesCouldMatch([
-    locked.displayName,
-    ...proposed.members.map((member) => member.sourceName),
-  ])) return false;
+  if (!proposed.members.every((member) => familyIdentityMatchesLocked(locked.displayName, member.sourceName))) return false;
   return familySourceNamesHaveCompatiblePacks(
     [...locked.members, ...proposed.members].map((member) => member.sourceName),
   );
+}
+
+function familyIdentityMatchesLocked(lockedDisplayName: string, sourceName: string): boolean {
+  if (familyVariantConflict(lockedDisplayName, sourceName)) return false;
+  const lockedTokens = familyConsumerIdentityTokens(lockedDisplayName);
+  const sourceTokens = familyConsumerIdentityTokens(sourceName);
+  if (familyIdentityTokensEquivalent(lockedTokens, sourceTokens)) return true;
+  const sourceSet = new Set(sourceTokens);
+  if (lockedTokens.every((token) => sourceSet.has(token))) return true;
+  const lockedSet = new Set(lockedTokens);
+  if (sourceTokens.every((token) => lockedSet.has(token))) return true;
+  return nameSupportedBySource(sourceName, lockedDisplayName);
 }
 
 function trustedFamilyDisplayName(

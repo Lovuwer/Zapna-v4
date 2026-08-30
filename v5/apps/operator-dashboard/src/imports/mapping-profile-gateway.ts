@@ -32,6 +32,7 @@ const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
         version,
         state: response.data.state,
         ...(typeof stagedRowCount === "number" ? { stagedRowCount } : {}),
+        ...(typeof response.data.created_at === "string" ? { createdAt: response.data.created_at } : {}),
       },
     };
   },

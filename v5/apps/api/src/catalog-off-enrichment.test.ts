@@ -321,8 +321,8 @@ test("Verified Zapna GTIN identity wins before OFF lookup and a conflicting late
         payload: { mappingProfileId: secondProfile, parseRunId: "parse-second", parseRunVersion: 1 },
       });
       assert.equal(secondProposal.statusCode, 201, secondProposal.body);
-      assert.equal(lookupCount, 0, "Verified canonical evidence must win before consulting OFF");
-      assert.deepEqual(secondProposal.json().references.summary, { matching: 0, conflicts: 0 });
+      assert.equal(lookupCount, 1, "an image-less Verified canonical may consult OFF only for validated image fallback");
+      assert.deepEqual(secondProposal.json().references.summary, { matching: 0, conflicts: 1 });
 
       const secondAccepted = await secondApp.inject({
         method: "POST",
@@ -484,7 +484,7 @@ test("OFF pack evidence must agree with explicit mapped pack size and unit", asy
       authorizeMappingProfile: async () => ({ ok: true }),
       sourceSkuPreviewBackend: stagedBackend([
         ["NUT-750", GTIN, "NUTELLA", "Ferrero", "CHOCOLATE SPREAD", "750", "g", "800", "750", "3"],
-      ]),
+      ], headers),
       catalogState: createCatalogState(),
       gtinReferenceLookup: {
         lookupByGtin: (gtin) => reference!.lookupByGtin(gtin),
@@ -749,6 +749,11 @@ test("validated OFF images fill an image-less Verified family but never replace 
       await firstApp.close();
     }
 
+    const normalizedGtin = GTIN.padStart(14, "0");
+    const canonicalBeforeSecondStore = (await catalogState.readCanonicalVariants([normalizedGtin])).get(normalizedGtin);
+    assert.ok(canonicalBeforeSecondStore);
+    assert.deepEqual(canonicalBeforeSecondStore.product.images, firstPublicationUsesOff ? [verifiedImage] : []);
+
     const secondReference = openOpenFoodFactsReferenceIndex(indexPath);
     const secondRows = [
       ["NUT-B350", GTIN, "NUTELLA 350 G", "Ferrero", "CHOCOLATE SPREAD", "410", "390", "3"],
@@ -771,7 +776,10 @@ test("validated OFF images fill an image-less Verified family but never replace 
         payload: { mappingProfileId: secondProfile, parseRunId: "parse-image-b", parseRunVersion: 1 },
       });
       assert.equal(secondProposal.statusCode, 201, secondProposal.body);
-      assert.deepEqual(secondProposal.json().references.summary, { matching: 1, conflicts: 0 });
+      assert.deepEqual(secondProposal.json().references.summary, {
+        matching: firstPublicationUsesOff ? 1 : 2,
+        conflicts: 0,
+      });
       const secondAccepted = await secondApp.inject({
         method: "POST",
         url: `/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals/${secondProposal.json().proposalId}/accept-ready`,
@@ -789,6 +797,21 @@ test("validated OFF images fill an image-less Verified family but never replace 
         },
       });
       assert.equal(secondPublication.statusCode, 201, secondPublication.body);
+      const canonicalAfterSecondStore = (await catalogState.readCanonicalVariants([normalizedGtin])).get(normalizedGtin);
+      assert.ok(canonicalAfterSecondStore);
+      assert.deepEqual(canonicalAfterSecondStore.product.images, [verifiedImage]);
+      assert.deepEqual(
+        { ...canonicalAfterSecondStore, product: { ...canonicalAfterSecondStore.product, images: [] } },
+        { ...canonicalBeforeSecondStore, product: { ...canonicalBeforeSecondStore.product, images: [] } },
+        "validated OFF image enrichment must preserve canonical identity and metadata",
+      );
+      if (firstPublicationUsesOff) {
+        assert.deepEqual(
+          canonicalAfterSecondStore,
+          canonicalBeforeSecondStore,
+          "an existing Verified canonical image must keep precedence over later OFF evidence",
+        );
+      }
       const browse = await secondApp.inject({
         method: "GET",
         url: "/v1/catalog/products",
@@ -802,8 +825,8 @@ test("validated OFF images fill an image-less Verified family but never replace 
   }
 
   try {
-    assert.deepEqual(await exercise(false), [laterImage]);
-    assert.deepEqual(await exercise(false, true), [laterImage]);
+    assert.deepEqual(await exercise(false), [verifiedImage]);
+    assert.deepEqual(await exercise(false, true), [verifiedImage]);
     assert.deepEqual(await exercise(true), [verifiedImage]);
     assert.deepEqual(await exercise(true, true), [verifiedImage]);
   } finally {
@@ -820,7 +843,7 @@ function stagedBackend(
   return {
     readParseRunSummary: async ({ parseRunId }) => ({
       ok: true,
-      data: { parseRunId, version: 1, state: "staged", stagedRowCount: rows.length },
+      data: { parseRunId, version: 1, state: "staged", stagedRowCount: rows.length, createdAt: "2026-08-30T00:00:00.000Z" },
     }),
     listParseRows: async ({ storeId, pageSize, cursor }) => {
       assert.equal(pageSize, 100);

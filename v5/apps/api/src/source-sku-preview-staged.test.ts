@@ -87,6 +87,7 @@ test("Source SKU preview rejects a stale parse version before reading staged row
         version: 8,
         state: "staged",
         stagedRowCount: 1,
+        createdAt: "2026-08-30T00:00:00.000Z",
       },
     }),
     listParseRows: async () => {
@@ -137,6 +138,7 @@ test("Source SKU preview accepts 50,000 staged rows through backend paging while
         version: 7,
         state: "staged",
         stagedRowCount: totalRows,
+        createdAt: "2026-08-30T00:00:00.000Z",
       },
     }),
     listParseRows: async ({ pageSize, cursor }) => {
@@ -206,6 +208,7 @@ function singlePageBackend(rows: readonly (readonly string[])[]): SourceSkuPrevi
           version: 7,
           state: "staged",
           stagedRowCount: rows.length,
+          createdAt: "2026-08-30T00:00:00.000Z",
         },
       };
     },
