@@ -24,6 +24,8 @@ import {
   type CatalogEnrichmentViewState,
 } from "./catalog-enrichment";
 import { CatalogEnrichmentPanel } from "./catalog-enrichment-panel";
+import { createCatalogPublicationClient, type CatalogPublicationViewState } from "./catalog-publication";
+import { CatalogPublicationPanel } from "./catalog-publication-panel";
 
 type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
 export type OperatorImportHostCallbacks = Readonly<{
@@ -73,6 +75,11 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
     authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
     deviceBindingProof: sessionTransport.proofSource
   }) : null, [runtime, sessionTransport]);
+  const catalogPublicationPort = useMemo(() => runtime && sessionTransport ? createCatalogPublicationClient({
+    authMode: runtime.authMode,
+    authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
+    deviceBindingProof: sessionTransport.proofSource
+  }) : null, [runtime, sessionTransport]);
   const api = sessionTransport?.api ?? null;
   const adapter = useMemo(() => api && scope && runtime ? createImportControlRoomAdapter(api, { scope, uploadStorageOrigins: runtime.uploadStorageOrigins, production: runtime.production, sourceTransfer: async (target, source, input) => { await transferPresignedPost({ target, source, declaredSizeBytes: input.sizeBytes, declaredContentType: input.contentType, declaredSha256: input.sha256, allowedOrigins: runtime.uploadStorageOrigins, production: runtime.production, signal: input.signal }); } }) : undefined, [api, runtime, scope]);
 
@@ -94,8 +101,8 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   if (!runtime) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Workspace configuration is unavailable.</h1><p>The deployment has not provided a valid API and upload-storage origin allowlist. No protected call was made.</p></section>;
   if (!bootstrap) return <section className="boundary-message" aria-live="polite"><p className="eyebrow">Operator imports</p><h1>Confirming protected session</h1><p>Device binding and tenant membership are checked before import state is requested.</p><div className="loading-line" /></section>;
   if (!bootstrap.ok) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Operator access is unavailable.</h1><p>{bootstrap.failure.code === "capability_denied" ? "This identity does not have the import-control-room capability." : "The protected session could not be confirmed."}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry session</button></section>;
-  if (!adapter || !scope || !mappingProfileReviewPort || !sourceSkuPreviewPort || !catalogEnrichmentPort) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected clients could not be composed. No import state was changed.</p></section>;
-  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} sourceSkuPreviewPort={sourceSkuPreviewPort} catalogEnrichmentPort={catalogEnrichmentPort} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
+  if (!adapter || !scope || !mappingProfileReviewPort || !sourceSkuPreviewPort || !catalogEnrichmentPort || !catalogPublicationPort) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected clients could not be composed. No import state was changed.</p></section>;
+  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} sourceSkuPreviewPort={sourceSkuPreviewPort} catalogEnrichmentPort={catalogEnrichmentPort} catalogPublicationPort={catalogPublicationPort} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
 }
 
 function ConnectedImportControlRoom(props: {
@@ -103,16 +110,18 @@ function ConnectedImportControlRoom(props: {
   mappingProfileReviewPort: MappingProfileReviewPort;
   sourceSkuPreviewPort: SourceSkuPreviewPort;
   catalogEnrichmentPort: ReturnType<typeof createCatalogEnrichmentClient>;
+  catalogPublicationPort: ReturnType<typeof createCatalogPublicationClient>;
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;
   hostCallbacks: OperatorImportHostCallbacks;
 }) {
-  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
+  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.catalogPublicationPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
   const [catalogEnrichmentState, setCatalogEnrichmentState] = useState<CatalogEnrichmentViewState>({});
+  const [catalogPublicationState, setCatalogPublicationState] = useState<CatalogPublicationViewState>({});
   const stepUpCoordinator = useMemo(
     () => props.hostCallbacks.stepUpProofEvidenceSource
       ? createOperatorStepUpCoordinator(props.session, props.hostCallbacks.stepUpProofEvidenceSource)
@@ -138,11 +147,16 @@ function ConnectedImportControlRoom(props: {
     return () => { controller.dispose(); lifecycle.abort(); };
   }, [controller, lifecycle]);
 
+  function resetPublicationReview() {
+    setCatalogPublicationState({});
+  }
+
   function rememberMappingSample(sample: MappingSample) {
     setMappingSample(sample);
     setMappingReviewState({});
     setSourceSkuPreviewState({});
     setCatalogEnrichmentState({});
+    resetPublicationReview();
   }
 
   async function reviewMapping(aiSampleDisclosureAcknowledged: boolean) {
@@ -164,6 +178,7 @@ function ConnectedImportControlRoom(props: {
     }
     setSourceSkuPreviewState({});
     setCatalogEnrichmentState({});
+    resetPublicationReview();
     setMappingReviewState({ proposal: result.data });
   }
 
@@ -186,6 +201,7 @@ function ConnectedImportControlRoom(props: {
     }
     setSourceSkuPreviewState({});
     setCatalogEnrichmentState({});
+    resetPublicationReview();
     setMappingReviewState({ proposal, confirmed: result.data });
   }
 
@@ -210,7 +226,10 @@ function ConnectedImportControlRoom(props: {
       setSourceSkuPreviewState({ problem: result.problem });
       return;
     }
-    if (!cursor) setCatalogEnrichmentState({});
+    if (!cursor) {
+      setCatalogEnrichmentState({});
+      resetPublicationReview();
+    }
     setSourceSkuPreviewState({ data: result.data });
   }
 
@@ -221,6 +240,7 @@ function ConnectedImportControlRoom(props: {
       return;
     }
     setCatalogEnrichmentState((current) => ({ ...current, busy: true, problem: undefined }));
+    resetPublicationReview();
     const result = await props.catalogEnrichmentPort.propose({
       scope: props.scope,
       mappingProfileId: profile.mappingProfileId,
@@ -246,6 +266,7 @@ function ConnectedImportControlRoom(props: {
     const proposal = catalogEnrichmentState.proposal;
     if (!proposal || lifecycle.signal.aborted) return;
     setCatalogEnrichmentState((current) => ({ ...current, busy: true, problem: undefined }));
+    resetPublicationReview();
     const result = await props.catalogEnrichmentPort.acceptReady({
       scope: props.scope,
       proposalId: proposal.proposalId,
@@ -263,6 +284,7 @@ function ConnectedImportControlRoom(props: {
     const proposal = catalogEnrichmentState.proposal;
     if (!proposal || lifecycle.signal.aborted) return;
     setCatalogEnrichmentState((current) => ({ ...current, busy: true, problem: undefined, accepted: undefined }));
+    resetPublicationReview();
     const result = await props.catalogEnrichmentPort.reviewAttention({
       scope: props.scope,
       proposalId: proposal.proposalId,
@@ -275,6 +297,74 @@ function ConnectedImportControlRoom(props: {
       return;
     }
     setCatalogEnrichmentState({ proposal: result.data });
+  }
+
+  async function previewCatalogPublication() {
+    const profile = mappingReviewState.confirmed;
+    const accepted = catalogEnrichmentState.accepted;
+    if (!profile || !accepted || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
+      setCatalogPublicationState({ problem: { code: "catalog.preview_source_unavailable", title: "Finish the catalog review before previewing import changes.", retryable: true } });
+      return;
+    }
+    setCatalogPublicationState((current) => ({ ...current, busy: true, problem: undefined, applied: undefined, rollback: undefined }));
+    const result = await props.catalogPublicationPort.preview({
+      scope: props.scope,
+      mappingProfileId: profile.mappingProfileId,
+      parseRunId: model.parseRunId,
+      parseRunVersion: model.parseRunVersion,
+      enrichmentReviewId: accepted.enrichmentReviewId,
+      signal: lifecycle.signal,
+    });
+    if (lifecycle.signal.aborted) return;
+    if (!result.ok) {
+      if (result.problem.mappingReviewRequired) {
+        setMappingReviewState({ problem: result.problem });
+        setSourceSkuPreviewState({});
+        setCatalogEnrichmentState({});
+        setCatalogPublicationState({});
+        return;
+      }
+      setCatalogPublicationState({ problem: result.problem });
+      return;
+    }
+    setCatalogPublicationState({ preview: result.data });
+  }
+
+  async function applyCatalogPublication() {
+    const preview = catalogPublicationState.preview;
+    const accepted = catalogEnrichmentState.accepted;
+    if (!preview || !accepted || lifecycle.signal.aborted) return;
+    setCatalogPublicationState((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await props.catalogPublicationPort.apply({
+      scope: props.scope,
+      preview,
+      enrichmentReviewId: accepted.enrichmentReviewId,
+      signal: lifecycle.signal,
+    });
+    if (lifecycle.signal.aborted) return;
+    if (!result.ok) {
+      setCatalogPublicationState({ preview, problem: result.problem });
+      return;
+    }
+    setCatalogPublicationState({ preview, applied: result.data });
+  }
+
+  async function rollbackCatalogPublication() {
+    const preview = catalogPublicationState.preview;
+    const applied = catalogPublicationState.applied;
+    if (!preview || !applied || lifecycle.signal.aborted) return;
+    setCatalogPublicationState((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await props.catalogPublicationPort.rollback({
+      scope: props.scope,
+      importId: applied.importId,
+      signal: lifecycle.signal,
+    });
+    if (lifecycle.signal.aborted) return;
+    if (!result.ok) {
+      setCatalogPublicationState({ preview, applied, problem: result.problem });
+      return;
+    }
+    setCatalogPublicationState({ preview, applied, rollback: result.data });
   }
 
   return <>
@@ -301,6 +391,13 @@ function ConnectedImportControlRoom(props: {
         onAcceptReady={() => { void acceptCatalogEnrichment(); }}
         onReviewAttention={(review) => { void reviewCatalogEnrichmentAttention(review); }}
       />
+      {catalogEnrichmentState.accepted ? <CatalogPublicationPanel
+        enabled={Boolean(model.parseRunId && model.parseRunVersion)}
+        state={catalogPublicationState}
+        onPreview={() => { void previewCatalogPublication(); }}
+        onApply={() => { void applyCatalogPublication(); }}
+        onRollback={() => { void rollbackCatalogPublication(); }}
+      /> : null}
     </div></section></div> : null}
   </>;
 }
