@@ -312,6 +312,10 @@ function preserveOperatorImages(
   };
 }
 
+function operatorImageMutationKey(processedSha256: string): string {
+  return `operator-image:${processedSha256}`;
+}
+
 function orderedCanonicalDecisions(
   decisions: readonly CanonicalCatalogDecision[],
 ): readonly CanonicalCatalogDecision[] {
@@ -445,7 +449,11 @@ export function createCatalogState(): CatalogState {
       };
       const nextProducts = [...current.products];
       nextProducts[productIndex] = acceptedProduct;
-      scopes.set(key, cloneRecord({ ...current, products: nextProducts }));
+      scopes.set(key, cloneRecord({
+        ...current,
+        publicationKey: operatorImageMutationKey(input.asset.processed.sha256),
+        products: nextProducts,
+      }));
       operatorImageAssets.set(`${key}:${input.productId}`, structuredClone(input.asset));
       return { state: "accepted", product: structuredClone(acceptedProduct) };
     },
@@ -896,6 +904,13 @@ export function createPostgresCatalogState(
           images: [input.processedRef],
           imageProvenance: input.provenance,
         };
+        await tx`
+          UPDATE zapna_v5_catalog_publications
+          SET publication_key = ${operatorImageMutationKey(input.asset.processed.sha256)}
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND publication_key = ${input.expectedPublicationKey}
+        `;
         await tx`
           UPDATE zapna_v5_catalog_products
           SET presentation_json = ${tx.json(presentation)}

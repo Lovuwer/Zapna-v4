@@ -78,6 +78,15 @@ test("golden 37 Postgres: accepted operator imagery survives restart and recurri
     assert.equal(publicMedia.statusCode, 200, publicMedia.body);
     assert.deepEqual(publicMedia.rawPayload, Buffer.from(JPEG_BYTES));
 
+    const rollbackAfterImageAcceptance = await secondApp.inject({
+      method: "POST",
+      url: `${operatorScope}/catalog-publications/first-import/rollback`,
+      payload: {},
+    });
+    assert.equal(rollbackAfterImageAcceptance.statusCode, 409, rollbackAfterImageAcceptance.body);
+    assert.equal(rollbackAfterImageAcceptance.json().code, "catalog.rollback_conflict");
+    assert.deepEqual((await customerProduct(secondApp, customerHeaders, productId)).images, [processedRef]);
+
     const current = await secondState.readScope(storeId, outletId);
     assert.ok(current);
     const recurring = {

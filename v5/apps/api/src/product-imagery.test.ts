@@ -280,6 +280,15 @@ test("golden 37: accepting the reviewed processed photo retains original provena
     assert.deepEqual(afterAccept.images, [PROCESSED_REF]);
     assert.equal((afterAccept as { imageProvenance?: unknown }).imageProvenance, undefined);
 
+    const rollbackAfterImageAcceptance = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-publications/initial-import/rollback`,
+      payload: {},
+    });
+    assert.equal(rollbackAfterImageAcceptance.statusCode, 409, rollbackAfterImageAcceptance.body);
+    assert.equal(rollbackAfterImageAcceptance.json().code, "catalog.rollback_conflict");
+    assert.deepEqual((await readCustomerProduct(app)).images, [PROCESSED_REF]);
+
     const workspace = await app.inject({
       method: "GET",
       url: `${OPERATOR_SCOPE}/product-images`,
