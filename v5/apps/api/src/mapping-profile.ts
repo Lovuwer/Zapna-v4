@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { CatalogState } from "./catalog-state.js";
 import { registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
+import { registerCatalogImportReviewRoutes } from "./catalog-import-review.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
@@ -377,6 +378,7 @@ export function registerMappingProfileRoutes(app: FastifyInstance, catalogState:
   registerSourceSkuPreviewRoutes(app, getProfile);
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
+  registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
