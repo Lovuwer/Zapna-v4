@@ -138,6 +138,7 @@ describe("mapping profile gateway", () => {
       if (url.pathname === "/v1/imports/parse-runs/parse-run-7") {
         return new Response(JSON.stringify({ data: {
           parse_run_id: "parse-run-7", version: 7, state: "staged", row_count_staged: 1,
+          created_at: "2026-08-30T04:00:00.000Z",
         } }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (url.pathname === "/v1/imports/parse-runs/parse-run-7/rows") {
