@@ -18,9 +18,10 @@ type CSVInput struct {
 }
 
 type CSVParseOptions struct {
-	Identity ParserIdentity
-	Limits   ParserLimits
-	Consumer ParsedRowConsumer
+	Identity        ParserIdentity
+	Limits          ParserLimits
+	Consumer        ParsedRowConsumer
+	HeaderRowNumber uint64
 }
 
 type CSVParseResult struct {
@@ -105,7 +106,13 @@ func parseCSV(ctx context.Context, input CSVInput, kind ImportKind, kindAware bo
 		}
 		physicalLine, _ := reader.FieldPos(0)
 		if !headerFound {
-			if recordIsBlank(record) {
+			if options.HeaderRowNumber > 0 && logicalRecord < options.HeaderRowNumber {
+				continue
+			}
+			if recordIsBlank(record) || (options.HeaderRowNumber > 0 && logicalRecord != options.HeaderRowNumber) {
+				if options.HeaderRowNumber > 0 {
+					return CSVParseResult{}, newParserProblem(ProblemNoDataRows, ErrorReasonNoDataRows)
+				}
 				continue
 			}
 			if kindAware {

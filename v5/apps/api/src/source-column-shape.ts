@@ -9,25 +9,25 @@ export function bindCurrentSourceColumns(
 ): SourceColumnBinding {
   const currentByNormalizedHeader = new Map<string, number>();
   for (const [index, sourceHeader] of currentSourceColumns.entries()) {
-    const normalized = normalizeSourceHeader(sourceHeader);
+    const normalized = sourceHeaderIdentity(sourceHeader);
     if (!normalized || currentByNormalizedHeader.has(normalized)) return { ok: false };
     currentByNormalizedHeader.set(normalized, index);
   }
 
   for (const sourceHeader of relevantSavedHeaders) {
-    if (!currentByNormalizedHeader.has(normalizeSourceHeader(sourceHeader))) return { ok: false };
+    if (!currentByNormalizedHeader.has(sourceHeaderIdentity(sourceHeader))) return { ok: false };
   }
 
   return {
     ok: true,
     profileColumnIndexes: savedHeaders.map((sourceHeader) =>
-      currentByNormalizedHeader.get(normalizeSourceHeader(sourceHeader)) ?? -1),
+      currentByNormalizedHeader.get(sourceHeaderIdentity(sourceHeader)) ?? -1),
   };
 }
 
 export function sameSourceColumns(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every(
-    (sourceHeader, index) => normalizeSourceHeader(sourceHeader) === normalizeSourceHeader(right[index] ?? ""),
+    (sourceHeader, index) => sourceHeaderIdentity(sourceHeader) === sourceHeaderIdentity(right[index] ?? ""),
   );
 }
 
@@ -40,8 +40,11 @@ export function inferredSourceHeaderRowNumber(
   return firstDataRowNumber - 1;
 }
 
-function normalizeSourceHeader(sourceHeader: string): string {
-  return sourceHeader.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+export function sourceHeaderIdentity(sourceHeader: string): string {
+  const exact = sourceHeader.normalize("NFKC").trim().toLocaleLowerCase("en-US");
+  if (!exact) return "";
+  const semantic = exact.replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
+  return semantic || `symbol:${exact}`;
 }
 
 

@@ -19,9 +19,10 @@ const (
 // ParseRunRiverJobArgs is the stable Plan 09 enqueue contract consumed by the
 // Plan 11 worker. It contains no tenant, storage, checksum, or byte authority.
 type ParseRunRiverJobArgs struct {
-	ParseRunID     string `json:"parse_run_id"`
-	RequestRef     string `json:"request_ref"`
-	IdempotencyRef string `json:"idempotency_ref"`
+	ParseRunID     string               `json:"parse_run_id"`
+	RequestRef     string               `json:"request_ref"`
+	IdempotencyRef string               `json:"idempotency_ref"`
+	TableSelection *ParseTableSelection `json:"table_selection,omitempty"`
 }
 
 func (ParseRunRiverJobArgs) Kind() string { return ParseRunRiverJobKind }
@@ -59,7 +60,7 @@ func (enqueuer *RiverParseRunEnqueuer) EnqueueParseRunTx(ctx context.Context, tx
 		return ErrParseRunConfiguration
 	}
 	_, err := enqueuer.client.InsertTx(ctx, pgxTx, ParseRunRiverJobArgs{
-		ParseRunID: job.ParseRunID, RequestRef: job.RequestRef, IdempotencyRef: job.IdempotencyRef,
+		ParseRunID: job.ParseRunID, RequestRef: job.RequestRef, IdempotencyRef: job.IdempotencyRef, TableSelection: job.TableSelection,
 	}, &river.InsertOpts{Queue: ParseRunRiverQueue})
 	return err
 }

@@ -75,8 +75,8 @@ export default {
     extra: {
       ...(easBuild ? { eas: { projectId: "fixture-customer-app" } } : {}),
       zapna: {
-        apiBaseUrl: process.env?.EXPO_PUBLIC_ZAPNA_API_URL ?? "https://api.zapna.in",
-        kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "https://identity.zapna.in",
+        apiBaseUrl: process.env?.EXPO_PUBLIC_ZAPNA_API_URL ?? "http://127.0.0.1:3000",
+        kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "http://127.0.0.1:4433",
         mobileRelease: { buildNumber: "100", updateChannel },
         environmentChannels: { development: "development", preview: "preview", staging: "staging", production: "production" },
         bd001StoreSubmission: "blocked",

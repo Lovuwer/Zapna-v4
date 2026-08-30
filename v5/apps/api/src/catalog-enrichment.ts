@@ -3,6 +3,10 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { CanonicalVariantRecord, CatalogState } from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import type {
+  GtinReferenceLookup,
+  OpenFoodFactsReferenceCandidate,
+} from "./open-food-facts-reference.js";
 import { hasPhase1TaxonomyCategory, PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -39,7 +43,7 @@ type MappingProfileLookup = (input: Readonly<{
   mappingProfileId: string;
   storeId: string;
   outletId: string;
-}>) => CatalogEnrichmentMappingProfile | null;
+}>) => CatalogEnrichmentMappingProfile | null | Promise<CatalogEnrichmentMappingProfile | null>;
 
 export type AcceptedCatalogEnrichment = Readonly<{
   enrichmentReviewId: string;
@@ -52,6 +56,8 @@ export type AcceptedCatalogEnrichment = Readonly<{
     sourceProductIdentity: string;
     displayName: string;
     categoryId: string;
+    brand?: string;
+    openFoodFactsReference?: OpenFoodFactsReferenceCandidate;
     productFamily: Readonly<{
       productId: string;
       displayName: string;
@@ -95,8 +101,18 @@ type ProductEvidence = Readonly<{
   productRef: string;
   sourceProductIdentity: string;
   sourceName: string;
+  sourceBrand: string | null;
   sourceCategory: string | null;
   barcode: string | null;
+  sourcePack?: UnderstoodPack;
+  referenceCandidate?: OpenFoodFactsReferenceCandidate;
+}>;
+
+type ReferenceAssessment = Readonly<{
+  sourceProductIdentity: string;
+  status: "matching" | "conflict";
+  candidate: OpenFoodFactsReferenceCandidate;
+  reason?: string;
 }>;
 
 type ProviderName = Readonly<{
@@ -179,6 +195,12 @@ type FamilyProposal = Readonly<{
   reason?: string;
 }>;
 
+type VerifiedImageFallback = Readonly<{
+  sourceProductIdentity: string;
+  canonicalVariant: CanonicalVariantRecord;
+  reference: OpenFoodFactsReferenceCandidate;
+}>;
+
 type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
@@ -192,6 +214,8 @@ type ProposalRecord = Readonly<{
   families: readonly FamilyProposal[];
   sourceSkuCount: number;
   products: readonly ProductEvidence[];
+  references: readonly ReferenceAssessment[];
+  verifiedImageFallbacks: readonly VerifiedImageFallback[];
 }>;
 
 type Coordinates = Readonly<{
@@ -236,6 +260,8 @@ type EnrichmentProducts = Readonly<{
   products: readonly ProductEvidence[];
   lockedFamilies: readonly FamilyProposal[];
   sourceSkuCount: number;
+  references: readonly ReferenceAssessment[];
+  verifiedImageFallbacks: readonly VerifiedImageFallback[];
 }>;
 
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
@@ -248,6 +274,7 @@ export function registerCatalogEnrichmentRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
   catalogState: Pick<CatalogState, "readCanonicalVariants" | "readScope">,
+  gtinReferenceLookup?: Pick<GtinReferenceLookup, "lookupByGtin">,
 ): CatalogEnrichmentReviewLookup {
   const proposals = new Map<string, ProposalRecord>();
   const reviews = new Map<string, AcceptedCatalogEnrichment>();
@@ -263,7 +290,7 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      const profile = getProfile({
+      const profile = await getProfile({
         mappingProfileId: coordinates.mappingProfileId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,
@@ -307,6 +334,7 @@ export function registerCatalogEnrichmentRoutes(
           catalogState,
           request.params.storeId,
           request.params.outletId,
+          gtinReferenceLookup,
         );
       } catch {
         return reply.code(503).send({
@@ -338,7 +366,7 @@ export function registerCatalogEnrichmentRoutes(
 
       const names: NameProposal[] = products.map((product) => {
         const proposal = nameByRef.get(product.productRef)!;
-        const supported = nameSupportedBySource(product.sourceName, proposal.displayName);
+        const supported = nameSupportedByProductEvidence(product, proposal.displayName);
         const ready = proposal.confidence >= READY_CONFIDENCE && supported;
         return {
           sourceProductIdentity: product.sourceProductIdentity,
@@ -441,7 +469,10 @@ export function registerCatalogEnrichmentRoutes(
           canAcceptProposal,
           members: family.members.map((member) => {
             const product = productByRef.get(member.productRef)!;
-            const pack = understoodPack(product.sourceName);
+            const pack = understoodPack(product.sourceName) ??
+              (product.referenceCandidate?.quantity
+                ? understoodPack(product.referenceCandidate.quantity)
+                : undefined);
             const name = nameByRef.get(member.productRef);
             return {
               sourceProductIdentity: product.sourceProductIdentity,
@@ -476,6 +507,8 @@ export function registerCatalogEnrichmentRoutes(
         families,
         sourceSkuCount: enrichment.sourceSkuCount,
         products,
+        references: enrichment.references,
+        verifiedImageFallbacks: enrichment.verifiedImageFallbacks,
       };
       proposals.set(proposalId, record);
 
@@ -741,6 +774,14 @@ export function registerCatalogEnrichmentRoutes(
           sourceProductIdentity: product.sourceProductIdentity,
           displayName: name.displayName,
           categoryId,
+          ...(product.sourceBrand
+            ? { brand: product.sourceBrand }
+            : product.referenceCandidate?.brand
+              ? { brand: product.referenceCandidate.brand }
+              : {}),
+          ...(product.referenceCandidate
+            ? { openFoodFactsReference: product.referenceCandidate }
+            : {}),
           productFamily: {
             productId,
             displayName: family.displayName,
@@ -749,6 +790,22 @@ export function registerCatalogEnrichmentRoutes(
           },
         }];
       });
+
+      presentations.push(...proposal.verifiedImageFallbacks.map((fallback) => ({
+        sourceProductIdentity: fallback.sourceProductIdentity,
+        displayName: fallback.canonicalVariant.product.name,
+        categoryId: fallback.canonicalVariant.product.categoryId,
+        ...(fallback.canonicalVariant.product.brand ? { brand: fallback.canonicalVariant.product.brand } : {}),
+        openFoodFactsReference: fallback.reference,
+        productFamily: {
+          productId: fallback.canonicalVariant.product.id,
+          displayName: fallback.canonicalVariant.product.name,
+          variantLabel: fallback.canonicalVariant.variant.label,
+          ...(fallback.canonicalVariant.variant.packBaseQuantity === undefined
+            ? {}
+            : { packBaseQuantity: fallback.canonicalVariant.variant.packBaseQuantity }),
+        },
+      })));
 
       const enrichmentReviewId = randomUUID();
       const accepted: AcceptedCatalogEnrichment = {
@@ -838,6 +895,36 @@ function proposalResponse(record: ProposalRecord) {
       ].slice(0, 5).map(familyResponse),
       attention: attentionFamilies.map(familyResponse),
     },
+    references: {
+      summary: {
+        matching: record.references.filter((reference) => reference.status === "matching").length,
+        conflicts: record.references.filter((reference) => reference.status === "conflict").length,
+      },
+      examples: record.references
+        .filter((reference) => reference.status === "matching")
+        .slice(0, 5)
+        .map(referenceResponse),
+      conflicts: record.references
+        .filter((reference) => reference.status === "conflict")
+        .map(referenceResponse),
+    },
+  };
+}
+
+function referenceResponse(reference: ReferenceAssessment) {
+  const candidate = reference.candidate;
+  return {
+    sourceProductIdentity: reference.sourceProductIdentity,
+    status: reference.status,
+    gtin: candidate.gtin,
+    metadata: {
+      ...(candidate.name ? { name: candidate.name } : {}),
+      ...(candidate.brand ? { brand: candidate.brand } : {}),
+      ...(candidate.quantity ? { quantity: candidate.quantity } : {}),
+    },
+    ...(candidate.image ? { image: candidate.image } : {}),
+    provenance: candidate.provenance,
+    ...(reference.reason ? { reason: reference.reason } : {}),
   };
 }
 
@@ -1089,8 +1176,11 @@ async function loadProducts(
 
   const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
   const nameIndex = mappedIndex(profile, "display_name");
+  const brandIndex = mappedIndex(profile, "brand");
   const categoryIndex = mappedIndex(profile, "category");
   const barcodeIndex = mappedIndex(profile, "barcode");
+  const packSizeIndex = mappedIndex(profile, "pack_size");
+  const unitIndex = mappedIndex(profile, "unit");
   if (identityIndex < 0 || nameIndex === undefined) return incompatibleContract();
   const currentIndex = (profileIndex: number | undefined): number | undefined => {
     if (profileIndex === undefined) return undefined;
@@ -1099,8 +1189,11 @@ async function loadProducts(
   };
   const currentIdentityIndex = currentIndex(identityIndex);
   const currentNameIndex = currentIndex(nameIndex);
+  const currentBrandIndex = currentIndex(brandIndex);
   const currentCategoryIndex = currentIndex(categoryIndex);
   const currentBarcodeIndex = currentIndex(barcodeIndex);
+  const currentPackSizeIndex = currentIndex(packSizeIndex);
+  const currentUnitIndex = currentIndex(unitIndex);
   if (currentIdentityIndex === undefined || currentNameIndex === undefined) return mappingDriftFailure();
 
   const products: ProductEvidence[] = [];
@@ -1113,15 +1206,21 @@ async function loadProducts(
     const sourceCategory = currentCategoryIndex === undefined
       ? null
       : normalizedText(row.normalizedValues[`column:${currentCategoryIndex + 1}`] ?? "");
+    const sourceBrand = currentBrandIndex === undefined
+      ? null
+      : normalizedText(row.normalizedValues[`column:${currentBrandIndex + 1}`] ?? "");
     const barcode = currentBarcodeIndex === undefined
       ? null
       : normalizedText(row.normalizedValues[`column:${currentBarcodeIndex + 1}`] ?? "");
+    const sourcePack = mappedPackEvidence(row, currentPackSizeIndex, currentUnitIndex);
     products.push({
       productRef: `p${products.length + 1}`,
       sourceProductIdentity,
       sourceName,
+      sourceBrand,
       sourceCategory,
       barcode,
+      ...(sourcePack ? { sourcePack } : {}),
     });
   }
   if (products.length === 0) {
@@ -1135,6 +1234,7 @@ async function classifyEnrichmentProducts(
   catalogState: Pick<CatalogState, "readCanonicalVariants" | "readScope">,
   storeId: string,
   outletId: string,
+  gtinReferenceLookup?: Pick<GtinReferenceLookup, "lookupByGtin">,
 ): Promise<EnrichmentProducts> {
   const existingScope = await catalogState.readScope(storeId, outletId);
   const knownSourceIdentities = new Set(
@@ -1153,6 +1253,8 @@ async function classifyEnrichmentProducts(
   }
   const canonicalVariants = await catalogState.readCanonicalVariants([...gtins]);
   const result: ProductEvidence[] = [];
+  const references: ReferenceAssessment[] = [];
+  const verifiedImageFallbacks: VerifiedImageFallback[] = [];
   const lockedByProductId = new Map<string, {
     canonical: CanonicalVariantRecord;
     members: Array<FamilyProposal["members"][number]>;
@@ -1165,8 +1267,51 @@ async function classifyEnrichmentProducts(
     }
     const canonicalVariant = canonicalVariants.get(gtin);
     if (canonicalVariant?.verificationState !== "Verified") {
+      if (!canonicalVariant && gtinReferenceLookup) {
+        let candidate: OpenFoodFactsReferenceCandidate | undefined;
+        try {
+          candidate = gtinReferenceLookup.lookupByGtin(gtin);
+        } catch {
+          candidate = undefined;
+        }
+        if (candidate) {
+          const conflict = referenceConflictReason(product, gtin, candidate);
+          references.push({
+            sourceProductIdentity: product.sourceProductIdentity,
+            status: conflict ? "conflict" : "matching",
+            candidate,
+            ...(conflict ? { reason: conflict } : {}),
+          });
+          result.push(conflict ? product : { ...product, referenceCandidate: candidate });
+          continue;
+        }
+      }
       result.push(product);
       continue;
+    }
+    if (canonicalVariant.product.images.length === 0 && gtinReferenceLookup) {
+      let candidate: OpenFoodFactsReferenceCandidate | undefined;
+      try {
+        candidate = gtinReferenceLookup.lookupByGtin(gtin);
+      } catch {
+        candidate = undefined;
+      }
+      if (candidate?.image) {
+        const conflict = verifiedReferenceConflictReason(product, gtin, candidate, canonicalVariant);
+        references.push({
+          sourceProductIdentity: product.sourceProductIdentity,
+          status: conflict ? "conflict" : "matching",
+          candidate,
+          ...(conflict ? { reason: conflict } : {}),
+        });
+        if (!conflict) {
+          verifiedImageFallbacks.push({
+            sourceProductIdentity: product.sourceProductIdentity,
+            canonicalVariant,
+            reference: candidate,
+          });
+        }
+      }
     }
     const pack = understoodPack(product.sourceName);
     const locked = lockedByProductId.get(canonicalVariant.product.id) ?? {
@@ -1195,7 +1340,130 @@ async function classifyEnrichmentProducts(
     canonicalProductId: canonical.product.id,
     members,
   }));
-  return { products: result, lockedFamilies, sourceSkuCount: unknownProducts.length };
+  return { products: result, lockedFamilies, sourceSkuCount: unknownProducts.length, references, verifiedImageFallbacks };
+}
+
+function verifiedReferenceConflictReason(
+  product: ProductEvidence,
+  gtin: string,
+  candidate: OpenFoodFactsReferenceCandidate,
+  canonicalVariant: CanonicalVariantRecord,
+): string | null {
+  const sourceConflict = referenceConflictReason(product, gtin, candidate);
+  if (sourceConflict) return sourceConflict;
+  if (!candidate.name || !referenceIdentityCouldMatch(canonicalVariant.product.name, candidate)) {
+    return "The OFF product identity conflicts with the existing Verified Zapna canonical identity.";
+  }
+  if (canonicalVariant.product.brand && candidate.brand &&
+    canonicalName(canonicalVariant.product.brand) !== canonicalName(candidate.brand)) {
+    return "The OFF brand conflicts with the existing Verified Zapna canonical brand.";
+  }
+  const canonicalPack = understoodPack(`${canonicalVariant.variant.label} ${canonicalVariant.variant.unitLabel}`);
+  const candidatePack = candidate.quantity ? understoodPack(candidate.quantity) : understoodPack(candidate.name);
+  if (canonicalPack && candidatePack && canonicalPack.configurationKey !== candidatePack.configurationKey) {
+    return "The OFF pack evidence conflicts with the existing Verified Zapna canonical pack.";
+  }
+  return null;
+}
+
+function referenceConflictReason(
+  product: ProductEvidence,
+  gtin: string,
+  candidate: OpenFoodFactsReferenceCandidate,
+): string | null {
+  if (candidate.gtin !== gtin) {
+    return "The local OFF reference did not resolve to the same normalized trustworthy GTIN.";
+  }
+  if (!candidate.name) {
+    return "The OFF reference does not have enough product identity evidence for semantic validation.";
+  }
+
+  const sourcePacks = [understoodPack(product.sourceName), product.sourcePack]
+    .filter((pack): pack is UnderstoodPack => pack !== undefined);
+  const candidatePack = candidate.quantity
+    ? understoodPack(candidate.quantity)
+    : candidate.name
+      ? understoodPack(candidate.name)
+      : undefined;
+  if (
+    candidatePack &&
+    sourcePacks.some((sourcePack) =>
+      sourcePack.dimension !== candidatePack.dimension ||
+      sourcePack.configurationKey !== candidatePack.configurationKey)
+  ) {
+    return "The OFF pack evidence conflicts with the trusted store product evidence.";
+  }
+
+  if (candidate.name && !referenceIdentityCouldMatch(product.sourceName, candidate)) {
+    return "The OFF product identity conflicts with the trusted store product evidence.";
+  }
+
+  if (
+    product.sourceBrand &&
+    candidate.brand &&
+    canonicalName(product.sourceBrand) !== canonicalName(candidate.brand)
+  ) {
+    return "The OFF brand conflicts with the trusted store brand evidence.";
+  }
+
+  return null;
+}
+
+function referenceIdentityCouldMatch(
+  sourceName: string,
+  candidate: OpenFoodFactsReferenceCandidate,
+): boolean {
+  if (!candidate.name) return false;
+  const referenceNames = [
+    candidate.name,
+    ...(candidate.brand ? [`${candidate.brand} ${candidate.name}`] : []),
+  ];
+  return referenceNames.some((referenceName) => {
+    if (familyVariantConflict(sourceName, referenceName)) return false;
+    const sourceTokens = familyConsumerIdentityTokens(sourceName);
+    const referenceTokens = familyConsumerIdentityTokens(referenceName);
+    const differences = identityTokenDifferences(sourceTokens, referenceTokens);
+    if (differences.matched === 0) return false;
+    return differences.sourceOnly.length === 0;
+  });
+}
+
+function identityTokenDifferences(
+  sourceTokens: readonly string[],
+  referenceTokens: readonly string[],
+): Readonly<{ matched: number; sourceOnly: readonly string[]; referenceOnly: readonly string[] }> {
+  const remainingReference = [...referenceTokens];
+  const sourceOnly: string[] = [];
+  let matched = 0;
+  for (const sourceToken of sourceTokens) {
+    let matchIndex = remainingReference.findIndex((referenceToken) => referenceToken === sourceToken);
+    if (matchIndex < 0) {
+      matchIndex = remainingReference.findIndex((referenceToken) =>
+        isOneCharacterSpellingCleanup(sourceToken, referenceToken));
+    }
+    if (matchIndex < 0) {
+      sourceOnly.push(sourceToken);
+      continue;
+    }
+    matched += 1;
+    remainingReference.splice(matchIndex, 1);
+  }
+  return { matched, sourceOnly, referenceOnly: remainingReference };
+}
+
+function mappedPackEvidence(
+  row: SourceSkuPreviewStagedRow,
+  packSizeIndex: number | undefined,
+  unitIndex: number | undefined,
+): UnderstoodPack | undefined {
+  if (packSizeIndex === undefined) return undefined;
+  const packSize = normalizedText(row.normalizedValues[`column:${packSizeIndex + 1}`] ?? "");
+  if (!packSize) return undefined;
+  const pack = understoodPack(packSize);
+  if (pack) return pack;
+  if (unitIndex === undefined) return undefined;
+  const unit = normalizedText(row.normalizedValues[`column:${unitIndex + 1}`] ?? "");
+  return unit ? understoodPack(`${packSize} ${unit}`) : undefined;
 }
 
 function mappedIndex(profile: CatalogEnrichmentMappingProfile, targetField: string): number | undefined {
@@ -1221,12 +1489,22 @@ async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<P
       productRef: product.productRef,
       sourceName: product.sourceName,
       ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
+      ...(product.referenceCandidate
+        ? {
+            referenceCandidate: {
+              source: product.referenceCandidate.provenance.source,
+              ...(product.referenceCandidate.name ? { name: product.referenceCandidate.name } : {}),
+              ...(product.referenceCandidate.brand ? { brand: product.referenceCandidate.brand } : {}),
+              ...(product.referenceCandidate.quantity ? { quantity: product.referenceCandidate.quantity } : {}),
+            },
+          }
+        : {}),
     })),
     sourceCategories,
     allowedTaxonomy: taxonomyProviderInput(),
   };
   const parsed = await geminiJson(
-    "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Also organize every supplied product into exactly one customer Product family: only different pack size/count/quantity of substantially the same consumer product may share a family; flavor, formulation, or materially different products must remain separate. For each family return a customer family displayName and one pack/count variantLabel per member. Use lower confidence for ambiguous grouping. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], individualCategories [{productRef,categoryId,confidence}] for every product without a source category, and families [{displayName,confidence,members:[{productRef,variantLabel}]}] covering every supplied product exactly once.",
+    "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. A product may also include a referenceCandidate from Open Food Facts; the server has already semantically validated that candidate against trusted store evidence, so it may assist display name, brand/pack understanding, and category classification, but it is supporting evidence rather than canonical authority. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Also organize every supplied product into exactly one customer Product family: only different pack size/count/quantity of substantially the same consumer product may share a family; flavor, formulation, or materially different products must remain separate. For each family return a customer family displayName and one pack/count variantLabel per member. Use lower confidence for ambiguous grouping. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], individualCategories [{productRef,categoryId,confidence}] for every product without a source category, and families [{displayName,confidence,members:[{productRef,variantLabel}]}] covering every supplied product exactly once.",
     providerInput,
   );
   return parseProviderResult(parsed, products, sourceCategories);
@@ -1621,13 +1899,22 @@ function mergeLockedAndProposedFamilies(
 
 function familyCanAttachToLocked(proposed: FamilyProposal, locked: FamilyProposal): boolean {
   if (!locked.canonicalProductId || !proposed.canAcceptProposal) return false;
-  if (!familyIdentitiesCouldMatch([
-    locked.displayName,
-    ...proposed.members.map((member) => member.sourceName),
-  ])) return false;
+  if (!proposed.members.every((member) => familyIdentityMatchesLocked(locked.displayName, member.sourceName))) return false;
   return familySourceNamesHaveCompatiblePacks(
     [...locked.members, ...proposed.members].map((member) => member.sourceName),
   );
+}
+
+function familyIdentityMatchesLocked(lockedDisplayName: string, sourceName: string): boolean {
+  if (familyVariantConflict(lockedDisplayName, sourceName)) return false;
+  const lockedTokens = familyConsumerIdentityTokens(lockedDisplayName);
+  const sourceTokens = familyConsumerIdentityTokens(sourceName);
+  if (familyIdentityTokensEquivalent(lockedTokens, sourceTokens)) return true;
+  const sourceSet = new Set(sourceTokens);
+  if (lockedTokens.every((token) => sourceSet.has(token))) return true;
+  const lockedSet = new Set(lockedTokens);
+  if (sourceTokens.every((token) => lockedSet.has(token))) return true;
+  return nameSupportedBySource(sourceName, lockedDisplayName);
 }
 
 function trustedFamilyDisplayName(
@@ -1635,20 +1922,29 @@ function trustedFamilyDisplayName(
   products: readonly ProductEvidence[],
   nameByRef: ReadonlyMap<string, ProviderName>,
 ): string {
-  if (products.every((product) => familyDisplayNameSupportedBySource(product.sourceName, providerDisplayName))) {
+  if (products.every((product) => familyDisplayNameSupportedByProductEvidence(product, providerDisplayName))) {
     return providerDisplayName;
   }
 
   const first = products[0]!;
   const proposedName = nameByRef.get(first.productRef);
-  const sourceBackedName = proposedName && nameSupportedBySource(first.sourceName, proposedName.displayName)
+  const sourceBackedName = proposedName && nameSupportedByProductEvidence(first, proposedName.displayName)
     ? proposedName.displayName
     : first.sourceName;
   const fallback = stripPackAndPackaging(sourceBackedName);
-  if (fallback && products.every((product) => familyDisplayNameSupportedBySource(product.sourceName, fallback))) {
+  if (fallback && products.every((product) => familyDisplayNameSupportedByProductEvidence(product, fallback))) {
     return fallback;
   }
   return stripPackAndPackaging(first.sourceName) || first.sourceName;
+}
+
+function familyDisplayNameSupportedByProductEvidence(
+  product: ProductEvidence,
+  displayName: string,
+): boolean {
+  if (familyDisplayNameSupportedBySource(product.sourceName, displayName)) return true;
+  const referenceName = product.referenceCandidate?.name;
+  return referenceName ? familyDisplayNameSupportedBySource(referenceName, displayName) : false;
 }
 
 function familyDisplayNameSupportedBySource(sourceName: string, displayName: string): boolean {
@@ -1694,6 +1990,12 @@ function nameSupportedBySource(sourceName: string, displayName: string): boolean
   if (canonicalName(sourceWithoutPackaging) === displayCanonical) return true;
   if (hasSingleSupportedSpellingCleanup(sourceWithoutPackaging, displayName)) return true;
   return matchesDocumentedNameExpansion(sourceWithoutPackaging, displayName);
+}
+
+function nameSupportedByProductEvidence(product: ProductEvidence, displayName: string): boolean {
+  if (nameSupportedBySource(product.sourceName, displayName)) return true;
+  const referenceName = product.referenceCandidate?.name;
+  return referenceName ? nameSupportedBySource(referenceName, displayName) : false;
 }
 
 function canonicalName(value: string): string {

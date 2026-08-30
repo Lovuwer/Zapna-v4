@@ -1280,9 +1280,11 @@ func (ImportParserRowState) Schema(huma.Registry) *huma.Schema {
 }
 
 type CreateImportParseRunRequest struct {
-	UploadID ImportParserUUID `json:"upload_id"`
-	StoreID  ImportParserUUID `json:"store_id"`
-	OutletID ImportParserUUID `json:"outlet_id"`
+	UploadID        ImportParserUUID `json:"upload_id"`
+	StoreID         ImportParserUUID `json:"store_id"`
+	OutletID        ImportParserUUID `json:"outlet_id"`
+	SourceSheetName string           `json:"source_sheet_name,omitempty" minLength:"1" maxLength:"200"`
+	HeaderRowNumber uint64           `json:"header_row_number,omitempty" minimum:"1" maximum:"25"`
 }
 
 type ImportParseRunCreated struct {

@@ -12,6 +12,7 @@ import type {
   CatalogState,
 } from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import type { OpenFoodFactsReferenceCandidate } from "./open-food-facts-reference.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
   SourceSkuPreviewBackend,
@@ -48,7 +49,7 @@ type MappingProfileLookup = (input: Readonly<{
   mappingProfileId: string;
   storeId: string;
   outletId: string;
-}>) => CatalogPublicationMappingProfile | null;
+}>) => CatalogPublicationMappingProfile | null | Promise<CatalogPublicationMappingProfile | null>;
 
 type PublicationRequest = Readonly<{
   mappingProfileId?: unknown;
@@ -69,12 +70,19 @@ type TrustedPresentation = Readonly<{
   sourceProductIdentity: string;
   categoryId: string;
   displayName: string | null;
+  brand?: string;
+  openFoodFactsReference?: OpenFoodFactsReferenceCandidate;
   productFamily: Readonly<{
     productId: string;
     displayName: string;
     variantLabel: string;
     packBaseQuantity?: number;
   }> | null;
+}>;
+
+type FamilyProductPresentation = Readonly<{
+  product: CanonicalProductPresentation;
+  openFoodFactsReference?: OpenFoodFactsReferenceCandidate;
 }>;
 
 type ParsedPublicationRequest = Readonly<{
@@ -112,7 +120,7 @@ type PreparedRow = Readonly<{
 }>;
 
 type PublicationLoadResult =
-  | Readonly<{ ok: true; rows: readonly PreparedRow[] }>
+  | Readonly<{ ok: true; rows: readonly PreparedRow[]; sourceSnapshot: Readonly<{ parseRunId: string; createdAt: string }> }>
   | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
 
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
@@ -162,7 +170,7 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
-      const profile = getProfile({
+      const profile = await getProfile({
         mappingProfileId: parsed.mappingProfileId,
         storeId: request.params.storeId,
         outletId: request.params.outletId,
@@ -201,6 +209,10 @@ export function registerCatalogPublicationRoutes(
           sourceProductIdentity: presentation.sourceProductIdentity,
           categoryId: presentation.categoryId,
           displayName: presentation.displayName,
+          ...(presentation.brand ? { brand: presentation.brand } : {}),
+          ...(presentation.openFoodFactsReference
+            ? { openFoodFactsReference: presentation.openFoodFactsReference }
+            : {}),
           productFamily: presentation.productFamily,
         }));
       } else if (parsed.presentations) {
@@ -238,10 +250,19 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
+      if (existingScope?.sourceSnapshot &&
+        snapshotIsOlderOrAmbiguous(loaded.sourceSnapshot, existingScope.sourceSnapshot)) {
+        return reply.code(409).send({
+          code: "catalog.stale_snapshot",
+          title: "A newer inventory snapshot has already been applied. Refresh before publishing this older snapshot.",
+        });
+      }
+
       const products: CatalogProductRecord[] = existingScope
         ? structuredClone([...existingScope.products])
         : [];
       const existingListings = indexExistingListings(products);
+      const productIndexById = new Map(products.map((product, index) => [product.id, index] as const));
       const disappearance = existingScope
         ? recurringDisappearancePlan(existingScope.publicationKey, parsed, loaded.rows, products, existingListings)
         : null;
@@ -295,6 +316,7 @@ export function registerCatalogPublicationRoutes(
         presentations,
         familyProducts,
         products,
+        productIndexById,
         existingListings,
         existingScope !== null,
         canonicalVariants,
@@ -333,7 +355,7 @@ export function registerCatalogPublicationRoutes(
             request.params.storeId,
             request.params.outletId,
             existingScope.publicationKey,
-            { publicationKey, products, result },
+            { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
             canonicalDecisions,
           );
           if (!persisted.replaced) {
@@ -359,7 +381,7 @@ export function registerCatalogPublicationRoutes(
         persisted = await catalogState.publishFirstScope(
           request.params.storeId,
           request.params.outletId,
-          { publicationKey, products, result },
+          { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
           canonicalDecisions,
         );
       } catch {
@@ -388,10 +410,14 @@ function familyProductPresentations(
   rows: readonly PreparedRow[],
   presentations: ReadonlyMap<string, TrustedPresentation>,
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
-): ReadonlyMap<string, CanonicalProductPresentation> {
+): ReadonlyMap<string, FamilyProductPresentation> {
   const candidates = new Map<string, Readonly<{
     sourceProductIdentity: string;
-    product: CanonicalProductPresentation;
+    presentation: FamilyProductPresentation;
+  }>>();
+  const imageCandidates = new Map<string, Readonly<{
+    sourceProductIdentity: string;
+    reference: OpenFoodFactsReferenceCandidate;
   }>>();
   for (const row of rows) {
     if (row.errors.length > 0 || !row.sourceProductIdentity) continue;
@@ -400,23 +426,50 @@ function familyProductPresentations(
     if (!presentation || !family) continue;
     const placement = categoryPlacement(presentation.categoryId);
     if (!placement) continue;
+    if (presentation.openFoodFactsReference?.image) {
+      const currentImage = imageCandidates.get(family.productId);
+      if (!currentImage || currentImage.sourceProductIdentity.localeCompare(row.sourceProductIdentity) > 0) {
+        imageCandidates.set(family.productId, {
+          sourceProductIdentity: row.sourceProductIdentity,
+          reference: presentation.openFoodFactsReference,
+        });
+      }
+    }
     const current = candidates.get(family.productId);
     if (current && current.sourceProductIdentity.localeCompare(row.sourceProductIdentity) <= 0) continue;
     candidates.set(family.productId, {
       sourceProductIdentity: row.sourceProductIdentity,
-      product: {
-        id: family.productId,
-        name: family.displayName,
-        images: [],
-        categoryId: placement.rootCategoryId,
-        ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
-        ...(row.brand ? { brand: row.brand } : {}),
+      presentation: {
+        product: {
+          id: family.productId,
+          name: family.displayName,
+          images: [],
+          categoryId: placement.rootCategoryId,
+          ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
+          ...(row.brand
+            ? { brand: row.brand }
+            : presentation.brand
+              ? { brand: presentation.brand }
+              : {}),
+        },
       },
     });
   }
 
-  const result = new Map<string, CanonicalProductPresentation>(
-    [...candidates].map(([productId, candidate]) => [productId, candidate.product] as const),
+  const result = new Map<string, FamilyProductPresentation>(
+    [...candidates].map(([productId, candidate]) => {
+      const imageReference = imageCandidates.get(productId)?.reference;
+      return [
+        productId,
+        {
+          product: {
+            ...candidate.presentation.product,
+            images: imageReference?.image ? [imageReference.image.url] : [],
+          },
+          ...(imageReference ? { openFoodFactsReference: imageReference } : {}),
+        },
+      ] as const;
+    }),
   );
   const verified = [...canonicalVariants.values()]
     .filter((variant) => variant.verificationState === "Verified")
@@ -424,17 +477,60 @@ function familyProductPresentations(
   const anchoredProductIds = new Set<string>();
   for (const variant of verified) {
     if (anchoredProductIds.has(variant.product.id)) continue;
-    result.set(variant.product.id, variant.product);
+    const candidate = result.get(variant.product.id);
+    const useValidatedOffImage =
+      variant.product.images.length === 0 &&
+      candidate?.openFoodFactsReference?.image !== undefined &&
+      candidate.product.images.length > 0;
+    result.set(
+      variant.product.id,
+      useValidatedOffImage
+        ? {
+            product: { ...variant.product, images: candidate.product.images },
+            openFoodFactsReference: candidate.openFoodFactsReference,
+          }
+        : { product: variant.product },
+    );
     anchoredProductIds.add(variant.product.id);
   }
   return result;
 }
 
+function openFoodFactsCanonicalProvenance(
+  structuredCandidate: OpenFoodFactsReferenceCandidate | undefined,
+  imageCandidate: OpenFoodFactsReferenceCandidate | undefined,
+): Pick<Extract<CanonicalCatalogDecision, { type: "verify" }>["provenance"], "openFoodFacts"> | Record<never, never> {
+  const structuredData = structuredCandidate
+    ? {
+        ...structuredCandidate.provenance,
+        ...(structuredCandidate.name ? { name: structuredCandidate.name } : {}),
+        ...(structuredCandidate.brand ? { brand: structuredCandidate.brand } : {}),
+        ...(structuredCandidate.quantity ? { quantity: structuredCandidate.quantity } : {}),
+      }
+    : undefined;
+  const image = imageCandidate?.image
+    ? {
+        ...imageCandidate.provenance,
+        url: imageCandidate.image.url,
+        imageSource: imageCandidate.image.source,
+        imageLicense: imageCandidate.image.license,
+      }
+    : undefined;
+  if (!structuredData && !image) return {};
+  return {
+    openFoodFacts: {
+      ...(structuredData ? { structuredData } : {}),
+      ...(image ? { image } : {}),
+    },
+  };
+}
+
 function publicationRow(
   row: PreparedRow,
   presentations: ReadonlyMap<string, TrustedPresentation>,
-  familyProducts: ReadonlyMap<string, CanonicalProductPresentation>,
+  familyProducts: ReadonlyMap<string, FamilyProductPresentation>,
   products: CatalogProductRecord[],
+  productIndexById: Map<string, number>,
   existingListings: ReadonlyMap<string, ExistingListingLocation>,
   recurringSnapshot: boolean,
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
@@ -487,6 +583,30 @@ function publicationRow(
         "This source evidence materially conflicts with the Verified GTIN and was quarantined for review.",
       );
     }
+    let reusableCanonical = canonicalVariant;
+    const validatedReference = presentation?.openFoodFactsReference;
+    if (
+      persistedCanonicalVariant &&
+      canonicalVariant.product.images.length === 0 &&
+      validatedReference?.image &&
+      validatedReference.gtin === canonicalVariant.gtin
+    ) {
+      canonicalDecisions.push({
+        type: "enrich_image",
+        gtin: canonicalVariant.gtin,
+        canonicalVariantId: canonicalVariant.canonicalVariantId,
+        imageUrl: validatedReference.image.url,
+        provenance: {
+          ...validatedReference.provenance,
+          imageSource: validatedReference.image.source,
+          imageLicense: validatedReference.image.license,
+        },
+      });
+      reusableCanonical = {
+        ...canonicalVariant,
+        product: { ...canonicalVariant.product, images: [validatedReference.image.url] },
+      };
+    }
     if (persistedCanonicalVariant) {
       addCanonicalDecision(canonicalDecisions, {
         type: "reuse",
@@ -494,7 +614,7 @@ function publicationRow(
         canonicalVariantId: canonicalVariant.canonicalVariantId,
       });
     }
-    return reusedCanonicalPublicationRow(row, canonicalVariant, products);
+    return reusedCanonicalPublicationRow(row, reusableCanonical, products, productIndexById);
   }
   if (recurringSnapshot && !presentation) {
     return {
@@ -525,7 +645,8 @@ function publicationRow(
 
   const placement = categoryPlacement(presentation.categoryId)!;
   const productId = presentation.productFamily?.productId ?? randomUUID();
-  const familyProduct = presentation.productFamily ? familyProducts.get(productId) : undefined;
+  const familyProductPresentation = presentation.productFamily ? familyProducts.get(productId) : undefined;
+  const familyProduct = familyProductPresentation?.product;
   const listingId = randomUUID();
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
@@ -568,12 +689,15 @@ function publicationRow(
         available: inStock,
       },
   };
-  const existingFamilyIndex = products.findIndex((candidate) => candidate.id === productId);
+  const existingFamilyIndex = productIndexById.get(productId) ?? -1;
   let product: CatalogProductRecord;
   if (existingFamilyIndex >= 0) {
     const existingFamily = products[existingFamilyIndex]!;
     product = {
       ...existingFamily,
+      ...(existingFamily.images.length === 0 && familyProduct?.images.length
+        ? { images: familyProduct.images }
+        : {}),
       variants: [...existingFamily.variants, listing],
     };
     products[existingFamilyIndex] = product;
@@ -582,15 +706,22 @@ function publicationRow(
       ...(familyProduct ?? {
         id: productId,
         name: productName,
-        images: [],
+        images: presentation.openFoodFactsReference?.image
+          ? [presentation.openFoodFactsReference.image.url]
+          : [],
         categoryId: placement.rootCategoryId,
         ...(placement.subcategoryId ? { subcategoryId: placement.subcategoryId } : {}),
-        ...(row.brand ? { brand: row.brand } : {}),
+        ...(row.brand
+          ? { brand: row.brand }
+          : presentation.brand
+            ? { brand: presentation.brand }
+            : {}),
       }),
       etaMins: 0,
       variants: [listing],
     };
     products.push(product);
+    productIndexById.set(product.id, products.length - 1);
   }
 
   let verificationState: "Candidate" | "Verified" | undefined;
@@ -604,6 +735,12 @@ function publicationRow(
       provenance: {
         source: "operator_confirmed_catalog_publication",
         sourceProductIdentity,
+        ...openFoodFactsCanonicalProvenance(
+          presentation.openFoodFactsReference,
+          presentation.productFamily
+            ? familyProductPresentation?.openFoodFactsReference
+            : presentation.openFoodFactsReference,
+        ),
       },
       canonicalVariant: {
         canonicalVariantId: randomUUID(),
@@ -834,6 +971,7 @@ function blockedCanonicalPublicationRow(
 type PackSemantic = Readonly<{
   dimension: "mass" | "volume";
   baseQuantity: number;
+  configurationKey: string;
 }>;
 
 function materialCanonicalConflict(row: PreparedRow, canonicalVariant: CanonicalVariantRecord): boolean {
@@ -844,7 +982,9 @@ function materialCanonicalConflict(row: PreparedRow, canonicalVariant: Canonical
   if (
     sourcePack &&
     canonicalPack &&
-    (sourcePack.dimension !== canonicalPack.dimension || sourcePack.baseQuantity !== canonicalPack.baseQuantity)
+    (sourcePack.dimension !== canonicalPack.dimension ||
+      sourcePack.baseQuantity !== canonicalPack.baseQuantity ||
+      sourcePack.configurationKey !== canonicalPack.configurationKey)
   ) {
     return true;
   }
@@ -954,7 +1094,8 @@ function strongIdentitySignature(value: string): StrongIdentitySignature | null 
   const normalized = value
     .toLowerCase()
     .replace(/coca[\s-]*cola/g, " cocacola ")
-    .replace(/\bcoke\b/g, " cocacola ");
+    .replace(/\bcoke\b/g, " cocacola ")
+    .replace(/\bsoft\s+drinks?\b/g, " drink ");
   const tokens = normalized.match(/[a-z][a-z0-9]*/g) ?? [];
   const strongTokens = tokens.filter((token) =>
     token.length > 2 &&
@@ -1030,6 +1171,8 @@ function addCanonicalDecision(
   decisions: CanonicalCatalogDecision[],
   decision: Extract<CanonicalCatalogDecision, { type: "reuse" | "quarantine" }>,
 ): void {
+  if (decision.type === "quarantine" && decisions.some((candidate) =>
+    candidate.type === "quarantine" && candidate.gtin === decision.gtin)) return;
   const existingIndex = decisions.findIndex((candidate) => {
     if (candidate.type === "verify") return candidate.canonicalVariant.gtin === decision.gtin;
     return candidate.gtin === decision.gtin;
@@ -1048,23 +1191,39 @@ function addCanonicalDecision(
 }
 
 function packSemantic(value: string): PackSemantic | null {
+  const multiplied = value.match(/(?:^|\s)(\d+)\s*[x\u00D7]\s*(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  if (multiplied) {
+    const count = Number(multiplied[1]);
+    const quantity = basePackQuantity(Number(multiplied[2]), multiplied[3]!);
+    if (Number.isSafeInteger(count) && count > 0 && quantity !== null) {
+      const dimension = /^(?:ml|l)$/i.test(multiplied[3]!) ? "volume" as const : "mass" as const;
+      return { dimension, baseQuantity: count * quantity, configurationKey: `${dimension}:${count}x${quantity}` };
+    }
+  }
   const match = value.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
   if (!match) return null;
-  const quantity = Number(match[1]);
+  const quantity = basePackQuantity(Number(match[1]), match[2]!);
+  if (quantity === null) return null;
+  const dimension = /^(?:ml|l)$/i.test(match[2]!) ? "volume" as const : "mass" as const;
+  return { dimension, baseQuantity: quantity, configurationKey: `${dimension}:1x${quantity}` };
+}
+
+function basePackQuantity(quantity: number, unit: string): number | null {
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
-  switch (match[2]!.toLowerCase()) {
-    case "ml": return { dimension: "volume", baseQuantity: quantity };
-    case "l": return { dimension: "volume", baseQuantity: quantity * 1000 };
-    case "g": return { dimension: "mass", baseQuantity: quantity };
-    case "kg": return { dimension: "mass", baseQuantity: quantity * 1000 };
+  switch (unit.toLowerCase()) {
+    case "ml":
+    case "g": return quantity;
+    case "l":
+    case "kg": return quantity * 1000;
+    default: return null;
   }
-  return null;
 }
 
 function reusedCanonicalPublicationRow(
   row: PreparedRow,
   canonicalVariant: CanonicalVariantRecord,
   products: CatalogProductRecord[],
+  productIndexById: Map<string, number>,
 ) {
   const listingId = randomUUID();
   const sellingPricePaise = row.sellingPricePaise!;
@@ -1103,11 +1262,14 @@ function reusedCanonicalPublicationRow(
         available: inStock,
       },
     };
-  const existingProductIndex = products.findIndex((product) => product.id === canonicalVariant.product.id);
+  const existingProductIndex = productIndexById.get(canonicalVariant.product.id) ?? -1;
   if (existingProductIndex >= 0) {
     const existingProduct = products[existingProductIndex]!;
     products[existingProductIndex] = {
       ...canonicalVariant.product,
+      images: canonicalVariant.product.images.length > 0
+        ? canonicalVariant.product.images
+        : existingProduct.images,
       etaMins: 0,
       variants: [...existingProduct.variants, listing],
     };
@@ -1117,6 +1279,7 @@ function reusedCanonicalPublicationRow(
       etaMins: 0,
       variants: [listing],
     });
+    productIndexById.set(canonicalVariant.product.id, products.length - 1);
   }
 
   return {
@@ -1232,7 +1395,11 @@ async function loadValidatedRows(
     }
   }
 
-  return { ok: true, rows: prepared };
+  return {
+    ok: true,
+    rows: prepared,
+    sourceSnapshot: { parseRunId: input.parseRunId, createdAt: summaryResult.data.createdAt },
+  };
 }
 
 function prepareRow(
@@ -1440,7 +1607,22 @@ function validSummary(summary: SourceSkuPreviewParseRunSummary, parseRunId: stri
     Number.isSafeInteger(summary.version) &&
     summary.version >= 1 &&
     (summary.stagedRowCount === undefined ||
-      (Number.isSafeInteger(summary.stagedRowCount) && summary.stagedRowCount >= 0 && summary.stagedRowCount <= MAX_ROWS));
+      (Number.isSafeInteger(summary.stagedRowCount) && summary.stagedRowCount >= 0 && summary.stagedRowCount <= MAX_ROWS)) &&
+    validSnapshotTimestamp(summary.createdAt);
+}
+
+function validSnapshotTimestamp(value: unknown): value is string {
+  return typeof value === "string" && value.trim() === value && value.length > 0 && Number.isFinite(Date.parse(value));
+}
+
+function snapshotIsOlderOrAmbiguous(
+  incoming: Readonly<{ parseRunId: string; createdAt: string }>,
+  current: Readonly<{ parseRunId: string; createdAt: string }>,
+): boolean {
+  const incomingTime = Date.parse(incoming.createdAt);
+  const currentTime = Date.parse(current.createdAt);
+  if (incomingTime < currentTime) return true;
+  return incomingTime === currentTime && incoming.parseRunId !== current.parseRunId;
 }
 
 function validStagedRow(row: SourceSkuPreviewStagedRow): boolean {

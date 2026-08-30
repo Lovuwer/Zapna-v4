@@ -35,6 +35,7 @@ type ParseRunWorkerJob struct {
 	ParseRunID     string
 	RequestRef     string
 	IdempotencyRef string
+	TableSelection *ParseTableSelection
 	Attempt        int
 	MaxAttempts    int
 }
@@ -130,7 +131,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 
 	outcome := parseRunWorkerOutcome{}
 	err = worker.store.WithParseRunTenant(ctx, authority, requestID, ParseRunWorkerActor, func(ctx context.Context, tx ParseRunWorkerTransaction) error {
-		return worker.runTenant(ctx, tx, authority, identity, requestID, &outcome)
+		return worker.runTenant(ctx, tx, authority, identity, job.TableSelection, requestID, &outcome)
 	})
 	if err == nil {
 		if outcome.replay {
@@ -187,7 +188,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	return nil
 }
 
-func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTransaction, authority ParseRunWorkerAuthority, identity ParserIdentity, requestID string, outcome *parseRunWorkerOutcome) error {
+func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTransaction, authority ParseRunWorkerAuthority, identity ParserIdentity, tableSelection *ParseTableSelection, requestID string, outcome *parseRunWorkerOutcome) error {
 	if tx == nil {
 		return ErrParseRunWorkerConfiguration
 	}
@@ -259,7 +260,7 @@ func (worker *ParseRunWorker) runTenant(ctx context.Context, tx ParseRunWorkerTr
 		return normalizeWorkerSourceError(err)
 	}
 	consumer := parseRunRowConsumer{tx: tx, authority: current, checkpoint: checkpoint}
-	counts, parseErr := worker.parse(ctx, spool, source.Readiness.FinalSizeBytes, identity, authority.SourceFormat, consumer)
+	counts, parseErr := worker.parse(ctx, spool, source.Readiness.FinalSizeBytes, identity, authority.SourceFormat, tableSelection, consumer)
 	closeErr := spool.Close()
 	if parseErr != nil || closeErr != nil {
 		return errors.Join(parseErr, closeErr)
@@ -295,13 +296,22 @@ func (worker *ParseRunWorker) checkpoint(ctx context.Context, tx ParseRunWorkerT
 	return nil
 }
 
-func (worker *ParseRunWorker) parse(ctx context.Context, spool *seekableSpool, size int64, identity ParserIdentity, format SourceFormat, consumer ParsedRowConsumer) (parserRowCounts, error) {
+func (worker *ParseRunWorker) parse(ctx context.Context, spool *seekableSpool, size int64, identity ParserIdentity, format SourceFormat, tableSelection *ParseTableSelection, consumer ParsedRowConsumer) (parserRowCounts, error) {
 	switch format {
 	case SourceFormatCSV:
-		result, err := ParseCSVWithKind(ctx, CSVInput{Reader: spool, SizeBytes: size}, identity.ImportKind, CSVParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
+		var headerRow uint64
+		if tableSelection != nil {
+			headerRow = tableSelection.HeaderRowNumber
+		}
+		result, err := ParseCSVWithKind(ctx, CSVInput{Reader: spool, SizeBytes: size}, identity.ImportKind, CSVParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer, HeaderRowNumber: headerRow})
 		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	case SourceFormatXLSX:
-		result, err := ParseXLSXWithKind(ctx, XLSXInput{Reader: spool, SizeBytes: size}, identity.ImportKind, XLSXParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
+		var sheet string
+		var headerRow uint64
+		if tableSelection != nil {
+			sheet, headerRow = tableSelection.SourceSheetName, tableSelection.HeaderRowNumber
+		}
+		result, err := ParseXLSXWithKind(ctx, XLSXInput{Reader: spool, SizeBytes: size}, identity.ImportKind, XLSXParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer, SourceSheetName: sheet, HeaderRowNumber: headerRow})
 		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	default:
 		return parserRowCounts{}, ProblemUnsupportedFileType

@@ -370,6 +370,52 @@ test("golden 09 rejects duplicate normalized headers before provider review", as
   }
 });
 
+test("Unicode and symbol-only source headers remain distinct during mapping review", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      mappings: [
+        { sourceHeader: "????", targetField: "item_code", confidence: 0.99, explanation: "Stable item identifier." },
+        { sourceHeader: "?", targetField: "selling_price_paise", confidence: 0.99, explanation: "Selling price." },
+        { sourceHeader: "Item Name", targetField: "display_name", confidence: 0.99, explanation: "Product name." },
+      ],
+      uncertainties: [],
+    }) }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const app = buildAuthorizedApp();
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["????", "?", "Item Name"],
+        rows: [
+          ["100482", "42", "Coca-Cola 750ml"],
+          ["100483", "72", "Pepsi 1L"],
+          ["100484", "40", "Sprite 750ml"],
+        ],
+      },
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    assert.deepEqual(response.json().mappingRows.map((row: { sourceHeader: string }) => row.sourceHeader), ["????", "?", "Item Name"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalApiKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = originalModel;
+    await app.close();
+  }
+});
+
 test("a human may choose another explicitly stable source field when Item Code and barcode are unavailable", async () => {
   const originalFetch = globalThis.fetch;
   const originalApiKey = process.env.GEMINI_API_KEY;

@@ -43,7 +43,7 @@ export type OperatorDashboardApiClient = Readonly<{
   readUploadMetadata(input: { uploadId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   cancelUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   attachCatalogPrimaryImage(input: { listingId: string; imageUploadId: string; expectedListingVersion: number; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogPrimaryImageResponse"]>>;
-  createParseRun(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
+  createParseRun(input: { uploadId: string; sourceSheetName: string; headerRowNumber: number; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
   readParseRun(input: { parseRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunSummary"]>>;
   listParseRows(input: { parseRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; includeRaw?: boolean; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunRowsData"]>>;
   createMappingRun(input: { parseRunId: string; mode: "deterministic_only" | "provider_if_available"; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingRunResponse"]>>;
@@ -266,7 +266,7 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   }));
   client.createParseRun = (input) => read(generated.POST("/v1/imports/parse-runs", {
     params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
-    body: { upload_id: input.uploadId, store_id: input.scope.storeId, outlet_id: input.scope.outletId }, signal: input.signal
+    body: { upload_id: input.uploadId, store_id: input.scope.storeId, outlet_id: input.scope.outletId, source_sheet_name: input.sourceSheetName, header_row_number: input.headerRowNumber }, signal: input.signal
   }));
   client.readParseRun = (input) => read(generated.GET("/v1/imports/parse-runs/{parse_run_id}", { params: { path: { parse_run_id: input.parseRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.listParseRows = (input) => read(generated.GET("/v1/imports/parse-runs/{parse_run_id}/rows", { params: { path: { parse_run_id: input.parseRunId }, query: { limit: input.pageSize, ...(input.cursor ? { cursor: input.cursor } : {}), ...(input.includeRaw === true ? { include_raw: true } : {}) }, header: scopeHeaders(input.scope) }, signal: input.signal }));

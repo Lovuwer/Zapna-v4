@@ -2709,8 +2709,11 @@ export interface components {
              * @description A URL to the JSON Schema for this object.
              */
             readonly $schema?: string;
+            /** Format: int64 */
+            header_row_number?: number;
             /** Format: uuid */
             outlet_id: string;
+            source_sheet_name?: string;
             /** Format: uuid */
             store_id: string;
             /** Format: uuid */

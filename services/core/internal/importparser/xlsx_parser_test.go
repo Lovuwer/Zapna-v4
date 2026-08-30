@@ -41,6 +41,23 @@ func TestXLSXCleanAndCommonHeadersStreamSharedRowContract(t *testing.T) {
 	}
 }
 
+func TestXLSXHonorsOperatorSelectedSheetAndHeaderRow(t *testing.T) {
+	fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{
+		{name: "Wrong", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Wrong tea", "10", "1"}}},
+		{name: "Stock", rows: [][]string{{"report title"}, {"generated"}, {"ItemDesc", "Rate", "Bal"}, {"Chosen tea", "20", "2"}}},
+	}})
+	consumer := &recordingParsedRowConsumer{retain: true}
+	result, err := ParseXLSX(context.Background(), XLSXInput{Reader: bytes.NewReader(fixture), SizeBytes: int64(len(fixture))}, XLSXParseOptions{
+		Identity: xlsxTestIdentity(t), Consumer: consumer, SourceSheetName: "Stock", HeaderRowNumber: 3,
+	})
+	if err != nil || result.RowCountStaged != 1 || len(consumer.rows) != 1 {
+		t.Fatalf("result=%#v rows=%#v err=%v", result, consumer.rows, err)
+	}
+	if consumer.rows[0].SourceSheet != "Stock" || consumer.rows[0].SourceRow != 4 || consumer.rows[0].RawValues[0] != "Chosen tea" {
+		t.Fatalf("selected row=%#v", consumer.rows[0])
+	}
+}
+
 func TestXLSXHiddenAndVeryHiddenSheetsFailWholeTransaction(t *testing.T) {
 	for _, state := range []string{"hidden", "veryHidden"} {
 		t.Run(state, func(t *testing.T) {

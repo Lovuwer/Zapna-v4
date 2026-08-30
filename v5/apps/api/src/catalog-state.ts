@@ -75,6 +75,40 @@ export type CanonicalCatalogDecision =
       provenance: Readonly<{
         source: "operator_confirmed_catalog_publication";
         sourceProductIdentity: string;
+        openFoodFacts?: Readonly<{
+          structuredData?: Readonly<{
+            source: "Open Food Facts";
+            sourceRecordId: string;
+            dataLicense: string;
+            attribution: string;
+            name?: string;
+            brand?: string;
+            quantity?: string;
+          }>;
+          image?: Readonly<{
+            source: "Open Food Facts";
+            sourceRecordId: string;
+            dataLicense: string;
+            attribution: string;
+            url: string;
+            imageSource: "Open Food Facts";
+            imageLicense: string;
+          }>;
+        }>;
+      }>;
+    }>
+  | Readonly<{
+      type: "enrich_image";
+      gtin: string;
+      canonicalVariantId: string;
+      imageUrl: string;
+      provenance: Readonly<{
+        source: "Open Food Facts";
+        sourceRecordId: string;
+        dataLicense: string;
+        attribution: string;
+        imageSource: "Open Food Facts";
+        imageLicense: string;
       }>;
     }>
   | Readonly<{
@@ -120,10 +154,21 @@ export type CatalogScopeRecord = Readonly<{
   publicationKey: string;
   products: readonly CatalogProductRecord[];
   result: CatalogPublicationResultRecord;
+  sourceSnapshot?: Readonly<{ parseRunId: string; createdAt: string }>;
+}>;
+
+export type CatalogMappingProfileRecord = Readonly<{
+  mappingProfileId: string;
+  storeId: string;
+  outletId: string;
+  proposalId: string;
+  profile: unknown;
 }>;
 
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
+  readMappingProfile(mappingProfileId: string): Promise<CatalogMappingProfileRecord | null>;
+  saveMappingProfile(record: CatalogMappingProfileRecord): Promise<void>;
   readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
   publishFirstScope(
     storeId: string,
@@ -154,8 +199,9 @@ function orderedCanonicalDecisions(
 ): readonly CanonicalCatalogDecision[] {
   const rank = (decision: CanonicalCatalogDecision): number => {
     if (decision.type === "verify") return 0;
-    if (decision.type === "reuse") return 1;
-    return 2;
+    if (decision.type === "enrich_image") return 1;
+    if (decision.type === "reuse") return 2;
+    return 3;
   };
   return [...decisions].sort((left, right) => {
     const leftGtin = left.type === "verify" ? left.canonicalVariant.gtin : left.gtin;
@@ -166,12 +212,14 @@ function orderedCanonicalDecisions(
 
 export function createCatalogState(): CatalogState {
   const scopes = new Map<string, CatalogScopeRecord>();
+  const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
   const canonicalProvenance = new Map<string, Readonly<{
     storeId: string;
     outletId: string;
     source: "operator_confirmed_catalog_publication";
     sourceProductIdentity: string;
+    openFoodFacts?: Extract<CanonicalCatalogDecision, { type: "verify" }>["provenance"]["openFoodFacts"];
   }>>();
   const nextCanonicalState = (
     storeId: string,
@@ -201,6 +249,27 @@ export function createCatalogState(): CatalogState {
       ) {
         throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
       }
+      if (decision.type === "enrich_image") {
+        if (current.product.images.length > 0) {
+          if (current.product.images.length === 1 && current.product.images[0] === decision.imageUrl) continue;
+          throw new Error("canonical GTIN image changed while publishing; retry against the winning canonical record");
+        }
+        nextCanonicalVariants.set(decision.gtin, {
+          ...current,
+          product: { ...current.product, images: [decision.imageUrl] },
+        });
+        const currentProvenance = nextCanonicalProvenance.get(decision.gtin);
+        if (currentProvenance) {
+          nextCanonicalProvenance.set(decision.gtin, {
+            ...currentProvenance,
+            openFoodFacts: {
+              ...(currentProvenance.openFoodFacts ?? {}),
+              image: { ...decision.provenance, url: decision.imageUrl },
+            },
+          });
+        }
+        continue;
+      }
       if (decision.type === "quarantine") {
         nextCanonicalVariants.set(decision.gtin, { ...current, verificationState: "Quarantined" });
       }
@@ -221,6 +290,14 @@ export function createCatalogState(): CatalogState {
     async readScope(storeId, outletId) {
       const record = scopes.get(scopeKey(storeId, outletId));
       return record ? cloneRecord(record) : null;
+    },
+    async readMappingProfile(mappingProfileId) {
+      const record = mappingProfiles.get(mappingProfileId);
+      return record ? structuredClone(record) : null;
+    },
+    async saveMappingProfile(record) {
+      if (mappingProfiles.has(record.mappingProfileId)) throw new Error("mapping profile already exists");
+      mappingProfiles.set(record.mappingProfileId, structuredClone(record));
     },
     async readCanonicalVariants(gtins) {
       const result = new Map<string, CanonicalVariantRecord>();
@@ -263,6 +340,8 @@ type SqlClient = ReturnType<typeof postgres>;
 type PublicationRow = Readonly<{
   publication_key: string;
   result_json: CatalogPublicationResultRecord;
+  source_parse_run_id: string | null;
+  source_snapshot_created_at: string | null;
 }>;
 
 type ProductRow = Readonly<{
@@ -340,6 +419,17 @@ export function createPostgresCatalogState(
         `;
       }
       await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_mapping_profiles (
+          mapping_profile_id text PRIMARY KEY,
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          proposal_id text NOT NULL,
+          profile_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (store_id, outlet_id, proposal_id)
+        )
+      `;
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_canonical_variants (
           normalized_gtin text PRIMARY KEY,
           canonical_variant_id text NOT NULL UNIQUE,
@@ -356,10 +446,14 @@ export function createPostgresCatalogState(
           outlet_id text NOT NULL,
           publication_key text NOT NULL,
           result_json jsonb NOT NULL,
+          source_parse_run_id text,
+          source_snapshot_created_at text,
           created_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (store_id, outlet_id)
         )
       `;
+      await tx`ALTER TABLE zapna_v5_catalog_publications ADD COLUMN IF NOT EXISTS source_parse_run_id text`;
+      await tx`ALTER TABLE zapna_v5_catalog_publications ADD COLUMN IF NOT EXISTS source_snapshot_created_at text`;
       await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_products (
           store_id text NOT NULL,
@@ -400,7 +494,7 @@ export function createPostgresCatalogState(
     outletId: string,
   ): Promise<CatalogScopeRecord | null> => {
     const publications = await db<PublicationRow[]>`
-      SELECT publication_key, result_json
+      SELECT publication_key, result_json, source_parse_run_id, source_snapshot_created_at
       FROM zapna_v5_catalog_publications
       WHERE store_id = ${storeId} AND outlet_id = ${outletId}
       LIMIT 1
@@ -431,6 +525,9 @@ export function createPostgresCatalogState(
     return {
       publicationKey: publication.publication_key,
       result: publication.result_json,
+      ...(publication.source_parse_run_id && publication.source_snapshot_created_at
+        ? { sourceSnapshot: { parseRunId: publication.source_parse_run_id, createdAt: publication.source_snapshot_created_at } }
+        : {}),
       products: productRows.map((row) => ({
         ...row.presentation_json,
         variants: listingsByProduct.get(row.product_id) ?? [],
@@ -442,6 +539,43 @@ export function createPostgresCatalogState(
     async readScope(storeId, outletId) {
       const db = await ensureSchema();
       return readScopeWith(db, storeId, outletId);
+    },
+    async readMappingProfile(mappingProfileId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        mapping_profile_id: string;
+        store_id: string;
+        outlet_id: string;
+        proposal_id: string;
+        profile_json: unknown;
+      }>[]>`
+        SELECT mapping_profile_id, store_id, outlet_id, proposal_id, profile_json
+        FROM zapna_v5_mapping_profiles
+        WHERE mapping_profile_id = ${mappingProfileId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        mappingProfileId: row.mapping_profile_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        proposalId: row.proposal_id,
+        profile: row.profile_json,
+      } : null;
+    },
+    async saveMappingProfile(record) {
+      const db = await ensureSchema();
+      await db`
+        INSERT INTO zapna_v5_mapping_profiles (
+          mapping_profile_id, store_id, outlet_id, proposal_id, profile_json
+        ) VALUES (
+          ${record.mappingProfileId},
+          ${record.storeId},
+          ${record.outletId},
+          ${record.proposalId},
+          ${db.json(record.profile as never)}
+        )
+      `;
     },
     async readCanonicalVariants(gtins) {
       const uniqueGtins = [...new Set(gtins)];
@@ -467,12 +601,16 @@ export function createPostgresCatalogState(
             store_id,
             outlet_id,
             publication_key,
-            result_json
+            result_json,
+            source_parse_run_id,
+            source_snapshot_created_at
           ) VALUES (
             ${storeId},
             ${outletId},
             ${record.publicationKey},
-            ${tx.json(record.result)}
+            ${tx.json(record.result)},
+            ${record.sourceSnapshot?.parseRunId ?? null},
+            ${record.sourceSnapshot?.createdAt ?? null}
           )
           ON CONFLICT (store_id, outlet_id) DO NOTHING
           RETURNING publication_key
@@ -525,6 +663,26 @@ export function createPostgresCatalogState(
             current.verification_state !== "Verified"
           ) {
             throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+          }
+          if (decision.type === "enrich_image") {
+            const currentImages = current.public_product_json.images;
+            if (currentImages.length > 0) {
+              if (currentImages.length === 1 && currentImages[0] === decision.imageUrl) continue;
+              throw new Error("canonical GTIN image changed while publishing; retry against the winning canonical record");
+            }
+            await tx`
+              UPDATE zapna_v5_canonical_variants
+              SET public_product_json = ${tx.json({ ...current.public_product_json, images: [decision.imageUrl] })},
+                  private_provenance_json = jsonb_set(
+                    private_provenance_json,
+                    '{openFoodFacts}',
+                    COALESCE(private_provenance_json -> 'openFoodFacts', '{}'::jsonb) ||
+                      jsonb_build_object('image', ${tx.json({ ...decision.provenance, url: decision.imageUrl })}::jsonb),
+                    true
+                  )
+              WHERE normalized_gtin = ${decision.gtin}
+            `;
+            continue;
           }
           if (decision.type === "reuse") continue;
           await tx`
@@ -595,7 +753,9 @@ export function createPostgresCatalogState(
         const updated = await tx<Readonly<{ publication_key: string }>[]>`
           UPDATE zapna_v5_catalog_publications
           SET publication_key = ${record.publicationKey},
-              result_json = ${tx.json(record.result)}
+              result_json = ${tx.json(record.result)},
+              source_parse_run_id = ${record.sourceSnapshot?.parseRunId ?? null},
+              source_snapshot_created_at = ${record.sourceSnapshot?.createdAt ?? null}
           WHERE store_id = ${storeId}
             AND outlet_id = ${outletId}
             AND publication_key = ${expectedPublicationKey}
@@ -648,6 +808,26 @@ export function createPostgresCatalogState(
             current.verification_state !== "Verified"
           ) {
             throw new Error("canonical GTIN trust changed while publishing; retry before automatic reuse");
+          }
+          if (decision.type === "enrich_image") {
+            const currentImages = current.public_product_json.images;
+            if (currentImages.length > 0) {
+              if (currentImages.length === 1 && currentImages[0] === decision.imageUrl) continue;
+              throw new Error("canonical GTIN image changed while publishing; retry against the winning canonical record");
+            }
+            await tx`
+              UPDATE zapna_v5_canonical_variants
+              SET public_product_json = ${tx.json({ ...current.public_product_json, images: [decision.imageUrl] })},
+                  private_provenance_json = jsonb_set(
+                    private_provenance_json,
+                    '{openFoodFacts}',
+                    COALESCE(private_provenance_json -> 'openFoodFacts', '{}'::jsonb) ||
+                      jsonb_build_object('image', ${tx.json({ ...decision.provenance, url: decision.imageUrl })}::jsonb),
+                    true
+                  )
+              WHERE normalized_gtin = ${decision.gtin}
+            `;
+            continue;
           }
           if (decision.type === "reuse") continue;
           await tx`
