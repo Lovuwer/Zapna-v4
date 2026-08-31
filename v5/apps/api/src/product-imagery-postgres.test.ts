@@ -64,6 +64,18 @@ test("golden 37 Postgres: accepted operator imagery survives restart and recurri
       catalogState: secondState,
     });
 
+    const publicationBeforeRetry = await secondState.readScope(storeId, outletId);
+    assert.ok(publicationBeforeRetry);
+    const acceptedRetry = await secondApp.inject({
+      method: "POST",
+      url: `${operatorScope}/product-image-proposals/${staged.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(acceptedRetry.statusCode, 200, acceptedRetry.body);
+    assert.deepEqual(acceptedRetry.json(), accepted.json());
+    const publicationAfterRetry = await secondState.readScope(storeId, outletId);
+    assert.equal(publicationAfterRetry?.publicationKey, publicationBeforeRetry.publicationKey);
+
     const afterRestart = await customerProduct(secondApp, customerHeaders, productId);
     assert.deepEqual(afterRestart.images, [processedRef]);
 
