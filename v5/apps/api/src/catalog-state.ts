@@ -78,8 +78,21 @@ export type OperatorProductImageAsset = Readonly<{
   }>;
 }>;
 
+export type OperatorProductImageAcceptanceReceipt = Readonly<{
+  proposalId: string;
+  productId: string;
+  listingId: string;
+  processedRef: string;
+  provenance: OperatorProductImageProvenance;
+}>;
+
 export type AcceptOperatorProductImageResult =
-  | Readonly<{ state: "accepted"; product: CatalogProductRecord }>
+  | Readonly<{
+      state: "accepted";
+      product: CatalogProductRecord;
+      receipt: OperatorProductImageAcceptanceReceipt;
+    }>
+  | Readonly<{ state: "already_accepted"; receipt: OperatorProductImageAcceptanceReceipt }>
   | Readonly<{ state: "higher_precedence_image"; product: CatalogProductRecord }>
   | Readonly<{ state: "not_found" }>
   | Readonly<{ state: "catalog_changed" }>;
@@ -228,6 +241,7 @@ export type CatalogState = Readonly<{
     storeId: string,
     outletId: string,
     input: Readonly<{
+      proposalId: string;
       expectedPublicationKey: string;
       productId: string;
       processedRef: string;
@@ -235,6 +249,11 @@ export type CatalogState = Readonly<{
       asset: OperatorProductImageAsset;
     }>,
   ): Promise<AcceptOperatorProductImageResult>;
+  readOperatorProductImageAcceptance?(
+    storeId: string,
+    outletId: string,
+    proposalId: string,
+  ): Promise<OperatorProductImageAcceptanceReceipt | null>;
   readPublicProductImage?(
     processedSha256: string,
   ): Promise<Readonly<{ bytes: Uint8Array; contentType: ProductImageContentType }> | null>;
@@ -338,6 +357,7 @@ export function createCatalogState(): CatalogState {
   const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
   const operatorImageAssets = new Map<string, OperatorProductImageAsset>();
+  const operatorImageAcceptances = new Map<string, OperatorProductImageAcceptanceReceipt>();
   const canonicalProvenance = new Map<string, Readonly<{
     storeId: string;
     outletId: string;
@@ -433,6 +453,11 @@ export function createCatalogState(): CatalogState {
     },
     async acceptOperatorProductImage(storeId, outletId, input) {
       const key = scopeKey(storeId, outletId);
+      const acceptanceKey = `${key}:${input.proposalId}`;
+      const existingAcceptance = operatorImageAcceptances.get(acceptanceKey);
+      if (existingAcceptance) {
+        return { state: "already_accepted", receipt: structuredClone(existingAcceptance) };
+      }
       const current = scopes.get(key);
       if (!current) return { state: "not_found" };
       if (current.publicationKey !== input.expectedPublicationKey) return { state: "catalog_changed" };
@@ -455,7 +480,23 @@ export function createCatalogState(): CatalogState {
         products: nextProducts,
       }));
       operatorImageAssets.set(`${key}:${input.productId}`, structuredClone(input.asset));
-      return { state: "accepted", product: structuredClone(acceptedProduct) };
+      const receipt: OperatorProductImageAcceptanceReceipt = {
+        proposalId: input.proposalId,
+        productId: input.productId,
+        listingId: input.asset.listingId,
+        processedRef: input.processedRef,
+        provenance: structuredClone(input.provenance),
+      };
+      operatorImageAcceptances.set(acceptanceKey, receipt);
+      return {
+        state: "accepted",
+        product: structuredClone(acceptedProduct),
+        receipt: structuredClone(receipt),
+      };
+    },
+    async readOperatorProductImageAcceptance(storeId, outletId, proposalId) {
+      const receipt = operatorImageAcceptances.get(`${scopeKey(storeId, outletId)}:${proposalId}`);
+      return receipt ? structuredClone(receipt) : null;
     },
     async readPublicProductImage(processedSha256) {
       for (const asset of operatorImageAssets.values()) {
@@ -589,6 +630,10 @@ type OperatorProductImageAssetRow = Readonly<{
   processed_sha256: string;
   processed_content_type: ProductImageContentType;
   processed_bytes: Buffer;
+}>;
+
+type OperatorProductImageAcceptanceRow = Readonly<{
+  receipt_json: OperatorProductImageAcceptanceReceipt;
 }>;
 
 function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
@@ -739,6 +784,16 @@ export function createPostgresCatalogState(
         ON zapna_v5_operator_product_images (processed_sha256)
       `;
       await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_operator_product_image_acceptances (
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          proposal_id text NOT NULL,
+          receipt_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (store_id, outlet_id, proposal_id)
+        )
+      `;
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_catalog_import_history (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -864,6 +919,18 @@ export function createPostgresCatalogState(
     async acceptOperatorProductImage(storeId, outletId, input) {
       const db = await ensureSchema();
       return db.begin(async (tx) => {
+        const existingAcceptances = await tx<OperatorProductImageAcceptanceRow[]>`
+          SELECT receipt_json
+          FROM zapna_v5_operator_product_image_acceptances
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND proposal_id = ${input.proposalId}
+          LIMIT 1
+        `;
+        const existingAcceptance = existingAcceptances[0];
+        if (existingAcceptance) {
+          return { state: "already_accepted" as const, receipt: existingAcceptance.receipt_json };
+        }
         const publications = await tx<Readonly<{ publication_key: string }>[]>`
           SELECT publication_key
           FROM zapna_v5_catalog_publications
@@ -872,6 +939,17 @@ export function createPostgresCatalogState(
         `;
         const publication = publications[0];
         if (!publication) return { state: "not_found" as const };
+        const acceptanceAfterLock = await tx<OperatorProductImageAcceptanceRow[]>`
+          SELECT receipt_json
+          FROM zapna_v5_operator_product_image_acceptances
+          WHERE store_id = ${storeId}
+            AND outlet_id = ${outletId}
+            AND proposal_id = ${input.proposalId}
+          LIMIT 1
+        `;
+        if (acceptanceAfterLock[0]) {
+          return { state: "already_accepted" as const, receipt: acceptanceAfterLock[0].receipt_json };
+        }
         if (publication.publication_key !== input.expectedPublicationKey) {
           return { state: "catalog_changed" as const };
         }
@@ -966,11 +1044,44 @@ export function createPostgresCatalogState(
             AND product_id = ${input.productId}
           ORDER BY sort_index ASC, listing_id ASC
         `;
+        const receipt: OperatorProductImageAcceptanceReceipt = {
+          proposalId: input.proposalId,
+          productId: input.productId,
+          listingId: input.asset.listingId,
+          processedRef: input.processedRef,
+          provenance: input.provenance,
+        };
+        await tx`
+          INSERT INTO zapna_v5_operator_product_image_acceptances (
+            store_id,
+            outlet_id,
+            proposal_id,
+            receipt_json
+          ) VALUES (
+            ${storeId},
+            ${outletId},
+            ${input.proposalId},
+            ${tx.json(receipt)}
+          )
+        `;
         return {
           state: "accepted" as const,
           product: { ...presentation, variants: listings.map((listing) => listing.listing_json) },
+          receipt,
         };
       });
+    },
+    async readOperatorProductImageAcceptance(storeId, outletId, proposalId) {
+      const db = await ensureSchema();
+      const rows = await db<OperatorProductImageAcceptanceRow[]>`
+        SELECT receipt_json
+        FROM zapna_v5_operator_product_image_acceptances
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND proposal_id = ${proposalId}
+        LIMIT 1
+      `;
+      return rows[0]?.receipt_json ?? null;
     },
     async readPublicProductImage(processedSha256) {
       const db = await ensureSchema();

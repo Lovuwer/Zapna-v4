@@ -196,6 +196,30 @@ test("operator photo staging accepts ordinary multi-megabyte phone photos within
   }
 });
 
+test("operator photo staging rejects an unbounded user-supplied filename", async () => {
+  const catalogState = createCatalogState();
+  await seedStoreLocalProduct(catalogState);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+  });
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals`,
+      payload: {
+        ...proposalPayload(PRODUCT_ID, LISTING_ID),
+        originalFilename: `${"x".repeat(256)}.jpg`,
+      },
+    });
+    assert.equal(response.statusCode, 400, response.body);
+    assert.equal(response.json().code, "product_image.invalid_photo");
+  } finally {
+    await app.close();
+  }
+});
+
 test("restaging the same product supersedes the older pending photo proposal", async () => {
   const catalogState = createCatalogState();
   await seedStoreLocalProduct(catalogState);
@@ -235,6 +259,240 @@ test("restaging the same product supersedes the older pending photo proposal", a
       payload: { acceptProcessedImage: true },
     });
     assert.equal(currentAccept.statusCode, 200, currentAccept.body);
+  } finally {
+    await app.close();
+  }
+});
+
+for (const scenario of [
+  {
+    name: "different stores and outlets",
+    reviewing: { storeId: "store-reviewing", outletId: "outlet-reviewing" },
+    busy: { storeId: "store-busy", outletId: "outlet-busy" },
+  },
+  {
+    name: "the same store with different outlets",
+    reviewing: { storeId: "store-shared", outletId: "outlet-reviewing" },
+    busy: { storeId: "store-shared", outletId: "outlet-busy" },
+  },
+  {
+    name: "different stores with the same outlet id",
+    reviewing: { storeId: "store-reviewing", outletId: "outlet-shared" },
+    busy: { storeId: "store-busy", outletId: "outlet-shared" },
+  },
+] as const) {
+  test(`pending product-image proposal count capacity isolates ${scenario.name}`, async () => {
+    await assertProposalCountIsolation(scenario.reviewing, scenario.busy);
+  });
+}
+
+test("pending product-image byte capacity cannot evict another store/outlet review", async () => {
+  const catalogState = createCatalogState();
+  const reviewing = { storeId: "store-byte-reviewing", outletId: "outlet-byte-reviewing" };
+  const busyScopes = Array.from({ length: 3 }, (_, index) => ({
+    storeId: `store-byte-busy-${index + 1}`,
+    outletId: `outlet-byte-busy-${index + 1}`,
+    productId: `product:byte-busy-${index + 1}`,
+    listingId: `listing:byte-busy-${index + 1}`,
+  }));
+  await seedScopedProducts(catalogState, reviewing.storeId, reviewing.outletId, [{
+    productId: "product:byte-reviewing",
+    listingId: "listing:byte-reviewing",
+  }]);
+  for (const scope of busyScopes) {
+    await seedScopedProducts(catalogState, scope.storeId, scope.outletId, [{
+      productId: scope.productId,
+      listingId: scope.listingId,
+    }]);
+  }
+  const largeProcessedJpeg = new Uint8Array(16 * 1024 * 1024);
+  largeProcessedJpeg[0] = 0xff;
+  largeProcessedJpeg[1] = 0xd8;
+  largeProcessedJpeg[largeProcessedJpeg.length - 2] = 0xff;
+  largeProcessedJpeg[largeProcessedJpeg.length - 1] = 0xd9;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+    productImageProcessor: async () => ({
+      processedBytes: largeProcessedJpeg,
+      processedContentType: "image/jpeg",
+    }),
+  });
+
+  try {
+    const reviewingStage = await app.inject({
+      method: "POST",
+      url: operatorScope(reviewing.storeId, reviewing.outletId) + "/product-image-proposals",
+      payload: proposalPayload("product:byte-reviewing", "listing:byte-reviewing"),
+    });
+    assert.equal(reviewingStage.statusCode, 201, reviewingStage.body);
+
+    const busyStatuses: number[] = [];
+    for (const scope of busyScopes) {
+      const staged = await app.inject({
+        method: "POST",
+        url: operatorScope(scope.storeId, scope.outletId) + "/product-image-proposals",
+        payload: proposalPayload(scope.productId, scope.listingId),
+      });
+      busyStatuses.push(staged.statusCode);
+    }
+    assert.deepEqual(busyStatuses, [201, 201, 429]);
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${operatorScope(reviewing.storeId, reviewing.outletId)}/product-image-proposals/${reviewingStage.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a rejected replacement stage preserves the already-reviewed proposal in its own scope", async () => {
+  const catalogState = createCatalogState();
+  const reviewing = { storeId: "store-capacity-reviewing", outletId: "outlet-capacity-reviewing" };
+  const busy = { storeId: "store-capacity-busy", outletId: "outlet-capacity-busy" };
+  await seedScopedProducts(catalogState, reviewing.storeId, reviewing.outletId, [{
+    productId: "product:capacity-reviewing",
+    listingId: "listing:capacity-reviewing",
+  }]);
+  const busyProducts = Array.from({ length: 3 }, (_, index) => ({
+    productId: `product:capacity-busy-${index + 1}`,
+    listingId: `listing:capacity-busy-${index + 1}`,
+  }));
+  await seedScopedProducts(catalogState, busy.storeId, busy.outletId, busyProducts);
+
+  const jpegOfSize = (size: number): Uint8Array => {
+    const bytes = new Uint8Array(size);
+    bytes[0] = 0xff;
+    bytes[1] = 0xd8;
+    bytes[bytes.length - 2] = 0xff;
+    bytes[bytes.length - 1] = 0xd9;
+    return bytes;
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+    productImageProcessor: async (input) => ({
+      processedBytes: jpegOfSize(
+        input.original.filename === "replacement.jpg"
+          ? 18 * 1024 * 1024
+          : input.product.productId === "product:capacity-reviewing"
+            ? 4 * 1024 * 1024
+            : 16 * 1024 * 1024,
+      ),
+      processedContentType: "image/jpeg",
+    }),
+  });
+
+  try {
+    const first = await app.inject({
+      method: "POST",
+      url: operatorScope(reviewing.storeId, reviewing.outletId) + "/product-image-proposals",
+      payload: proposalPayload("product:capacity-reviewing", "listing:capacity-reviewing"),
+    });
+    assert.equal(first.statusCode, 201, first.body);
+
+    for (const product of busyProducts) {
+      const staged = await app.inject({
+        method: "POST",
+        url: operatorScope(busy.storeId, busy.outletId) + "/product-image-proposals",
+        payload: proposalPayload(product.productId, product.listingId),
+      });
+      assert.equal(staged.statusCode, 201, staged.body);
+    }
+
+    const replacement = await app.inject({
+      method: "POST",
+      url: operatorScope(reviewing.storeId, reviewing.outletId) + "/product-image-proposals",
+      payload: {
+        ...proposalPayload("product:capacity-reviewing", "listing:capacity-reviewing"),
+        originalFilename: "replacement.jpg",
+      },
+    });
+    assert.equal(replacement.statusCode, 429, replacement.body);
+    assert.equal(replacement.json().code, "product_image.review_capacity_reached");
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${operatorScope(reviewing.storeId, reviewing.outletId)}/product-image-proposals/${first.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+  } finally {
+    await app.close();
+  }
+});
+
+test("accepting the same reviewed product image is replayable after the first success", async () => {
+  const catalogState = createCatalogState();
+  await seedStoreLocalProduct(catalogState);
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+  });
+
+  try {
+    const staged = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals`,
+      payload: proposalPayload(PRODUCT_ID, LISTING_ID),
+    });
+    assert.equal(staged.statusCode, 201, staged.body);
+
+    const accept = () => app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals/${staged.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    const first = await accept();
+    const retry = await accept();
+
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.deepEqual(retry.json(), first.json());
+    assert.deepEqual((await readCustomerProduct(app)).images, [first.json().image.ref]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("concurrent retries of the same image acceptance converge on one successful result", async () => {
+  const baseCatalogState = createCatalogState();
+  await seedStoreLocalProduct(baseCatalogState);
+  let persistenceCalls = 0;
+  const catalogState: CatalogState = {
+    ...baseCatalogState,
+    async acceptOperatorProductImage(...args) {
+      persistenceCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return baseCatalogState.acceptOperatorProductImage!(...args);
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+  });
+
+  try {
+    const staged = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals`,
+      payload: proposalPayload(PRODUCT_ID, LISTING_ID),
+    });
+    assert.equal(staged.statusCode, 201, staged.body);
+
+    const url = `${OPERATOR_SCOPE}/product-image-proposals/${staged.json().proposalId}/accept`;
+    const [first, duplicate] = await Promise.all([
+      app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } }),
+      app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } }),
+    ]);
+
+    assert.equal(first.statusCode, 200, first.body);
+    assert.equal(duplicate.statusCode, 200, duplicate.body);
+    assert.deepEqual(duplicate.json(), first.json());
+    assert.equal(persistenceCalls, 1);
   } finally {
     await app.close();
   }
@@ -370,6 +628,57 @@ test("image precedence: an existing Verified or validated OFF image prevents ope
   }
 });
 
+async function assertProposalCountIsolation(
+  reviewing: Readonly<{ storeId: string; outletId: string }>,
+  busy: Readonly<{ storeId: string; outletId: string }>,
+): Promise<void> {
+  const catalogState = createCatalogState();
+  const busyProducts = Array.from({ length: 32 }, (_, index) => ({
+    productId: `product:busy-${index + 1}`,
+    listingId: `listing:busy-${index + 1}`,
+  }));
+  await seedScopedProducts(catalogState, busy.storeId, busy.outletId, busyProducts);
+  await seedScopedProducts(catalogState, reviewing.storeId, reviewing.outletId, [{
+    productId: "product:reviewing",
+    listingId: "listing:reviewing",
+  }]);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), catalogState });
+
+  try {
+    const reviewingStage = await app.inject({
+      method: "POST",
+      url: operatorScope(reviewing.storeId, reviewing.outletId) + "/product-image-proposals",
+      payload: proposalPayload("product:reviewing", "listing:reviewing"),
+    });
+    assert.equal(reviewingStage.statusCode, 201, reviewingStage.body);
+
+    const busyStageStatuses: number[] = [];
+    for (const product of busyProducts) {
+      const staged = await app.inject({
+        method: "POST",
+        url: operatorScope(busy.storeId, busy.outletId) + "/product-image-proposals",
+        payload: proposalPayload(product.productId, product.listingId),
+      });
+      busyStageStatuses.push(staged.statusCode);
+    }
+    assert.deepEqual(busyStageStatuses, [...Array(31).fill(201), 429]);
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${operatorScope(reviewing.storeId, reviewing.outletId)}/product-image-proposals/${reviewingStage.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(accepted.json().productId, "product:reviewing");
+  } finally {
+    await app.close();
+  }
+}
+
+function operatorScope(storeId: string, outletId: string): string {
+  return `/api/v1/stores/${storeId}/outlets/${outletId}/operator`;
+}
+
 async function seedStoreLocalProduct(
   catalogState: CatalogState,
   images: readonly string[] = [],
@@ -425,6 +734,68 @@ async function seedStoreLocalProduct(
       },
     ],
   });
+}
+
+async function seedScopedProducts(
+  catalogState: CatalogState,
+  storeId: string,
+  outletId: string,
+  products: readonly Readonly<{ productId: string; listingId: string }>[],
+): Promise<void> {
+  await catalogState.publishFirstScope(storeId, outletId, {
+    publicationKey: `initial-import:${storeId}:${outletId}`,
+    result: {
+      summary: { total: products.length, published: products.length, unpublished: 0 },
+      rows: products.map((product, index) => ({
+        sourceRowNumber: index + 2,
+        sourceProductIdentity: `SKU-${index + 1}`,
+        status: "published" as const,
+        productId: product.productId,
+        listingId: product.listingId,
+        errors: [],
+        warnings: [],
+      })),
+    },
+    products: products.map((product, index) => ({
+      id: product.productId,
+      name: `Scoped product ${index + 1}`,
+      images: [],
+      categoryId: "grocery-kitchen",
+      etaMins: 0,
+      variants: [{
+        id: product.listingId,
+        label: "1 unit",
+        price: 1000,
+        mrp: 1000,
+        displayPrice: "₹10",
+        displayOriginalPrice: "₹10",
+        unitLabel: "1 unit",
+        inStock: true,
+        source: {
+          sourceProductIdentity: `SKU-${index + 1}`,
+          itemCode: `SKU-${index + 1}`,
+          barcode: null,
+          rawName: `SCOPED PRODUCT ${index + 1}`,
+          rawCategory: "GROCERY",
+          sellingPricePaise: 1000,
+          mrpPaise: 1000,
+          stockQuantity: 1,
+          onlineStockQuantity: 1,
+          available: true,
+        },
+      }],
+    })),
+  });
+}
+
+function proposalPayload(productId: string, listingId: string) {
+  return {
+    productId,
+    listingId,
+    originalFilename: "product.jpg",
+    contentType: "image/jpeg",
+    imageBase64: Buffer.from(JPEG_BYTES).toString("base64"),
+  };
 }
 
 async function readCustomerProduct(app: ReturnType<typeof buildApp>) {

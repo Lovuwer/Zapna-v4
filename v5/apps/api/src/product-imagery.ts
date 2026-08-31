@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type {
   CatalogProductRecord,
   CatalogState,
+  OperatorProductImageAcceptanceReceipt,
   OperatorProductImageProvenance,
   ProductImageContentType,
 } from "./catalog-state.js";
 
 const MAX_OPERATOR_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_OPERATOR_IMAGE_JSON_BYTES = Math.ceil(MAX_OPERATOR_IMAGE_BYTES * 4 / 3) + 64 * 1024;
+const MAX_OPERATOR_IMAGE_FILENAME_LENGTH = 255;
 const MAX_PENDING_IMAGE_PROPOSALS = 32;
 const MAX_PENDING_IMAGE_PROPOSAL_BYTES = 64 * 1024 * 1024;
 const ALLOWED_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -166,13 +168,41 @@ export type ProductImageProposalRecord = Readonly<{
   }>;
 }>;
 
+type ProductImageAcceptedResponse = Readonly<{
+  state: "accepted";
+  productId: string;
+  listingId: string;
+  image: Readonly<{
+    source: "operator_photo";
+    ref: string;
+    provenance: Readonly<{
+      original: ReturnType<typeof publicOriginal>;
+      processed: OperatorProductImageProvenance["processed"];
+    }>;
+  }>;
+}>;
+
+type ProductImageAcceptanceOutcome =
+  | Readonly<{ state: "accepted"; response: ProductImageAcceptedResponse }>
+  | Readonly<{ state: "product_not_found" }>
+  | Readonly<{ state: "catalog_changed" }>
+  | Readonly<{ state: "higher_precedence_image" }>;
+
+type ProductImageAcceptanceInFlight = Readonly<{
+  storeId: string;
+  outletId: string;
+  outcome: Promise<ProductImageAcceptanceOutcome>;
+}>;
+
 export function registerProductImageryRoutes(
   app: FastifyInstance,
   catalogState: CatalogState,
   processor?: ProductImageProcessor,
 ): void {
   const proposals = new Map<string, ProductImageProposalRecord>();
-  let pendingProposalBytes = 0;
+  const pendingProposalBytesByScope = new Map<string, number>();
+  let pendingProposalBytesTotal = 0;
+  const acceptanceInFlight = new Map<string, ProductImageAcceptanceInFlight>();
   const processImage: ProductImageProcessor = processor ?? ((input) => ({
     processedBytes: new Uint8Array(input.original.bytes),
     processedContentType: input.original.contentType,
@@ -320,26 +350,57 @@ export function registerProductImageryRoutes(
           bytes: processedBytes,
         },
       };
+      const proposalIdsToRemove = new Set<string>();
+      let bytesToRemove = 0;
       for (const [proposalId, current] of proposals) {
         if (
           current.storeId === proposal.storeId &&
           current.outletId === proposal.outletId &&
           current.productId === proposal.productId
         ) {
-          removeProposal(proposalId);
+          proposalIdsToRemove.add(proposalId);
+          bytesToRemove += retainedProposalBytes(current);
         }
       }
       const proposalBytes = retainedProposalBytes(proposal);
+      let projectedScopeCount = pendingProposalCount(proposal.storeId, proposal.outletId) - proposalIdsToRemove.size;
+      let projectedScopeBytes = pendingProposalBytes(proposal.storeId, proposal.outletId) - bytesToRemove;
       while (
-        proposals.size >= MAX_PENDING_IMAGE_PROPOSALS ||
-        pendingProposalBytes + proposalBytes > MAX_PENDING_IMAGE_PROPOSAL_BYTES
+        projectedScopeCount >= MAX_PENDING_IMAGE_PROPOSALS ||
+        projectedScopeBytes + proposalBytes > MAX_PENDING_IMAGE_PROPOSAL_BYTES
       ) {
-        const oldestProposalId = proposals.keys().next().value as string | undefined;
+        const oldestProposalId = oldestProposalIdInScope(
+          proposal.storeId,
+          proposal.outletId,
+          proposalIdsToRemove,
+        );
         if (!oldestProposalId) break;
-        removeProposal(oldestProposalId);
+        const oldestProposal = proposals.get(oldestProposalId)!;
+        proposalIdsToRemove.add(oldestProposalId);
+        const oldestProposalBytes = retainedProposalBytes(oldestProposal);
+        bytesToRemove += oldestProposalBytes;
+        projectedScopeCount -= 1;
+        projectedScopeBytes -= oldestProposalBytes;
       }
+      if (
+        projectedScopeCount >= MAX_PENDING_IMAGE_PROPOSALS ||
+        projectedScopeBytes + proposalBytes > MAX_PENDING_IMAGE_PROPOSAL_BYTES ||
+        proposals.size - proposalIdsToRemove.size >= MAX_PENDING_IMAGE_PROPOSALS ||
+        pendingProposalBytesTotal - bytesToRemove + proposalBytes > MAX_PENDING_IMAGE_PROPOSAL_BYTES
+      ) {
+        return reply.code(429).send({
+          code: "product_image.review_capacity_reached",
+          title: "Photo review capacity is temporarily full. Try again after another review finishes.",
+        });
+      }
+      for (const proposalId of proposalIdsToRemove) removeProposal(proposalId);
       proposals.set(proposal.proposalId, proposal);
-      pendingProposalBytes += proposalBytes;
+      const proposalScopeKey = scopeKey(proposal.storeId, proposal.outletId);
+      pendingProposalBytesByScope.set(
+        proposalScopeKey,
+        pendingProposalBytes(proposal.storeId, proposal.outletId) + proposalBytes,
+      );
+      pendingProposalBytesTotal += proposalBytes;
 
       return reply.code(201).send({
         proposalId: proposal.proposalId,
@@ -363,6 +424,24 @@ export function registerProductImageryRoutes(
           title: "Review the processed photo before accepting it for customers.",
         });
       }
+      const durableReplay = await catalogState.readOperatorProductImageAcceptance?.(
+        request.params.storeId,
+        request.params.outletId,
+        request.params.proposalId,
+      );
+      if (durableReplay) {
+        return reply.send(acceptedResponse(durableReplay));
+      }
+      const inFlight = acceptanceInFlight.get(request.params.proposalId);
+      if (inFlight) {
+        if (inFlight.storeId !== request.params.storeId || inFlight.outletId !== request.params.outletId) {
+          return reply.code(404).send({
+            code: "product_image.proposal_not_found",
+            title: "The processed photo proposal is no longer available.",
+          });
+        }
+        return sendAcceptanceOutcome(reply, await inFlight.outcome);
+      }
       const proposal = proposals.get(request.params.proposalId);
       if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
         return reply.code(404).send({
@@ -370,90 +449,161 @@ export function registerProductImageryRoutes(
           title: "The processed photo proposal is no longer available.",
         });
       }
-      const provenance: OperatorProductImageProvenance = {
-        source: "operator_photo",
-        original: publicOriginal(proposal),
-        processed: {
-          ref: proposal.processed.ref,
-          contentType: proposal.processed.contentType,
-          policyVersion: PRODUCT_IMAGE_PROCESSING_POLICY.version,
-        },
-      };
       if (!catalogState.acceptOperatorProductImage) {
         return reply.code(503).send({
           code: "product_image.persistence_unavailable",
           title: "Product image persistence is unavailable.",
         });
       }
-      const accepted = await catalogState.acceptOperatorProductImage(
-        proposal.storeId,
-        proposal.outletId,
-        {
-          expectedPublicationKey: proposal.publicationKey,
-          productId: proposal.productId,
-          processedRef: proposal.processed.ref,
-          provenance,
-          asset: {
-            productId: proposal.productId,
-            listingId: proposal.listingId,
-            original: {
-              sha256: proposal.original.sha256,
-              filename: proposal.original.filename,
-              contentType: proposal.original.contentType,
-              bytes: proposal.original.bytes,
-            },
-            processed: {
-              sha256: proposal.processed.sha256,
-              contentType: proposal.processed.contentType,
-              bytes: proposal.processed.bytes,
-            },
-          },
-        },
-      );
-      if (accepted.state === "not_found") {
-        removeProposal(proposal.proposalId);
-        return reply.code(404).send({
-          code: "product_image.product_not_found",
-          title: "The selected product is no longer part of this store catalogue.",
-        });
-      }
-      if (accepted.state === "catalog_changed") {
-        removeProposal(proposal.proposalId);
-        return reply.code(409).send({
-          code: "product_image.catalog_changed",
-          title: "The catalogue changed while this photo was being reviewed. Retake or stage it again.",
-        });
-      }
-      if (accepted.state === "higher_precedence_image") {
-        removeProposal(proposal.proposalId);
-        return reply.code(409).send({
-          code: "product_image.higher_precedence_present",
-          title: "A higher-precedence accepted image now exists for this product.",
-        });
-      }
-      removeProposal(proposal.proposalId);
-      return reply.send({
-        state: "accepted",
-        productId: proposal.productId,
-        listingId: proposal.listingId,
-        image: {
-          source: "operator_photo",
-          ref: proposal.processed.ref,
-          provenance: {
-            original: provenance.original,
-            processed: provenance.processed,
-          },
-        },
+      const outcome = performAcceptance(proposal);
+      acceptanceInFlight.set(proposal.proposalId, {
+        storeId: proposal.storeId,
+        outletId: proposal.outletId,
+        outcome,
       });
+      try {
+        return sendAcceptanceOutcome(reply, await outcome);
+      } finally {
+        if (acceptanceInFlight.get(proposal.proposalId)?.outcome === outcome) {
+          acceptanceInFlight.delete(proposal.proposalId);
+        }
+      }
     },
   );
+
+  async function performAcceptance(proposal: ProductImageProposalRecord): Promise<ProductImageAcceptanceOutcome> {
+    const provenance: OperatorProductImageProvenance = {
+      source: "operator_photo",
+      original: publicOriginal(proposal),
+      processed: {
+        ref: proposal.processed.ref,
+        contentType: proposal.processed.contentType,
+        policyVersion: PRODUCT_IMAGE_PROCESSING_POLICY.version,
+      },
+    };
+    const accepted = await catalogState.acceptOperatorProductImage!(
+      proposal.storeId,
+      proposal.outletId,
+      {
+        proposalId: proposal.proposalId,
+        expectedPublicationKey: proposal.publicationKey,
+        productId: proposal.productId,
+        processedRef: proposal.processed.ref,
+        provenance,
+        asset: {
+          productId: proposal.productId,
+          listingId: proposal.listingId,
+          original: {
+            sha256: proposal.original.sha256,
+            filename: proposal.original.filename,
+            contentType: proposal.original.contentType,
+            bytes: proposal.original.bytes,
+          },
+          processed: {
+            sha256: proposal.processed.sha256,
+            contentType: proposal.processed.contentType,
+            bytes: proposal.processed.bytes,
+          },
+        },
+      },
+    );
+    if (accepted.state === "not_found") {
+      removeProposal(proposal.proposalId);
+      return { state: "product_not_found" };
+    }
+    if (accepted.state === "catalog_changed") {
+      removeProposal(proposal.proposalId);
+      return { state: "catalog_changed" };
+    }
+    if (accepted.state === "higher_precedence_image") {
+      removeProposal(proposal.proposalId);
+      return { state: "higher_precedence_image" };
+    }
+    removeProposal(proposal.proposalId);
+    return { state: "accepted", response: acceptedResponse(accepted.receipt) };
+  }
 
   function removeProposal(proposalId: string): void {
     const proposal = proposals.get(proposalId);
     if (!proposal) return;
     proposals.delete(proposalId);
-    pendingProposalBytes = Math.max(0, pendingProposalBytes - retainedProposalBytes(proposal));
+    const proposalScopeKey = scopeKey(proposal.storeId, proposal.outletId);
+    const remainingBytes = Math.max(
+      0,
+      pendingProposalBytes(proposal.storeId, proposal.outletId) - retainedProposalBytes(proposal),
+    );
+    if (remainingBytes === 0) pendingProposalBytesByScope.delete(proposalScopeKey);
+    else pendingProposalBytesByScope.set(proposalScopeKey, remainingBytes);
+    pendingProposalBytesTotal = Math.max(0, pendingProposalBytesTotal - retainedProposalBytes(proposal));
   }
+
+  function pendingProposalBytes(storeId: string, outletId: string): number {
+    return pendingProposalBytesByScope.get(scopeKey(storeId, outletId)) ?? 0;
+  }
+
+  function pendingProposalCount(storeId: string, outletId: string): number {
+    let count = 0;
+    for (const proposal of proposals.values()) {
+      if (proposal.storeId === storeId && proposal.outletId === outletId) count += 1;
+    }
+    return count;
+  }
+
+  function oldestProposalIdInScope(
+    storeId: string,
+    outletId: string,
+    excludedProposalIds: ReadonlySet<string> = new Set(),
+  ): string | undefined {
+    for (const [proposalId, proposal] of proposals) {
+      if (
+        proposal.storeId === storeId &&
+        proposal.outletId === outletId &&
+        !excludedProposalIds.has(proposalId)
+      ) return proposalId;
+    }
+    return undefined;
+  }
+
+}
+
+function acceptedResponse(receipt: OperatorProductImageAcceptanceReceipt): ProductImageAcceptedResponse {
+  return {
+    state: "accepted",
+    productId: receipt.productId,
+    listingId: receipt.listingId,
+    image: {
+      source: "operator_photo",
+      ref: receipt.processedRef,
+      provenance: {
+        original: receipt.provenance.original,
+        processed: receipt.provenance.processed,
+      },
+    },
+  };
+}
+
+function sendAcceptanceOutcome(reply: FastifyReply, outcome: ProductImageAcceptanceOutcome) {
+  if (outcome.state === "accepted") return reply.send(outcome.response);
+  if (outcome.state === "product_not_found") {
+    return reply.code(404).send({
+      code: "product_image.product_not_found",
+      title: "The selected product is no longer part of this store catalogue.",
+    });
+  }
+  if (outcome.state === "catalog_changed") {
+    return reply.code(409).send({
+      code: "product_image.catalog_changed",
+      title: "The catalogue changed while this photo was being reviewed. Retake or stage it again.",
+    });
+  }
+  return reply.code(409).send({
+    code: "product_image.higher_precedence_present",
+    title: "A higher-precedence accepted image now exists for this product.",
+  });
+}
+
+function scopeKey(storeId: string, outletId: string): string {
+  return JSON.stringify([storeId, outletId]);
 }
 
 function retainedProposalBytes(proposal: ProductImageProposalRecord): number {
@@ -517,7 +667,11 @@ function parseProposalRequest(input: ProposalRequest | undefined): Readonly<{
   sha256: string;
 }> | null {
   if (!input || typeof input.productId !== "string" || typeof input.listingId !== "string") return null;
-  if (typeof input.originalFilename !== "string" || input.originalFilename.trim() === "") return null;
+  if (
+    typeof input.originalFilename !== "string" ||
+    input.originalFilename.trim() === "" ||
+    input.originalFilename.trim().length > MAX_OPERATOR_IMAGE_FILENAME_LENGTH
+  ) return null;
   if (typeof input.contentType !== "string" || !ALLOWED_CONTENT_TYPES.has(input.contentType)) return null;
   if (typeof input.imageBase64 !== "string" || input.imageBase64.length === 0) return null;
 
