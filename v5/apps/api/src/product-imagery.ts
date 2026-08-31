@@ -424,6 +424,19 @@ export function registerProductImageryRoutes(
           title: "Review the processed photo before accepting it for customers.",
         });
       }
+      const inFlightBeforeReplay = acceptanceInFlight.get(request.params.proposalId);
+      if (inFlightBeforeReplay) {
+        if (
+          inFlightBeforeReplay.storeId !== request.params.storeId ||
+          inFlightBeforeReplay.outletId !== request.params.outletId
+        ) {
+          return reply.code(404).send({
+            code: "product_image.proposal_not_found",
+            title: "The processed photo proposal is no longer available.",
+          });
+        }
+        return sendAcceptanceOutcome(reply, await inFlightBeforeReplay.outcome);
+      }
       const durableReplay = await catalogState.readOperatorProductImageAcceptance?.(
         request.params.storeId,
         request.params.outletId,
@@ -432,18 +445,29 @@ export function registerProductImageryRoutes(
       if (durableReplay) {
         return reply.send(acceptedResponse(durableReplay));
       }
-      const inFlight = acceptanceInFlight.get(request.params.proposalId);
-      if (inFlight) {
-        if (inFlight.storeId !== request.params.storeId || inFlight.outletId !== request.params.outletId) {
+      const inFlightAfterReplay = acceptanceInFlight.get(request.params.proposalId);
+      if (inFlightAfterReplay) {
+        if (
+          inFlightAfterReplay.storeId !== request.params.storeId ||
+          inFlightAfterReplay.outletId !== request.params.outletId
+        ) {
           return reply.code(404).send({
             code: "product_image.proposal_not_found",
             title: "The processed photo proposal is no longer available.",
           });
         }
-        return sendAcceptanceOutcome(reply, await inFlight.outcome);
+        return sendAcceptanceOutcome(reply, await inFlightAfterReplay.outcome);
       }
       const proposal = proposals.get(request.params.proposalId);
       if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
+        const replayAfterRace = await catalogState.readOperatorProductImageAcceptance?.(
+          request.params.storeId,
+          request.params.outletId,
+          request.params.proposalId,
+        );
+        if (replayAfterRace) {
+          return reply.send(acceptedResponse(replayAfterRace));
+        }
         return reply.code(404).send({
           code: "product_image.proposal_not_found",
           title: "The processed photo proposal is no longer available.",

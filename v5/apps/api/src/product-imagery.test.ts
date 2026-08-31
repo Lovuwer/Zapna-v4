@@ -498,6 +498,120 @@ test("concurrent retries of the same image acceptance converge on one successful
   }
 });
 
+test("a concurrent retry joins the in-flight acceptance before starting another durable replay read", async () => {
+  const baseCatalogState = createCatalogState();
+  await seedStoreLocalProduct(baseCatalogState);
+  let durableReadCalls = 0;
+  let signalAcceptanceStarted!: () => void;
+  let releaseAcceptance!: () => void;
+  const acceptanceStarted = new Promise<void>((resolve) => { signalAcceptanceStarted = resolve; });
+  const acceptanceMayFinish = new Promise<void>((resolve) => { releaseAcceptance = resolve; });
+  const catalogState: CatalogState = {
+    ...baseCatalogState,
+    async readOperatorProductImageAcceptance(...args) {
+      durableReadCalls += 1;
+      return baseCatalogState.readOperatorProductImageAcceptance!(...args);
+    },
+    async acceptOperatorProductImage(...args) {
+      signalAcceptanceStarted();
+      await acceptanceMayFinish;
+      return baseCatalogState.acceptOperatorProductImage!(...args);
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+  });
+
+  try {
+    const staged = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals`,
+      payload: proposalPayload(PRODUCT_ID, LISTING_ID),
+    });
+    assert.equal(staged.statusCode, 201, staged.body);
+    const url = `${OPERATOR_SCOPE}/product-image-proposals/${staged.json().proposalId}/accept`;
+
+    const firstRequest = app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } });
+    await acceptanceStarted;
+    const racingRetry = app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(durableReadCalls, 1);
+
+    releaseAcceptance();
+    const first = await firstRequest;
+    assert.equal(first.statusCode, 200, first.body);
+    const retry = await racingRetry;
+
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.deepEqual(retry.json(), first.json());
+  } finally {
+    releaseAcceptance?.();
+    await app.close();
+  }
+});
+
+test("a retry whose durable replay read races the first acceptance commit still replays the accepted result", async () => {
+  const baseCatalogState = createCatalogState();
+  await seedStoreLocalProduct(baseCatalogState);
+  let readCalls = 0;
+  let signalFirstReadStarted!: () => void;
+  let signalSecondReadStarted!: () => void;
+  let releaseFirstRead!: () => void;
+  let releaseSecondRead!: () => void;
+  const firstReadStarted = new Promise<void>((resolve) => { signalFirstReadStarted = resolve; });
+  const secondReadStarted = new Promise<void>((resolve) => { signalSecondReadStarted = resolve; });
+  const firstReadMayFinish = new Promise<void>((resolve) => { releaseFirstRead = resolve; });
+  const secondReadMayFinish = new Promise<void>((resolve) => { releaseSecondRead = resolve; });
+  const catalogState: CatalogState = {
+    ...baseCatalogState,
+    async readOperatorProductImageAcceptance(...args) {
+      const snapshot = await baseCatalogState.readOperatorProductImageAcceptance!(...args);
+      readCalls += 1;
+      if (readCalls === 1) {
+        signalFirstReadStarted();
+        await firstReadMayFinish;
+      } else if (readCalls === 2) {
+        signalSecondReadStarted();
+        await secondReadMayFinish;
+      }
+      return snapshot;
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    catalogState,
+  });
+
+  try {
+    const staged = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/product-image-proposals`,
+      payload: proposalPayload(PRODUCT_ID, LISTING_ID),
+    });
+    assert.equal(staged.statusCode, 201, staged.body);
+    const url = `${OPERATOR_SCOPE}/product-image-proposals/${staged.json().proposalId}/accept`;
+
+    const firstRequest = app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } });
+    await firstReadStarted;
+    const racingRetry = app.inject({ method: "POST", url, payload: { acceptProcessedImage: true } });
+    await secondReadStarted;
+
+    releaseFirstRead();
+    const first = await firstRequest;
+    assert.equal(first.statusCode, 200, first.body);
+
+    releaseSecondRead();
+    const retry = await racingRetry;
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.deepEqual(retry.json(), first.json());
+  } finally {
+    releaseFirstRead?.();
+    releaseSecondRead?.();
+    await app.close();
+  }
+});
+
 test("golden 37: accepting the reviewed processed photo retains original provenance and replaces the placeholder", async () => {
   const catalogState = createCatalogState();
   await seedStoreLocalProduct(catalogState);
