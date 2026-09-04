@@ -2,8 +2,8 @@ import {
   getAllProducts,
   getCategories,
   getCategory,
+  getCategoryPriceDropCount,
   getCategoryProducts,
-  hasPriceDrop,
   type ProductSort,
 } from './catalog';
 import {
@@ -180,17 +180,18 @@ export async function getPage(
       const [, categoryId, subcategoryId] = pageId.split(':');
       if (!categoryId) throw new FeedRequestError('http');
       const selectedCategoryId = subcategoryId || categoryId;
-      const [category, products] = await Promise.all([
+      const [category, products, priceDropCount] = await Promise.all([
         getCategory(categoryId),
         getCategoryProducts(categoryId, {
           ...(subcategoryId ? { subcategoryId } : {}),
           sort,
+          ...(priceDrop ? { priceDrop: true } : {}),
         }),
+        getCategoryPriceDropCount(categoryId, subcategoryId),
       ]);
-      const visible = priceDrop ? products.filter(hasPriceDrop) : products;
       return envelope(
         pageId,
-        [productGridCard(category.name, visible, 0, false)],
+        [productGridCard(category.name, products, 0, false)],
         {
           title: category.name,
           rail: [
@@ -205,7 +206,7 @@ export async function getPage(
             {
               value: 'price_drop',
               label: 'Price Drop',
-              count: products.filter(hasPriceDrop).length,
+              count: priceDropCount,
             },
           ],
         },

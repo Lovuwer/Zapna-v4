@@ -67,6 +67,7 @@ describe("deployed product imagery routes", () => {
       }],
     });
     const accepted = await state.acceptOperatorProductImage?.("store-1", "outlet-1", {
+      proposalId: "proposal-1",
       expectedPublicationKey: "initial",
       productId: "product-1",
       processedRef: `/media/product-images/${processedSha256}.webp`,

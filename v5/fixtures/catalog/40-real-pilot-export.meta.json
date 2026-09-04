@@ -1,0 +1,26 @@
+{
+  "schema_version": "v5.phase1.real-pilot-export.v1",
+  "source_binding": {
+    "sha256": "sha256:d252fd612083376cec15a455a6af1875200f47703698f741591e2e9aa4df62e0",
+    "size_bytes": 407434,
+    "source_type": "xlsx",
+    "sheet_count": 1,
+    "detected_header_row_number": 1,
+    "data_row_count": 6144,
+    "headers": [
+      "Slno",
+      "Item Code",
+      "Commodity/Item",
+      "MRP",
+      "Tx%",
+      "Quantity",
+      "Rate",
+      "Stk. Value"
+    ]
+  },
+  "sanitization": {
+    "fixture": "40-real-pilot-export.csv",
+    "row_count": 8,
+    "policy": "Preserve the detected pilot export column order and value shapes while replacing all source item facts with synthetic acceptance values."
+  }
+}

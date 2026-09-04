@@ -27,7 +27,7 @@ export function SourceSkuPreviewPanel(props: Readonly<{
     <p className="muted-copy">{preview.summary.total} rows · {preview.summary.ready} ready · {preview.summary.errors} needs attention · {preview.summary.warnings} warning{preview.summary.warnings === 1 ? "" : "s"}</p>
     <p className="muted-copy">Raw source facts are shown alongside deterministic values. AI does not create or change item identity, price, MRP, or stock.</p>
     {props.state.problem ? <p className="error-note" role="alert">{props.state.problem.title}</p> : null}
-    <div className="table-wrap"><table>
+    <div className="table-wrap" tabIndex={0} aria-label="Validated Source SKU table"><table>
       <caption className="sr-only">Validated Source SKU preview</caption>
       <thead><tr><th scope="col">Source row</th><th scope="col">Source identity</th><th scope="col">Item Code</th><th scope="col">Barcode / GTIN</th><th scope="col">Raw name</th><th scope="col">MRP</th><th scope="col">Selling price</th><th scope="col">Stock</th><th scope="col">Review</th></tr></thead>
       <tbody>{preview.rows.map((row) => <tr key={row.sourceRowNumber}>

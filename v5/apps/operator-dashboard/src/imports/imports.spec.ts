@@ -1,19 +1,440 @@
 import AxeBuilder from "@axe-core/playwright";
-import { test, expect } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
-test("renders the fail-closed operator import boundary at supported widths", async ({ page }) => {
-  for (const width of [375, 390, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/operator/imports");
-    await expect(page.getByRole("heading", { name: "Workspace configuration is unavailable." })).toBeVisible();
-  }
+const FIXTURE = resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.csv");
+const UPLOAD_ID = "11111111-1111-4111-8111-111111111111";
+const PARSE_RUN_ID = "22222222-2222-4222-8222-222222222222";
+const PROFILE_ID = "profile-golden-40";
+const IMPORT_ID = "a".repeat(64);
+const PREVIEW_TOKEN = "b".repeat(64);
+const HEADERS = ["Slno", "Item Code", "Commodity/Item", "MRP", "Tx%", "Quantity", "Rate", "Stk. Value"] as const;
+const TARGETS = [null, "item_code", "display_name", "mrp_paise", null, "stock_quantity", "selling_price_paise", null] as const;
+
+const WORKSPACE_CAPABILITIES = [
+  "upload.request",
+  "upload.finalize.request",
+  "upload.metadata_read",
+  "import.parser.parse.start",
+  "import.parser.parse.read",
+  "mapping.run.create",
+  "mapping.run.read",
+  "mapping.suggestion.review",
+  "mapping.profile.create",
+  "mapping.profile.read",
+  "catalog.import.run.create",
+  "catalog.import.run.read",
+  "catalog.import.validate",
+  "catalog.import.decision.write",
+  "catalog.import.approve",
+  "catalog.import.apply",
+  "catalog.import.repair",
+  "commercial.configuration.read",
+  "commercial.configuration.activate"
+] as const;
+
+test("golden 40 completes the real first-import UX through publication", async ({ page }) => {
+  const calls = await installGolden40Boundary(page);
+  await driveToPublicationPreview(page);
+
+  await page.getByRole("button", { name: "Apply import" }).click();
+  await expect(page.getByText("Import applied", { exact: true })).toBeVisible();
+
+  expect(calls).toContain("POST /v1/uploads/stock-sheets");
+  expect(calls).toContain("POST /v1/imports/parse-runs");
+  expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals");
+  expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/source-sku-previews");
+  expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals");
+  expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publication-previews");
+  expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications");
 });
 
-test("@a11y keeps the protected boundary keyboard reachable", async ({ page }) => {
-  await page.goto("/operator/imports");
-  await expect(page.getByRole("heading", { name: "Workspace configuration is unavailable." })).toBeVisible();
+test("@a11y keeps the real Golden 40 review workspace keyboard reachable", async ({ page }) => {
+  await installGolden40Boundary(page);
+  await driveToPublicationPreview(page);
+
   await page.keyboard.press("Tab");
   await expect(page.locator(":focus")).toHaveCount(1);
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
 });
+
+async function driveToPublicationPreview(page: Page) {
+  await page.goto("/operator/imports");
+  await expect(page.getByRole("heading", { name: "Start with a supplier sheet" })).toBeVisible();
+
+  await page.getByRole("radio", { name: "Ordinary stock" }).check();
+  await page.locator('input[type="file"]').setInputFiles(FIXTURE);
+  await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+  await expect(page.getByText("Header row 1")).toBeVisible();
+  await expect(page.getByText("Data rows 2–9")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Commodity/Item" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Use this table and upload" }).click();
+  await expect(page.getByRole("heading", { name: "File ready", exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Prepare products" }).click();
+
+  await expect(page.getByRole("heading", { name: "Review the sample-data disclosure" })).toBeVisible();
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+
+  await expect(page.getByRole("heading", { name: "We think we understood your inventory file" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toHaveValue("Item Code");
+  for (const ignoredHeader of ["Slno", "Tx%", "Stk. Value"]) {
+    await page.getByRole("combobox", { name: `${ignoredHeader} meaning` }).selectOption("__ignore__");
+  }
+  await page.getByRole("button", { name: "Confirm mapping" }).click();
+
+  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
+  await page.getByRole("button", { name: "Preview validated Source SKUs" }).click();
+  await expect(page.getByText(/8 rows.*8 ready.*0 needs attention/i)).toBeVisible();
+  await expect(page.getByText("Coca-Cola Original 750 ml")).toBeVisible();
+
+  await page.getByRole("button", { name: "Review catalog organization" }).click();
+  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByText("Known GTIN reuse")).toBeVisible();
+  await expect(page.getByText(/Confirmed Verified catalog Product/)).toBeVisible();
+  await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: /Accept 8 ready names, 8 ready category decisions, and 4 confident families/ }).click();
+  await page.getByRole("button", { name: "Review import changes" }).click();
+  await expect(page.getByRole("heading", { name: "Changes in this import" })).toBeVisible();
+  await expect(page.getByText("8 new listings")).toBeVisible();
+  await expect(page.getByText(/Product 100482.*new listing at ₹42, stock 17, available/)).toBeVisible();
+  await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
+}
+
+async function installGolden40Boundary(page: Page): Promise<string[]> {
+  const calls: string[] = [];
+  const csv = await readFile(FIXTURE, "utf8");
+  const [headers, ...rows] = csv.trim().split(/\r?\n/).map((line) => line.split(","));
+  expect(headers).toEqual(HEADERS);
+
+  await page.addInitScript(() => {
+    (globalThis as typeof globalThis & {
+      __ZAPNA_OPERATOR_IMPORT_HOST__?: { deviceBindingProofSource: () => Promise<string> };
+    }).__ZAPNA_OPERATOR_IMPORT_HOST__ = {
+      deviceBindingProofSource: async () => "browser-device-binding-proof"
+    };
+  });
+
+  await page.route("https://uploads.zapna.test/**", async (route) => {
+    calls.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    await route.fulfill({
+      status: 204,
+      headers: corsHeaders(),
+    });
+  });
+
+  await page.route("https://api.zapna.test/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    calls.push(`${request.method()} ${url.pathname}`);
+    if (request.method() === "OPTIONS") return fulfillPreflight(route);
+
+    if (url.pathname === "/v1/auth/session/context") {
+      return fulfillApi(route, {
+        actor_id: "actor-1",
+        actor_type: "owner",
+        assurance_level: "aal2",
+        capabilities: [...WORKSPACE_CAPABILITIES],
+        device_binding_id: "device-1",
+        expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+        tenant_id: "tenant-1",
+      });
+    }
+    if (url.pathname === "/v1/operator/workspace") {
+      return fulfillApi(route, {
+        actor_id: "actor-1",
+        tenant_id: "tenant-1",
+        store_id: "store-1",
+        outlet_id: "outlet-1",
+      });
+    }
+    if (url.pathname === "/v1/uploads/stock-sheets") {
+      return fulfillApi(route, {
+        upload_id: UPLOAD_ID,
+        transfer: {
+          url: "https://uploads.zapna.test/post",
+          expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+          fields: { policy: "golden-40", signature: "signed" },
+        },
+      }, 201);
+    }
+    if (url.pathname === `/v1/uploads/${UPLOAD_ID}/finalize` || url.pathname === `/v1/uploads/${UPLOAD_ID}`) {
+      return fulfillApi(route, {
+        upload_id: UPLOAD_ID,
+        state: "ready",
+        scan_state: "clean",
+        processing_state: "complete",
+      });
+    }
+    if (url.pathname === "/v1/imports/parse-runs") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      expect(body).toMatchObject({
+        upload_id: UPLOAD_ID,
+        store_id: "store-1",
+        outlet_id: "outlet-1",
+        source_sheet_name: "CSV",
+        header_row_number: 1,
+      });
+      return fulfillApi(route, {
+        parse_run_id: PARSE_RUN_ID,
+        upload_id: UPLOAD_ID,
+        import_kind: "stock_sheet",
+        version: 40,
+        state: "staged",
+        row_count_staged: 8,
+      }, 201);
+    }
+    throw new Error(`Unexpected API request ${request.method()} ${url.pathname}`);
+  });
+
+  await page.route("**/api/v1/stores/store-1/outlets/outlet-1/operator/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    calls.push(`${request.method()} ${url.pathname}`);
+
+    if (url.pathname.endsWith("/mapping-profile-proposals")) {
+      const body = request.postDataJSON() as { headers?: unknown; rows?: unknown };
+      expect(body.headers).toEqual(HEADERS);
+      expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(8);
+      return fulfillJson(route, mappingProposal(rows));
+    }
+    if (url.pathname.endsWith("/mapping-profiles")) {
+      const body = request.postDataJSON() as { sourceProductIdentity?: string; mappings?: Array<{ sourceHeader: string; targetField: string | null }> };
+      expect(body.sourceProductIdentity).toBe("Item Code");
+      expect(body.mappings).toEqual(HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })));
+      return fulfillJson(route, confirmedMapping(), 201);
+    }
+    if (url.pathname.endsWith("/source-sku-previews")) {
+      return fulfillJson(route, sourceSkuPreview(rows));
+    }
+    if (url.pathname.endsWith("/catalog-enrichment-proposals")) {
+      return fulfillJson(route, enrichmentProposal());
+    }
+    if (url.pathname.endsWith("/catalog-enrichment-proposals/enrichment-golden-40/accept-ready")) {
+      return fulfillJson(route, {
+        enrichmentReviewId: "review-golden-40",
+        accepted: { names: 8, categories: 8, families: 4, publishableProducts: 8 },
+        attention: { names: 0, categories: 0, families: 0 },
+      }, 201);
+    }
+    if (url.pathname.endsWith("/catalog-publication-previews")) {
+      return fulfillJson(route, publicationPreview());
+    }
+    if (url.pathname.endsWith("/catalog-publications")) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      expect(body).toMatchObject({
+        mappingProfileId: PROFILE_ID,
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: 40,
+        enrichmentReviewId: "review-golden-40",
+        previewToken: PREVIEW_TOKEN,
+      });
+      return fulfillJson(route, { summary: { total: 8, published: 8, unpublished: 0 }, rows: [] }, 201);
+    }
+    throw new Error(`Unexpected operator gateway request ${request.method()} ${url.pathname}`);
+  });
+
+  return calls;
+}
+
+function mappingProposal(rows: string[][]) {
+  return {
+    proposalId: "mapping-proposal-golden-40",
+    mappingRows: HEADERS.map((sourceHeader, index) => ({
+      sourceHeader,
+      examples: rows.slice(0, 3).map((row) => row[index] ?? ""),
+      valueShape: "text",
+      suggestedField: TARGETS[index],
+      providerSuggestedField: TARGETS[index],
+      explanation: TARGETS[index] ? "The header and sample values match this commerce field." : "This source column is not needed for customer commerce.",
+      providerExplanation: null,
+      needsReview: false,
+      canIgnore: TARGETS[index] === null,
+    })),
+    sourceProductIdentity: {
+      recommendedSourceHeader: "Item Code",
+      recommendation: "Use Item Code as the stable Source Product Identity.",
+      explanation: "Item Code remains stable across stock snapshots.",
+      example: "Example: 100482",
+    },
+  };
+}
+
+function confirmedMapping() {
+  return {
+    mappingProfileId: PROFILE_ID,
+    profileVersion: 1,
+    confirmationState: "human_confirmed",
+    sourceShape: { sheetName: "CSV", headerRowNumber: 1, headers: [...HEADERS] },
+    sourceProductIdentity: { sourceHeader: "Item Code", mappedFact: "item_code" },
+    mappings: HEADERS.map((sourceHeader, index) => ({
+      sourceHeader,
+      targetField: TARGETS[index],
+      ignored: TARGETS[index] === null,
+    })),
+  };
+}
+
+function sourceSkuPreview(rows: string[][]) {
+  return {
+    mappingProfileId: PROFILE_ID,
+    parseRunId: PARSE_RUN_ID,
+    parseRunVersion: 40,
+    summary: { total: 8, ready: 8, errors: 0, warnings: 0 },
+    rows: rows.map((row, index) => ({
+      sourceRowNumber: index + 2,
+      status: "ready",
+      sourceFacts: {
+        sourceProductIdentity: row[1] ?? null,
+        itemCode: row[1] ?? null,
+        barcode: null,
+        rawName: row[2] ?? null,
+        mrp: row[3] ?? null,
+        sellingPrice: row[6] ?? null,
+        stock: row[5] ?? null,
+      },
+      normalized: {
+        itemCode: row[1] ?? null,
+        barcode: null,
+        rawName: row[2] ?? null,
+        mrpPaise: moneyPaise(row[3]),
+        sellingPricePaise: moneyPaise(row[6]),
+        stockQuantity: Number(row[5]),
+        onlineStockQuantity: Number(row[5]),
+      },
+      errors: [],
+      warnings: [],
+    })),
+    page: { pageSize: 100 },
+  };
+}
+
+function enrichmentProposal() {
+  return {
+    proposalId: "enrichment-golden-40",
+    mappingProfileId: PROFILE_ID,
+    parseRunId: PARSE_RUN_ID,
+    parseRunVersion: 40,
+    taxonomy: [
+      { categoryId: "cold-drinks-juices", displayName: "Cold Drinks & Juices", parentCategoryId: "snacks-drinks" },
+      { categoryId: "grocery-kitchen", displayName: "Grocery & Kitchen", parentCategoryId: null },
+      { categoryId: "ice-creams-frozen-desserts", displayName: "Ice Creams & Frozen Desserts", parentCategoryId: null },
+      { categoryId: "tea-coffee-milk-drinks", displayName: "Tea, Coffee & Milk Drinks", parentCategoryId: null },
+    ],
+    names: {
+      summary: { ready: 8, attention: 0 },
+      examples: [
+        { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", displayName: "Coca-Cola Original", confidence: 1, status: "ready", canAcceptProposal: true },
+        { sourceProductIdentity: "100485", sourceName: "Store-made Wheat Bread 400 g", displayName: "Store-made Wheat Bread", confidence: 1, status: "ready", canAcceptProposal: true },
+      ],
+      attention: [],
+    },
+    categories: {
+      summary: { ready: 8, attention: 0 },
+      sourceCategoryMappings: [],
+      individualMappings: [
+        { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", categoryId: "cold-drinks-juices", confidence: 1, status: "ready" },
+      ],
+      attention: [],
+    },
+    families: {
+      summary: { sourceSkus: 8, proposedProducts: 4, additionalVariants: 4, confidentFamilies: 4, attentionFamilies: 0 },
+      examples: [
+        {
+          familyRef: "family-coke",
+          displayName: "Coca-Cola Original",
+          confidence: 1,
+          status: "ready",
+          canAcceptProposal: true,
+          canonicalProductId: "canonical-coke",
+          members: [
+            { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", variantLabel: "750 ml", packBaseQuantity: 750, canSeparate: false },
+            { sourceProductIdentity: "100483", sourceName: "Coca-Cola Original 2 L", variantLabel: "2 L", packBaseQuantity: 2000, canSeparate: true },
+            { sourceProductIdentity: "100484", sourceName: "Coca-Cola Original 250 ml", variantLabel: "250 ml", packBaseQuantity: 250, canSeparate: true },
+          ],
+        },
+        {
+          familyRef: "family-sorbet",
+          displayName: "Orange Sorbet",
+          confidence: 1,
+          status: "ready",
+          canAcceptProposal: true,
+          members: [
+            { sourceProductIdentity: "100486", sourceName: "Orange Sorbet 100 ml", variantLabel: "100 ml", packBaseQuantity: 100, canSeparate: true },
+            { sourceProductIdentity: "100487", sourceName: "Orange Sorbet 500 ml", variantLabel: "500 ml", packBaseQuantity: 500, canSeparate: true },
+          ],
+        },
+      ],
+      attention: [],
+    },
+    references: { summary: { matching: 0, conflicts: 0 }, examples: [], conflicts: [] },
+  };
+}
+
+function publicationPreview() {
+  return {
+    importId: IMPORT_ID,
+    previewToken: PREVIEW_TOKEN,
+    mappingProfileId: PROFILE_ID,
+    parseRunId: PARSE_RUN_ID,
+    parseRunVersion: 40,
+    summary: {
+      createdListings: 8,
+      priceMrpChanges: 0,
+      stockChanges: 0,
+      newlyUnavailable: 0,
+      enrichmentExceptions: 0,
+      validationFailures: 0,
+      quarantinedConflicts: 0,
+      anomalies: 0,
+    },
+    rows: [{
+      sourceRowNumber: 2,
+      sourceProductIdentity: "100482",
+      kind: "created_listing",
+      before: null,
+      after: { sellingPricePaise: 4200, mrpPaise: 4500, stockQuantity: 17, onlineStockQuantity: 17, available: true },
+      changes: [],
+      anomalies: [],
+    }],
+  };
+}
+
+async function fulfillApi(route: Route, data: unknown, status = 200) {
+  return fulfillJson(route, {
+    data,
+    meta: { api_version: "v1", request_id: "golden-40", served_at: new Date().toISOString() },
+  }, status, corsHeaders());
+}
+
+async function fulfillPreflight(route: Route) {
+  await route.fulfill({ status: 204, headers: corsHeaders() });
+}
+
+async function fulfillJson(route: Route, json: unknown, status = 200, headers: Record<string, string> = {}) {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    headers,
+    body: JSON.stringify(json),
+  });
+}
+
+function corsHeaders(): Record<string, string> {
+  return {
+    "access-control-allow-origin": "http://127.0.0.1:3107",
+    "access-control-allow-credentials": "true",
+    "access-control-allow-headers": "content-type,idempotency-key,x-zapna-client-surface,x-zapna-store-id,x-zapna-outlet-id,x-device-binding-proof",
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+  };
+}
+
+function moneyPaise(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.round(numeric * 100) : null;
+}

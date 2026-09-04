@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const adoptionRoot = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(adoptionRoot, '..', '..');
+const v5Root = join(adoptionRoot, '..', '..', '..', '..');
 const repoRoot = join(adoptionRoot, '..', '..', '..', '..', '..');
 
 test('customer catalog consumes the native Product-family API without listing or fixture fallback', async () => {
@@ -19,25 +20,32 @@ test('customer catalog consumes the native Product-family API without listing or
   assert.doesNotMatch(source, /fixtures\/products|fixtures\/categories|fakeFetch/);
 });
 
-test('temporary native Product client bridge expires when generated contract catches up', async () => {
-  const [generated, catalog] = await Promise.all([
-    readFile(join(repoRoot, 'packages', 'api-client-ts', 'src', 'generated', 'core.ts'), 'utf8'),
+test('Phase 1 generated client exposes native Product routes without a temporary bridge', async () => {
+  const [generated, client, catalog] = await Promise.all([
+    readFile(join(v5Root, 'packages', 'api-client-ts', 'src', 'generated', 'catalog.ts'), 'utf8'),
+    readFile(join(v5Root, 'packages', 'api-client-ts', 'src', 'client.ts'), 'utf8'),
     readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8'),
   ]);
 
-  const generatedHasProductCollection = generated.includes('/v1/catalog/products');
-  const generatedHasProductDetail = generated.includes('/v1/catalog/products/{product_id}');
-  const generatedContractCaughtUp =
-    generatedHasProductCollection && generatedHasProductDetail;
-
-  if (!generatedContractCaughtUp) {
-    assert.match(catalog, /as unknown as NativeProductCatalogClient/);
-    assert.match(catalog, /nativeProductCatalogClient/);
-    return;
-  }
-
+  assert.match(generated, /"\/v1\/catalog\/products"/);
+  assert.match(generated, /"\/v1\/catalog\/products\/\{product_id\}"/);
+  assert.match(client, /LegacyPaths\s*&\s*CatalogPaths/);
   assert.doesNotMatch(catalog, /as unknown as NativeProductCatalogClient/);
   assert.doesNotMatch(catalog, /nativeProductCatalogClient/);
+});
+
+test('category PLP delegates price-drop filtering and counts to the catalog server', async () => {
+  const [catalog, landing] = await Promise.all([
+    readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8'),
+    readFile(join(appRoot, 'src', 'api', 'landing.ts'), 'utf8'),
+  ]);
+
+  assert.match(catalog, /priceDrop\?: boolean/);
+  assert.match(catalog, /price_drop: options\.priceDrop/);
+  assert.match(catalog, /getCategoryPriceDropCount/);
+  assert.match(landing, /getCategoryPriceDropCount/);
+  assert.match(landing, /priceDropCount/);
+  assert.doesNotMatch(landing, /filter\(hasPriceDrop\)/);
 });
 
 test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {

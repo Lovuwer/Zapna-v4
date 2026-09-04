@@ -38,6 +38,7 @@ export interface CatalogProductPage {
   facets: {
     brands: CatalogBrandFacetOption[];
     priceCaps: CatalogPriceCapOption[];
+    priceDropCount: number;
   };
   page: {
     has_more: boolean;
@@ -68,68 +69,6 @@ type CatalogScopeHeaders = {
   'X-Zapna-Store-ID': string;
   'X-Zapna-Outlet-ID': string;
 };
-
-interface NativeProductPageResponse {
-  data: CatalogProductPage;
-}
-
-interface NativeProductDetailResponse {
-  data: {
-    product: Product;
-  };
-}
-
-type NativeCatalogResult<T> = {
-  data?: T;
-  error?: unknown;
-  response: { status: number };
-};
-
-interface NativeProductCatalogClient {
-  GET(
-    path: '/v1/catalog/products',
-    options: {
-      params: {
-        header: CatalogScopeHeaders;
-        query: {
-          limit: number;
-          cursor?: string;
-          category_id?: string;
-          search?: string;
-          sort?: ProductSort;
-          brand?: string;
-          max_price?: number;
-          bestseller?: boolean;
-          in_stock?: boolean;
-        };
-      };
-    },
-  ): Promise<NativeCatalogResult<NativeProductPageResponse>>;
-  GET(
-    path: '/v1/catalog/products/{product_id}',
-    options: {
-      params: {
-        path: { product_id: string };
-        header: CatalogScopeHeaders;
-      };
-    },
-  ): Promise<NativeCatalogResult<NativeProductDetailResponse>>;
-}
-
-/**
- * TEMPORARY V5 CONTRACT BRIDGE.
- *
- * Remove when the generated @zapna/api-client-ts contract contains BOTH:
- * - GET /v1/catalog/products
- * - GET /v1/catalog/products/{product_id}
- *
- * Guarded by real-catalog-source-contract.test.mjs, which makes CI reject this bridge as soon as
- * both generated operations exist. Until then, this preserves the shared client's base URL, auth,
- * compatibility headers, and cancellation behavior without weakening its app-wide generated type.
- */
-function nativeProductCatalogClient(): NativeProductCatalogClient {
-  return getCustomerAppApiClient() as unknown as NativeProductCatalogClient;
-}
 
 function currentCatalogScope(): CatalogScope {
   const addressState = useAddresses.getState();
@@ -254,6 +193,7 @@ async function listProducts(options: {
   maxPrice?: number;
   bestseller?: boolean;
   inStock?: boolean;
+  priceDrop?: boolean;
 } = {}): Promise<Product[]> {
   const rows: Product[] = [];
   let cursor: string | undefined;
@@ -278,11 +218,12 @@ async function fetchProductPage(options: {
   maxPrice?: number;
   bestseller?: boolean;
   inStock?: boolean;
+  priceDrop?: boolean;
   limit?: number;
   cursor?: string;
 } = {}): Promise<CatalogProductPage> {
   const scope = currentCatalogScope();
-  const result = await nativeProductCatalogClient().GET('/v1/catalog/products', {
+  const result = await getCustomerAppApiClient().GET('/v1/catalog/products', {
     params: {
       header: scopeHeaders(scope),
       query: {
@@ -295,6 +236,7 @@ async function fetchProductPage(options: {
         ...(options.maxPrice !== undefined ? { max_price: options.maxPrice } : {}),
         ...(options.bestseller !== undefined ? { bestseller: options.bestseller } : {}),
         ...(options.inStock !== undefined ? { in_stock: options.inStock } : {}),
+        ...(options.priceDrop !== undefined ? { price_drop: options.priceDrop } : {}),
       },
     },
   });
@@ -306,10 +248,23 @@ async function fetchProductPage(options: {
 
 export async function getCategoryProducts(
   categoryId: string,
-  options?: { subcategoryId?: string; sort?: ProductSort },
+  options?: { subcategoryId?: string; sort?: ProductSort; priceDrop?: boolean },
 ): Promise<Product[]> {
   const selectedCategory = options?.subcategoryId ?? categoryId;
-  return listProducts({ categoryId: selectedCategory, sort: options?.sort });
+  return listProducts({
+    categoryId: selectedCategory,
+    sort: options?.sort,
+    priceDrop: options?.priceDrop,
+  });
+}
+
+export async function getCategoryPriceDropCount(
+  categoryId: string,
+  subcategoryId?: string,
+): Promise<number> {
+  const selectedCategory = subcategoryId ?? categoryId;
+  const page = await fetchProductPage({ categoryId: selectedCategory, priceDrop: true, limit: 1 });
+  return page.total;
 }
 
 export function getAllProducts(): Promise<Product[]> {
@@ -340,7 +295,7 @@ export async function searchProductPage(
       products: [],
       total: 0,
       browse: [],
-      facets: { brands: [], priceCaps: [] },
+      facets: { brands: [], priceCaps: [], priceDropCount: 0 },
       page: { has_more: false, next_cursor: null },
     };
   }
@@ -362,7 +317,7 @@ export async function searchProductPage(
 
 export async function getProduct(id: string): Promise<Product> {
   const scope = currentCatalogScope();
-  const result = await nativeProductCatalogClient().GET(
+  const result = await getCustomerAppApiClient().GET(
     '/v1/catalog/products/{product_id}',
     {
       params: {
