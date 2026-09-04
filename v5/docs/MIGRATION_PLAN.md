@@ -126,31 +126,35 @@ The binding verification set is:
 
 All applicable original and addendum cases/gates must pass together.
 
-## Phase 2 — cart and COD order
+## Phase 2 — Pilot Commerce & Fulfilment
 
-- Add/remove exact catalog variants from cart.
-- Validate quantities against current Store Listing stock.
-- Create a COD order transactionally.
-- Show the order in the operator dashboard.
+Phase 2 deliberately completes the whole first-supermarket operating loop rather than stopping after order admission. Its normative design is `docs/specs/V5-003-pilot-commerce-and-fulfilment.md` and its binding acceptance gate is `v5/docs/PHASE2_PILOT_COMMERCE_ACCEPTANCE.md`.
 
-Exit: a customer can place a real local order without payment-gateway complexity.
+- Provide a small Zapna Pilot Control surface to provision one supermarket and invite its Owner without public self-service signup.
+- Let the Owner configure store details, opening hours, delivery boundary, commercial configuration, delivery windows/capacity, Ordering mode, staff roles, and the maximum Delivery Run stop count.
+- Preserve Phase 1 stock-sheet upload and publication as the source inventory snapshot.
+- Add a server-authored cart for exact Store Listings without reserving stock.
+- Preview COD checkout against current cart, Sellable stock, serviceability, commercial configuration, Delivery window capacity and Ordering mode.
+- Admit a COD Order transactionally, freeze customer-facing line/money/window/address snapshots, create Order-bound stock commitments, consume one Delivery-window place, and replay idempotently without duplicate commitment.
+- Auto-accept eligible pilot Orders by default. Manual acceptance remains an Owner-selectable mode; Busy protects the nearest/current window and Pause blocks all new admission while browsing remains available.
+- Give Operators one live Order control tower and a separate Dispatch board.
+- Give Pickers a dedicated v5 surface where they self-claim eligible Orders, resolve each line as Picked or Unavailable, pack, and hand the Order to Dispatch.
+- Removing an Unavailable line reduces the final total and COD due but records a Stock discrepancy instead of silently restoring missing stock. All-unavailable cancels the Order.
+- Permit customer self-cancellation until picking starts. Pre-pick cancellation releases commitments/window capacity. Picked goods return to Sellable stock only after verified restock.
+- Propose Delivery Runs from packed Orders in the same Delivery window, bounded by the Owner-configured maximum stop count. Operators may rearrange and release runs; Riders self-claim whole released runs.
+- Give Riders a dedicated v5 surface for sequential Delivery stops, normal navigation handoff, explicit COD collection, Delivered, and structured delivery failure. A failed stop enters Delivery issues while the Rider continues the rest of the run.
+- Keep customer-visible status simple: Confirmed, Picking, Packed, Out for delivery, Delivered, plus Cancelled or Delivery issue where needed. Reuse the existing customer order-status presentation but drive it from persisted server state.
+- Rebase recurring source stock snapshots over active commerce commitments so a later upload cannot resurrect already committed quantity.
 
-## Phase 3 — fulfilment
+Exit: one actual supermarket can be configured, upload its stock sheet, expose that catalog to a customer, receive a real COD Order, have a real employee pick it, batch it into a Delivery Run, have a real Rider deliver it, record COD, and observe correct order/stock state across Customer, Operator, Picker, Rider and Pilot Control surfaces.
 
-- Accept order.
-- Mark picking progress.
-- Mark ready/out-for-delivery/delivered using the smallest workflow the pilot actually needs.
-- Reflect committed/delivered quantities in stock.
+## Phase 3 — online payment and learned pilot hardening
 
-Picker/rider apps remain deferred until operational testing proves dedicated surfaces are necessary.
-
-## Phase 4 — pilot hardening
-
-Add only failures observed or required by the pilot: authentication, idempotency for order submission, reconciliation, object storage, background work, notifications, serviceability, and payments. Each addition must have a real implementation or operational requirement before introducing a new seam.
+After the COD loop is trustworthy, add one supermarket-direct online payment provider and only the hardening justified by the live pilot: payment verification/refunds/reconciliation, notifications, richer substitutions, route optimization, scanning, live rider tracking, or other observed operational needs. Each addition must earn its seam from a real requirement.
 
 ## Review gates for every slice
 
-1. Spec: does the behavior match V5-002, V5-002A, and accepted design decisions?
+1. Spec: does the behavior match the active V5 spec for the slice and accepted ADRs?
 2. Product: does the slice move a real supermarket closer to the customer commerce loop rather than reproducing infrastructure?
 3. Standards: is the module deep, is the interface small, and did we avoid speculative seams?
 4. Verification: focused behavior tests first, then the full v5 test command.

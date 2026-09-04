@@ -25,5 +25,6 @@ v5 is an isolated product-first reboot. v4 remains intact and is source material
 ## Verification
 
 - Tests verify public behavior, not implementation details.
+- Phase 2 commerce/fulfilment work must read `docs/PHASE2_GOLDEN_RUN_CORPUS.md`; its mapped Golden Runs are binding acceptance for V5-003 tickets.
 - Run the smallest relevant test while implementing and `pnpm check` from `v5/` before completion.
 - Review every PR against both the originating spec and these standards.
