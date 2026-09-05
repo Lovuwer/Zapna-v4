@@ -1,6 +1,6 @@
-# Zapna Phase 1 Domain Language
+# Zapna v5 Domain Language
 
-Zapna Phase 1 is a one-outlet supermarket ordering system. The supermarket owns the commercial transaction; Zapna supplies the software that coordinates catalog, ordering, fulfilment, delivery, payment status, and customer-facing projections.
+Zapna v5 uses one shared domain language across the catalog and commerce phases. Phase 1 establishes the real supermarket catalog import/publication path; later phases extend that same model into ordering, fulfilment, delivery, and payment status. The supermarket owns the commercial transaction; Zapna supplies the software that coordinates those capabilities.
 
 ## Language
 
@@ -95,6 +95,19 @@ _Avoid_: Canonical correction
 **Fresh-produce import**:
 A separate operator workflow for store-defined produce and fixed-pack items that can publish through the same customer catalog while remaining store-local when no trustworthy global identity exists.
 _Avoid_: Separate produce inventory system
+
+
+**Import review outcome**:
+The operator-facing result of validating and enriching one Source SKU for an Import Snapshot. `Ready` means the proposed customer presentation is safe to include in preview/publication without item-by-item approval; `Needs attention` means a human decision is still required and the item stays unpublished; `Excluded` means invalid source evidence prevents publication until the source problem is corrected.
+_Avoid_: Catalog verification state, Gemini confidence
+
+**Owner Run**:
+The Phase 1 acceptance exercise in which a human supermarket operator uses an owner-supplied CSV/XLSX through the real Operator UI, API, Postgres state, configured Gemini provider, publication path, and Customer app without fixture-only shortcuts, mocked provider success, or manual database repair.
+_Avoid_: Regression fixture, demo run, parser test
+
+**Regression Corpus**:
+The deterministic set of small workbook and contract scenarios that preserves known import/catalog failure classes. It supports implementation confidence but never substitutes for a passing Owner Run.
+_Avoid_: Phase 1 acceptance authority, Golden Run
 
 **Order-bound stock commitment**:
 Stock deducted atomically when an order is created in Awaiting payment or COD/pay-at-pickup state and released only by a legal cancellation, payment expiry/failure, or verified recovery transition.

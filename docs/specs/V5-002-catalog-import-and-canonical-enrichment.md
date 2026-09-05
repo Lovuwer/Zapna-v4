@@ -36,10 +36,12 @@ This specification does not require:
 1. **Commerce facts are deterministic.** Source item identity, barcode/GTIN, price, MRP, stock, and source availability come from the supermarket export or explicit operator correction.
 2. **AI understands; it does not own commerce truth.** Gemini verifies new mappings and proposes presentation enrichment, but cannot silently change source facts.
 3. **Human confirmation teaches Zapna once.** A new export shape and new shared canonical identity require review once; later matching work should be reused.
-4. **The customer app is the acceptance surface.** The importer is not complete when rows reach storage; it is complete when real data drives the product/variant/category behaviors the customer app already supports.
-5. **Global knowledge is separated from store-private commerce.** Reusable GTIN-backed product metadata may improve onboarding for future stores; prices, stock, source item codes, raw source names, mapping profiles, and import history never cross store boundaries.
-6. **Partial failure must not destroy a working catalog.** Valid rows may progress while exceptions stay visible; recurring malformed rows retain previous state rather than being silently zeroed.
-7. **Images are enrichment, not publication authority.** A missing packshot uses a safe placeholder and can be improved later.
+4. **The Owner Run is the acceptance authority.** Automated tests and the Regression Corpus protect known behavior, but Phase 1 is complete only after a human supermarket operator succeeds through the real runtime and Customer app with an owner-supplied export.
+5. **The customer app is the product acceptance surface.** Rows in storage, API-only success, or a dashboard-only preview are insufficient; the exact published products must drive the real customer Product/Variant/category behaviors.
+6. **Global knowledge is separated from store-private commerce.** Reusable GTIN-backed product metadata may improve onboarding for future stores; prices, stock, source item codes, raw source names, mapping profiles, and import history never cross store boundaries.
+7. **Partial failure must not destroy a working catalog.** Valid rows may progress while exceptions stay visible; recurring malformed rows retain previous state rather than being silently zeroed.
+8. **AI work is bounded and resumable.** The Owner uploads the full export once, while provider-facing semantic work is split into bounded durable units with structured output, safe retry, and persisted progress.
+9. **Images are enrichment, not publication authority.** A missing packshot uses a safe placeholder and can be improved later.
 
 ## Domain Model
 
@@ -131,6 +133,12 @@ The file may contain:
 
 Phase 1 does not promise to understand arbitrary PDFs, images, invoices, or reports that cannot be represented as a product table.
 
+The operator uploads the complete source file once. Zapna owns internal paging/batching; the operator is never asked to split a supermarket export into AI-sized files.
+
+A source file may contain useful catalog evidence without a trustworthy stock field. Zapna may parse, map, and enrich those products, but it must not make them sellable until a trusted inventory source provides stock. Missing stock is never replaced with a fabricated quantity such as `100`.
+
+If a source file already contains cleaned names, categories, or subcategories, those values are source evidence rather than proof of canonical truth. They may reduce unnecessary enrichment when they map safely to the Zapna taxonomy, but source commerce fields still pass the same deterministic validation and authority rules.
+
 ### Sheet detection
 
 For XLSX, inspect candidate sheets independently and score their likelihood of containing the product table using evidence such as:
@@ -187,7 +195,9 @@ For a new or changed source shape, Gemini is required as a second reviewer of th
 - deterministic proposal;
 - allowed target-field schema.
 
-Use structured output and validate semantics application-side.
+Use provider-enforced structured output where supported and always validate the response semantically application-side.
+
+Before the first provider request for a new or materially changed Mapping Profile, the Operator UI must explain that Zapna uses AI to understand new inventory formats and that a bounded sample of column names and representative product data may be sent to the configured AI provider. The default mapping payload does not contain the whole workbook. Any future workflow that sends broader source data requires a separately justified and disclosed product decision.
 
 Gemini may return:
 
@@ -353,7 +363,21 @@ Example:
 
 A suggestion may normalize spelling, casing, known abbreviations, and pack presentation when supported. It must not invent claims, ingredients, certifications, health properties, or marketing descriptors unsupported by trusted evidence.
 
-For the first import, show representative before/after examples and exception counts rather than forcing review of thousands of names individually.
+For the first import, show representative before/after examples and exception counts rather than forcing review of thousands of names individually. Ordinary high-confidence cleanup can be accepted in bulk only when the proposed name preserves product-defining meaning. A change to brand, flavor, formulation, size, quantity, or another defining fact requires stronger evidence or `Needs attention`.
+
+### Bounded durable enrichment
+
+Unknown products that still require Gemini presentation enrichment are processed in bounded batches. A batch-size target around 100 products is appropriate for ordinary evidence, but it is not a fixed public contract: Zapna may shrink a batch to stay within provider/token limits.
+
+- The normal first-import worker may run a small bounded number of batches concurrently, initially about 2-3, rather than serializing thousands of products or flooding the provider.
+- Progress is measured from products whose enrichment result is durably recorded, not from elapsed time or animated client state.
+- The UI may show both product counts and batch counts, but batch boundaries are transport boundaries only.
+- A completed batch remains complete across browser refresh, navigation away, and API process restart.
+- A provider response must cover the exact expected batch and pass structured semantic validation. A malformed, partial, duplicated, or mismatched response rejects that batch atomically; Zapna does not save 83 answers and guess the missing 17.
+- Retrying a failed batch is idempotent and does not duplicate already accepted work. Completed batches are not rerun merely because a later batch fails.
+- Known Verified GTIN metadata and still-valid previously accepted enrichment are reused before Gemini is called. Recurring snapshots must not resend the entire known catalog just because price or stock changed.
+
+The Owner does not choose batch size or manually advance batches. Zapna owns continuation and resume.
 
 ## Product Families and Variants
 
@@ -376,6 +400,8 @@ Separate Product examples:
 
 Gemini may propose Source SKU -> Canonical Product family grouping. Grouping never merges source price, MRP, stock, GTIN, or item-code records.
 
+Enrichment batch boundaries are not Product-family boundaries. After individual product evidence has been enriched, Zapna reconciles family membership against Verified canonical relationships and the wider Import Snapshot so products processed in different provider batches can still join the same Product family safely.
+
 Once a Canonical Variant -> Canonical Product relationship is confirmed, AI cannot silently move it later. It may raise a proposed correction requiring human approval.
 
 ## Categories and Other Presentation Metadata
@@ -383,6 +409,8 @@ Once a Canonical Variant -> Canonical Product relationship is confirmed, AI cann
 ### Category mapping
 
 Map unique source-category values to the finite Zapna taxonomy first. Only classify individual products when source categories are unavailable or insufficient.
+
+Gemini may select only from Zapna's finite category/subcategory taxonomy; it cannot invent new taxonomy nodes. Prefer the most specific supported category/subcategory. A generic `General` node is a fallback only when that node genuinely belongs to the chosen taxonomy branch and evidence cannot safely support a more specific fit; it must not become the default classification for the catalog. When no safe fit exists, use `Uncategorized`/`Needs attention` rather than inventing certainty.
 
 ### Ratings and bestseller
 
@@ -446,14 +474,27 @@ Store original and processed image provenance so the customer image can be trace
 
 The operator workflow is user-oriented, not backend-state-oriented:
 
-1. **Upload inventory** — choose CSV/XLSX.
-2. **We found your products** — show chosen sheet, header row, product-row count; allow correction.
-3. **Tell us how your file works** — choose Source Product Identity with Item Code recommendation/example.
-4. **Match your columns** — deterministic + Gemini-reviewed mapping with samples and confidence/attention states.
-5. **Organize your products** — source category mappings, representative cleaned names, proposed product families/variants, known GTIN reuse.
-6. **Review problems** — duplicates, missing IDs, malformed prices/stock, GTIN conflicts, uncertain grouping.
-7. **Preview your store** — render customer-app-style product cards/PDP/category preview from the proposed projection.
-8. **Import products** — apply valid changes and leave unresolved exceptions visible.
+1. **Upload inventory** - choose the complete CSV/XLSX once.
+2. **We found your products** - show chosen sheet, header row, product-row count; allow correction.
+3. **Tell us how your file works** - choose Source Product Identity with Item Code recommendation/example.
+4. **Match your columns** - deterministic + Gemini-reviewed mapping with samples and confidence/attention states.
+5. **Prepare customer presentation** - reuse known catalog knowledge and run bounded enrichment with real persisted progress.
+6. **Review summary** - default to counts and representative examples, not thousands of rows.
+7. **Resolve exceptions** - separate `Needs attention` work from safe products and invalid/excluded source rows.
+8. **Preview your store** - render the actual proposed customer projection using the same server-authored product data/components as the live customer experience.
+9. **Publish ready products** - explicitly publish the safe subset while unresolved exceptions remain available for later work.
+
+Long-running enrichment is server-owned. The Operator may refresh, navigate away, or close the browser and later return to the persisted import state. The UI reports honest stage progress such as rows read, products validated, known catalog items reused, and `n / total` enrichment candidates durably processed. It must not present a fake time-based progress animation as evidence of work.
+
+The review workspace separates at least:
+
+- **Ready** - safe products that do not require item-by-item review;
+- **Needs attention** - unresolved name/category/family/conflict decisions, with filters by reason where useful;
+- **Excluded** - invalid/unpublishable source rows that require corrected source evidence.
+
+The default view is a summary with counts and representative samples. A supermarket operator can search/browse Ready items if desired, but is not expected to approve thousands individually. `Needs attention` is a persistent queue that can be returned to after the Ready subset is published.
+
+Calls to action state the consequence, for example `Preview customer catalog` and `Publish 6,184 products`, rather than a vague `Continue`.
 
 Do not expose internal labels such as `scan & stage`, `mapping run`, `provider mode`, or `apply job` as the primary employee experience.
 
@@ -468,7 +509,7 @@ Example:
 - 2 invalid prices;
 - 1 duplicate.
 
-The operator may import the 2,831 valid products while the 10 remain unpublished and reviewable.
+The operator may preview and publish the 2,831 valid products while the 10 remain unpublished and reviewable. Resolving one of those 10 later publishes only the affected safe change; the operator does not need to rerun or republish the entire accepted catalog.
 
 Identity conflicts and invalid commercial values are never auto-fixed by AI.
 
@@ -478,7 +519,7 @@ Phase 1 treats later uploads as complete inventory snapshots for the same store/
 
 ### Known rows
 
-A valid row with stable Source Product Identity updates the matching Store Listing's current store-owned facts.
+A valid row with stable Source Product Identity updates the matching Store Listing's current store-owned facts. A recurring snapshot reuses the trusted Mapping Profile, Verified canonical metadata, accepted store presentation decisions, and still-valid prior enrichment. Price/stock changes alone do not cause the product to be sent to Gemini again.
 
 ### New rows
 
@@ -486,7 +527,7 @@ A valid row with stable Source Product Identity updates the matching Store Listi
 - Unknown trustworthy GTIN -> OFF/local enrichment candidate + Gemini presentation proposal + verification flow.
 - No trustworthy GTIN -> create/update store-local variant and enrich presentation only.
 
-Existing valid rows continue updating even if some new products cannot finish enrichment.
+Existing valid rows continue updating even if some new products cannot finish enrichment. Only genuinely new or materially changed presentation evidence enters the Gemini enrichment queue.
 
 ### Missing rows
 
@@ -495,6 +536,8 @@ A product missing from a complete snapshot is not silently deleted. Surface the 
 ### Invalid recurring rows
 
 If a known row has malformed stock/price data, retain the last valid store state for the affected field/listing and mark it `Not updated`. Do not silently zero stock or replace price with a guessed value.
+
+A malformed-present row and a genuinely absent row are distinct outcomes: malformed source evidence preserves the last valid affected state, while confirmed absence from a complete snapshot may make the listing unavailable after review.
 
 ### Suspicious changes
 
@@ -521,7 +564,10 @@ If Gemini is unavailable:
 - known Source SKUs continue to update;
 - Verified GTIN-backed canonical products continue to resolve;
 - valid existing catalog price/stock updates continue;
-- unknown/new mapping or enrichment work remains pending/unpublished rather than blocking everything.
+- unknown/new mapping or enrichment work remains pending/unpublished rather than blocking everything;
+- already completed enrichment batches and the store's existing customer catalog remain intact.
+
+A provider failure or invalid response is recorded against the affected enrichment batch with a safe retry path. The Owner is not sent back to upload/mapping merely because one later AI batch failed.
 
 ## Canonical Corrections and Store Overrides
 
@@ -537,6 +583,8 @@ A store override does not redefine GTIN or another canonical identity. Store pri
 
 ## Import Preview, Apply, and Rollback
 
+Preview is read-only: viewing the proposed customer catalog never changes live customer state. Publication is a separate explicit mutation for the Ready subset.
+
 An Import Snapshot produces a reviewable proposed diff before application, including counts for:
 
 - created Store Listings;
@@ -547,7 +595,7 @@ An Import Snapshot produces a reviewable proposed diff before application, inclu
 - row validation failures;
 - quarantined GTIN conflicts.
 
-Applying an import records enough before/after state to reverse that one applied batch without introducing event sourcing.
+Applying an import records enough before/after state to reverse that one applied batch without introducing event sourcing. Human-confirmed presentation corrections have higher authority than later AI proposals; changed source evidence may raise a new proposal, but Gemini cannot silently overwrite an accepted Operator correction.
 
 Rollback restores the previous affected store catalog facts and availability projection. It does not erase the audit/provenance that the bad import occurred.
 
@@ -608,17 +656,19 @@ Store-private source data is never exposed to or inferred for another supermarke
 
 A store must not be able to discover another store's participation, source filenames, prices, stock, item codes, raw names, category codes, import history, corrections, or operator activity through canonical provenance.
 
-## Golden Workbook Requirement
+## Regression Corpus Requirement
 
-Before the importer implementation is considered trustworthy, the corpus in `v5/docs/GOLDEN_WORKBOOK_CORPUS.md` must exercise clean files, table detection, mapping ambiguity, bad values, recurring snapshots, GTIN reuse/conflicts, profile drift, partial success, and a real pilot export.
+The supporting Regression Corpus in `v5/docs/PHASE1_REGRESSION_CORPUS.md` exercises clean files, table detection, mapping ambiguity, bad values, bounded AI behavior, recurring snapshots, GTIN reuse/conflicts, profile drift, partial success, and representative real-export shapes.
 
 The important assertion path is not `parser returned rows`; it is:
 
 `file -> mapping -> source SKUs -> enrichment/canonicalization -> Store Listings -> customer Product+Variants response -> customer-app behavior`.
 
+Passing the Regression Corpus never proves Phase 1 complete. It protects known behavior so that bugs discovered by a real Owner Run do not recur.
+
 ## Phase 1 Acceptance
 
-The binding gate is `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`.
+The binding gate is `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`. Its primary acceptance authority is the **Owner Run**: a human operator uses an owner-supplied supermarket export through the real Operator UI, API/Postgres runtime, configured real Gemini provider, publication path, and Customer app without mocked provider success, fixture-only browser routes, demo-catalog fallback, manual database edits, or acceptance-only shortcuts.
 
 At minimum, one real supermarket export must:
 
@@ -626,13 +676,17 @@ At minimum, one real supermarket export must:
 - preserve exact store price/MRP/stock/source identity;
 - drive customer category browse, search, PDP, variant selection, sold-out state, and exact-variant cart addition;
 - reuse the Mapping Profile on a second matching snapshot;
-- update normal price/stock changes without re-running Gemini;
+- update normal price/stock changes without re-running Gemini for known unchanged product presentation;
 - surface missing/invalid rows safely;
 - reuse a Verified GTIN-backed canonical product for another store;
 - quarantine a material same-GTIN identity conflict;
 - publish products without images using safe placeholders;
 - accept later operator imagery;
+- show durable enrichment progress and resume after browser refresh/API restart;
+- let Ready products publish while Needs-attention/Excluded products remain out of live customer state;
 - roll back one applied import.
+
+The Owner Run records concise evidence: source file identity without committing private data, detected/valid row counts, Mapping Profile confirmation, enrichment candidate/completion/retry counts, Ready/Needs attention/Excluded counts, published count, restart/resume result, and sampled beginning/middle/end source identities whose price/stock/customer projection were verified. A successful Regression Corpus or mocked browser run cannot substitute for this evidence.
 
 ## Implementation Sequence
 
@@ -645,11 +699,11 @@ Implement vertically in this order:
 5. **Source SKU validation and store identity recurrence**.
 6. **Canonical Product/Variant + Store Listing write path**, initially with manual/fixture enrichment where necessary to prove the projection.
 7. **Downloaded Open Food Facts index + GTIN candidate lookup**, with provenance and license handling.
-8. **Gemini display/category/family enrichment for unknown products** and conflict quarantine.
-9. **First-import review/preview/apply** wired to actual customer-product projection.
-10. **Recurring snapshot update + missing/new/invalid row behavior**.
+8. **Gemini display/category/family enrichment for unknown products** with structured bounded durable batching, retry/resume, and conflict quarantine.
+9. **Exception-oriented first-import review/preview/publish** wired to the actual customer-product projection with Ready/Needs attention/Excluded separation.
+10. **Recurring snapshot update + missing/new/invalid row behavior**, including reuse that avoids unnecessary Gemini calls.
 11. **Image candidate/operator capture workflow + constrained processing**.
 12. **Import rollback**.
-13. Run the golden workbook corpus and binding acceptance gate before Phase 2.
+13. Run the Regression Corpus as supporting evidence and complete a passing real Owner Run before Phase 2 implementation begins.
 
 Each step must expose an externally testable behavior and avoid adding infrastructure that the next step does not need.
