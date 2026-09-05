@@ -589,6 +589,7 @@ export function createCatalogState(): CatalogState {
 }
 
 type SqlClient = ReturnType<typeof postgres>;
+type SqlQueryClient = SqlClient | postgres.TransactionSql;
 
 type PublicationRow = Readonly<{
   publication_key: string;
@@ -812,7 +813,7 @@ export function createPostgresCatalogState(
   };
 
   const readScopeWith = async (
-    db: SqlClient,
+    db: SqlQueryClient,
     storeId: string,
     outletId: string,
   ): Promise<CatalogScopeRecord | null> => {
@@ -861,7 +862,8 @@ export function createPostgresCatalogState(
   return {
     async readScope(storeId, outletId) {
       const db = await ensureSchema();
-      return readScopeWith(db, storeId, outletId);
+      return db.begin("read only isolation level repeatable read", (tx) =>
+        readScopeWith(tx, storeId, outletId));
     },
     async readMappingProfile(mappingProfileId) {
       const db = await ensureSchema();
@@ -1529,7 +1531,9 @@ export function createPostgresCatalogState(
           await tx`
             UPDATE zapna_v5_catalog_publications
             SET publication_key = ${before.publicationKey},
-                result_json = ${tx.json(before.result)}
+                result_json = ${tx.json(before.result)},
+                source_parse_run_id = ${before.sourceSnapshot?.parseRunId ?? null},
+                source_snapshot_created_at = ${before.sourceSnapshot?.createdAt ?? null}
             WHERE store_id = ${storeId} AND outlet_id = ${outletId}
           `;
           for (const [productIndex, product] of before.products.entries()) {

@@ -26,8 +26,11 @@ const DEFAULT_ROWS = [
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 
 test("golden 40: sanitized real pilot export completes the first import into native customer Product families", async () => {
-  const [csv, metadataText] = await Promise.all([
-    readFile(new URL("../../../fixtures/catalog/40-real-pilot-export.csv", import.meta.url), "utf8"),
+  const supportUrl = new URL("../../operator-dashboard/src/imports/golden40-fixture.test-support.mjs", import.meta.url);
+  const { detectGolden40Table, detectedGolden40SnapshotsBackend } = await import(supportUrl.href);
+  const fixtureUrl = new URL("../../../fixtures/catalog/40-real-pilot-export.xlsx", import.meta.url);
+  const [table, metadataText] = await Promise.all([
+    detectGolden40Table(fixtureUrl),
     readFile(new URL("../../../fixtures/catalog/40-real-pilot-export.meta.json", import.meta.url), "utf8"),
   ]);
   const metadata = JSON.parse(metadataText) as {
@@ -41,9 +44,10 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       data_row_count: number;
       headers: string[];
     };
-    sanitization: { fixture: string; row_count: number };
+    sanitization: { fixture: string; sha256: string; size_bytes: number; sheet_name: string; row_count: number };
   };
-  const [pilotHeaders, ...pilotRows] = parseSimpleCsvFixture(csv);
+  const pilotHeaders = table.headers;
+  const pilotRows = table.rows;
   assert.equal(metadata.schema_version, "v5.phase1.real-pilot-export.v1");
   assert.equal(metadata.source_binding.sha256, "sha256:d252fd612083376cec15a455a6af1875200f47703698f741591e2e9aa4df62e0");
   assert.equal(metadata.source_binding.size_bytes, 407434);
@@ -51,15 +55,22 @@ test("golden 40: sanitized real pilot export completes the first import into nat
   assert.equal(metadata.source_binding.sheet_count, 1);
   assert.equal(metadata.source_binding.detected_header_row_number, 1);
   assert.equal(metadata.source_binding.data_row_count, 6144);
-  assert.equal(metadata.sanitization.fixture, "40-real-pilot-export.csv");
+  assert.equal(metadata.sanitization.fixture, "40-real-pilot-export.xlsx");
+  assert.equal(metadata.sanitization.sha256, "sha256:8b5554edf2c3e8b64ba5413cd129e357ae3b47628f3c541c200d5841da40da5c");
+  assert.equal(metadata.sanitization.size_bytes, 224634);
+  assert.equal(metadata.sanitization.sheet_name, "FRESH637");
+  assert.equal(table.sourceType, "xlsx");
+  assert.equal(table.sheetName, metadata.sanitization.sheet_name);
+  assert.equal(table.headerRowNumber, 1);
   assert.deepEqual(pilotHeaders, metadata.source_binding.headers);
+  assert.equal(pilotRows.length, 6144);
   assert.equal(pilotRows.length, metadata.sanitization.row_count);
 
   const parseRunId = "parse-run-real-pilot-40";
   const parseRunVersion = 40;
   const recurringParseRunId = "parse-run-real-pilot-40-recurring";
   const recurringParseRunVersion = 41;
-  const recurringPilotRows = pilotRows.map((row) => [...row]);
+  const recurringPilotRows = pilotRows.map((row: readonly string[]) => [...row]);
   recurringPilotRows[0]![5] = "0";
   recurringPilotRows[0]![6] = "43.00";
   recurringPilotRows[0]![7] = "0.00";
@@ -71,20 +82,21 @@ test("golden 40: sanitized real pilot export completes the first import into nat
   globalThis.fetch = provider.fetch;
   const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: recurringStagedBackend(new Map([
+    sourceSkuPreviewBackend: detectedGolden40SnapshotsBackend({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      snapshots: new Map([
       [parseRunId, {
-        version: parseRunVersion,
-        rows: pilotRows,
-        sourceColumns: pilotHeaders,
+        table,
+        parseRunVersion,
         createdAt: "2026-08-31T00:00:00.000Z",
       }],
       [recurringParseRunId, {
-        version: recurringParseRunVersion,
-        rows: recurringPilotRows,
-        sourceColumns: pilotHeaders,
+        table: { ...table, rows: recurringPilotRows },
+        parseRunVersion: recurringParseRunVersion,
         createdAt: "2026-08-31T01:00:00.000Z",
       }],
-    ])),
+      ]),
+    }),
   });
 
   try {
@@ -93,7 +105,7 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       url: `${OPERATOR_SCOPE}/mapping-profile-proposals`,
       payload: {
         aiSampleDisclosureAcknowledged: true,
-        sheetName: "Stock",
+        sheetName: table.sheetName,
         headerRowNumber: 1,
         headers: pilotHeaders,
         rows: pilotRows.slice(0, 5),
@@ -134,14 +146,14 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       payload: { mappingProfileId, parseRunId, parseRunVersion, pageSize: 100 },
     });
     assert.equal(sourceSkus.statusCode, 200, sourceSkus.body);
-    assert.deepEqual(sourceSkus.json().summary, { total: 8, ready: 8, errors: 0, warnings: 0 });
+    assert.deepEqual(sourceSkus.json().summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
     assert.deepEqual(sourceSkus.json().rows[0].sourceFacts, {
       sourceProductIdentity: "100482",
       itemCode: "100482",
       barcode: null,
       rawName: "Coca-Cola Original 750 ml",
-      mrp: "45.00",
-      sellingPrice: "42.00",
+      mrp: "45",
+      sellingPrice: "42",
       stock: "17",
     });
 
@@ -157,7 +169,7 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
     });
     assert.equal(enrichmentReview.statusCode, 201, enrichmentReview.body);
-    assert.equal(enrichmentReview.json().accepted.publishableProducts, 8);
+    assert.equal(enrichmentReview.json().accepted.publishableProducts, 6144);
 
     const publish = await publishReviewed(app, {
       mappingProfileId,
@@ -166,15 +178,15 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       enrichmentReviewId: enrichmentReview.json().enrichmentReviewId,
     });
     assert.equal(publish.statusCode, 201, publish.body);
-    assert.deepEqual(publish.json().summary, { total: 8, published: 8, unpublished: 0 });
+    assert.deepEqual(publish.json().summary, { total: 6144, published: 6144, unpublished: 0 });
 
     const categories = await app.inject({ method: "GET", url: "/v1/catalog/categories", headers: CUSTOMER_HEADERS });
     assert.equal(categories.statusCode, 200);
     assert.ok(categories.json().data.categories.length > 0);
 
-    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products?search=Coca-Cola%20Original&sort=relevance", headers: CUSTOMER_HEADERS });
     assert.equal(browse.statusCode, 200, browse.body);
-    assert.equal(browse.json().data.total, 4);
+    assert.equal(browse.json().data.total, 1);
     const products = browse.json().data.products as Array<any>;
 
     const cola = products.find((product) => product.name === "Coca-Cola Original");
@@ -190,7 +202,13 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       ],
     );
 
-    const sorbet = products.find((product) => product.name === "Orange Sorbet");
+    const sorbetResponse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Orange%20Sorbet&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(sorbetResponse.statusCode, 200, sorbetResponse.body);
+    const sorbet = sorbetResponse.json().data.products.find((product: any) => product.name === "Orange Sorbet");
     assert.ok(sorbet);
     assert.equal(sorbet.soldOut, true);
     assert.deepEqual(sorbet.variants.map((variant: any) => variant.label).sort(), ["100 ml", "500 ml"]);
@@ -240,7 +258,7 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       },
     });
     assert.equal(recurringPreview.statusCode, 200, recurringPreview.body);
-    assert.deepEqual(recurringPreview.json().summary, { total: 8, ready: 8, errors: 0, warnings: 0 });
+    assert.deepEqual(recurringPreview.json().summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
 
     const recurring = await publishReviewed(app, {
       mappingProfileId,
@@ -248,16 +266,14 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       parseRunVersion: recurringParseRunVersion,
     });
     assert.equal(recurring.statusCode, 201, recurring.body);
-    assert.deepEqual(recurring.json().summary, { total: 8, published: 8, unpublished: 0 });
+    assert.deepEqual(recurring.json().summary, { total: 6144, published: 6144, unpublished: 0 });
     assert.equal(provider.mappingCalls, 1);
     assert.equal(provider.enrichmentCalls, enrichmentCallsAfterFirstImport);
 
-    const recurringBrowse = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+    const recurringBrowse = await app.inject({ method: "GET", url: "/v1/catalog/products?search=Coca-Cola%20Original&sort=relevance", headers: CUSTOMER_HEADERS });
     assert.equal(recurringBrowse.statusCode, 200, recurringBrowse.body);
     const recurringCola = recurringBrowse.json().data.products.find((product: any) => product.name === "Coca-Cola Original");
-    const recurringTea = recurringBrowse.json().data.products.find((product: any) => product.name === "Premium Tea");
     assert.ok(recurringCola);
-    assert.ok(recurringTea);
     assert.deepEqual(
       recurringCola.variants.find((variant: any) => variant.label === "750 ml"),
       {
@@ -269,8 +285,16 @@ test("golden 40: sanitized real pilot export completes the first import into nat
         inStock: false,
       },
     );
-    assert.equal(recurringTea.variants.find((variant: any) => variant.label === "250 g")?.price, 14000);
-    assert.equal(recurringTea.variants.find((variant: any) => variant.label === "250 g")?.inStock, true);
+    const recurringTea = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Premium%20Tea&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(recurringTea.statusCode, 200, recurringTea.body);
+    const recurringTeaProduct = recurringTea.json().data.products.find((product: any) => product.name === "Premium Tea");
+    assert.ok(recurringTeaProduct);
+    assert.equal(recurringTeaProduct.variants.find((variant: any) => variant.label === "250 g")?.price, 14000);
+    assert.equal(recurringTeaProduct.variants.find((variant: any) => variant.label === "250 g")?.inStock, true);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -2447,13 +2471,6 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
   };
 }
 
-function parseSimpleCsvFixture(csv: string): string[][] {
-  return csv
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.split(",").map((cell) => cell.trim()));
-}
-
 function stubPilotGemini(pilotHeaders: readonly string[]): {
   fetch: typeof globalThis.fetch;
   readonly mappingCalls: number;
@@ -2516,6 +2533,16 @@ function stubPilotGemini(pilotHeaders: readonly string[]): {
           if (name.startsWith("Premium Tea")) return "tea-coffee-milk-drinks";
           return "grocery-kitchen";
         };
+        const namedFamilyMembers = new Set([
+          "Coca-Cola Original 750 ml",
+          "Coca-Cola Original 2 L",
+          "Coca-Cola Original 250 ml",
+          "Store-made Wheat Bread 400 g",
+          "Orange Sorbet 100 ml",
+          "Orange Sorbet 500 ml",
+          "Premium Tea 250 g",
+          "Premium Tea 500 g",
+        ]);
         responseText = JSON.stringify({
           names: products.map((product) => ({
             productRef: product.productRef,
@@ -2559,6 +2586,13 @@ function stubPilotGemini(pilotHeaders: readonly string[]): {
                 { productRef: ref("Premium Tea 500 g"), variantLabel: "500 g" },
               ],
             },
+            ...products
+              .filter((product) => !namedFamilyMembers.has(product.sourceName))
+              .map((product) => ({
+                displayName: product.sourceName,
+                confidence: 0.99,
+                members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+              })),
           ],
         });
       }

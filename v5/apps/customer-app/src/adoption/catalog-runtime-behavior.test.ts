@@ -111,20 +111,23 @@ const apiClient = {
     if (path === '/v1/catalog/products') {
       const query = requestQuery(options);
       const priceDropOnly = query.price_drop === true;
+      const boundedDealRail = priceDropOnly && query.limit === 8 && query.category_id === undefined;
       const categoryOnly = query.category_id === 'cold-drinks-juices';
       const products = priceDropOnly || categoryOnly
         ? [cocaCola]
         : [cocaCola, orangeSorbet];
       return ok({
         products,
-        total: priceDropOnly ? 1 : products.length,
+        total: boundedDealRail ? 101 : products.length,
         browse: [],
         facets: {
           brands: [{ value: 'Coca-Cola', label: 'Coca-Cola', count: 1 }],
           priceCaps: [{ value: 9500, label: 'Up to ₹95' }],
           priceDropCount: 1,
         },
-        page: { has_more: false, next_cursor: null },
+        page: boundedDealRail
+          ? { has_more: true, next_cursor: '8' }
+          : { has_more: false, next_cursor: null },
       });
     }
 
@@ -175,17 +178,31 @@ test('Gate I executes the native Product catalog through landing, PDP, and exact
   assert.equal(allProducts[0]?.variants[1]?.displayPrice, '₹42');
   assert.equal(allProducts[0]?.variants[1]?.displayOriginalPrice, '₹45');
 
+  apiCalls.length = 0;
+  const dealProducts = await catalog.getPriceDropProducts(8);
+  assert.deepEqual(dealProducts.map((product) => product.id), [cocaCola.id]);
+  const dealCalls = apiCalls.filter((call) => call.path === '/v1/catalog/products');
+  assert.equal(dealCalls.length, 1);
+  assert.deepEqual(requestQuery(dealCalls[0]?.options), {
+    limit: 8,
+    sort: 'discount',
+    price_drop: true,
+  });
+
   const landing = await getLanding();
   assert.match(JSON.stringify(landing), /listing:coca-cola:750ml/);
   assert.match(JSON.stringify(landing), /"soldOut":true/);
 
   await getPage('category:snacks-drinks:cold-drinks-juices', 'discount');
-  const unfilteredCategoryProductCall = apiCalls.find((call) => {
+  const unfilteredCategoryProductCalls = apiCalls.filter((call) => {
     if (call.path !== '/v1/catalog/products') return false;
     const query = requestQuery(call.options);
-    return query.category_id === 'cold-drinks-juices' && query.sort === 'discount';
+    return query.category_id === 'cold-drinks-juices';
   });
+  assert.equal(unfilteredCategoryProductCalls.length, 1);
+  const unfilteredCategoryProductCall = unfilteredCategoryProductCalls[0];
   assert.ok(unfilteredCategoryProductCall);
+  assert.equal(requestQuery(unfilteredCategoryProductCall.options).sort, 'discount');
   assert.equal('price_drop' in requestQuery(unfilteredCategoryProductCall.options), false);
 
   apiCalls.length = 0;
@@ -199,12 +216,15 @@ test('Gate I executes the native Product catalog through landing, PDP, and exact
   assert.equal(categoryPage.success.facets?.[0]?.count, 1);
   assert.match(JSON.stringify(categoryPage), /listing:coca-cola:2l/);
 
-  const categoryProductCall = apiCalls.find((call) => {
+  const categoryProductCalls = apiCalls.filter((call) => {
     if (call.path !== '/v1/catalog/products') return false;
     const query = requestQuery(call.options);
-    return query.category_id === 'cold-drinks-juices' && query.sort === 'discount';
+    return query.category_id === 'cold-drinks-juices';
   });
+  assert.equal(categoryProductCalls.length, 1);
+  const categoryProductCall = categoryProductCalls[0];
   assert.ok(categoryProductCall);
+  assert.equal(requestQuery(categoryProductCall.options).sort, 'discount');
   assert.deepEqual(requestHeaders(categoryProductCall.options), {
     'X-Zapna-Store-ID': 'store-1',
     'X-Zapna-Outlet-ID': 'outlet-1',

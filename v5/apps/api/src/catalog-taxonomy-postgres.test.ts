@@ -11,9 +11,13 @@ const PILOT_SCOPE_HEADERS = {
 test("Postgres-backed customer catalog initializes the durable Phase 1 taxonomy seed", {
   skip: !TEST_DATABASE_URL,
 }, async () => {
-  const firstApp = buildApp({
-    catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+  const catalogState = createPostgresCatalogState(TEST_DATABASE_URL);
+  await catalogState.publishFirstScope("store:pilot", "outlet:pilot", {
+    publicationKey: `taxonomy-seed-${process.pid}-${Date.now()}`,
+    products: [],
+    result: { summary: { total: 0, published: 0, unpublished: 0 }, rows: [] },
   });
+  const firstApp = buildApp({ catalogState });
 
   try {
     const response = await firstApp.inject({

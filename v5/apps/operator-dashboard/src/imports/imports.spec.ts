@@ -1,9 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { detectGolden40Table } from "./golden40-fixture.test-support.mjs";
 
-const FIXTURE = resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.csv");
+const FIXTURE = resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.xlsx");
 const UPLOAD_ID = "11111111-1111-4111-8111-111111111111";
 const PARSE_RUN_ID = "22222222-2222-4222-8222-222222222222";
 const PROFILE_ID = "profile-golden-40";
@@ -11,6 +12,8 @@ const IMPORT_ID = "a".repeat(64);
 const PREVIEW_TOKEN = "b".repeat(64);
 const HEADERS = ["Slno", "Item Code", "Commodity/Item", "MRP", "Tx%", "Quantity", "Rate", "Stk. Value"] as const;
 const TARGETS = [null, "item_code", "display_name", "mrp_paise", null, "stock_quantity", "selling_price_paise", null] as const;
+
+test.describe.configure({ timeout: 60_000 });
 
 const WORKSPACE_CAPABILITIES = [
   "upload.request",
@@ -67,8 +70,9 @@ async function driveToPublicationPreview(page: Page) {
   await page.getByRole("radio", { name: "Ordinary stock" }).check();
   await page.locator('input[type="file"]').setInputFiles(FIXTURE);
   await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+  await expect(page.getByText("Sheet FRESH637")).toBeVisible();
   await expect(page.getByText("Header row 1")).toBeVisible();
-  await expect(page.getByText("Data rows 2–9")).toBeVisible();
+  await expect(page.getByText("Data rows 2–6145")).toBeVisible();
   await expect(page.getByRole("cell", { name: "Commodity/Item" })).toBeVisible();
 
   await page.getByRole("button", { name: "Use this table and upload" }).click();
@@ -88,7 +92,7 @@ async function driveToPublicationPreview(page: Page) {
 
   await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
   await page.getByRole("button", { name: "Preview validated Source SKUs" }).click();
-  await expect(page.getByText(/8 rows.*8 ready.*0 needs attention/i)).toBeVisible();
+  await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
   await expect(page.getByText("Coca-Cola Original 750 ml")).toBeVisible();
 
   await page.getByRole("button", { name: "Review catalog organization" }).click();
@@ -97,19 +101,23 @@ async function driveToPublicationPreview(page: Page) {
   await expect(page.getByText(/Confirmed Verified catalog Product/)).toBeVisible();
   await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
 
-  await page.getByRole("button", { name: /Accept 8 ready names, 8 ready category decisions, and 4 confident families/ }).click();
+  await page.getByRole("button", { name: /Accept 6144 ready names, 6144 ready category decisions, and 4 confident families/ }).click();
   await page.getByRole("button", { name: "Review import changes" }).click();
   await expect(page.getByRole("heading", { name: "Changes in this import" })).toBeVisible();
-  await expect(page.getByText("8 new listings")).toBeVisible();
+  await expect(page.getByText("6144 new listings")).toBeVisible();
   await expect(page.getByText(/Product 100482.*new listing at ₹42, stock 17, available/)).toBeVisible();
   await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
 }
 
 async function installGolden40Boundary(page: Page): Promise<string[]> {
   const calls: string[] = [];
-  const csv = await readFile(FIXTURE, "utf8");
-  const [headers, ...rows] = csv.trim().split(/\r?\n/).map((line) => line.split(","));
+  const table = await detectGolden40Table(pathToFileURL(FIXTURE));
+  const headers = [...table.headers];
+  const rows = table.rows.map((row) => [...row]);
+  expect(table.sheetName).toBe("FRESH637");
+  expect(table.headerRowNumber).toBe(1);
   expect(headers).toEqual(HEADERS);
+  expect(rows).toHaveLength(6144);
 
   await page.addInitScript(() => {
     (globalThis as typeof globalThis & {
@@ -176,7 +184,7 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
         upload_id: UPLOAD_ID,
         store_id: "store-1",
         outlet_id: "outlet-1",
-        source_sheet_name: "CSV",
+        source_sheet_name: "FRESH637",
         header_row_number: 1,
       });
       return fulfillApi(route, {
@@ -185,7 +193,7 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
         import_kind: "stock_sheet",
         version: 40,
         state: "staged",
-        row_count_staged: 8,
+        row_count_staged: 6144,
       }, 201);
     }
     throw new Error(`Unexpected API request ${request.method()} ${url.pathname}`);
@@ -199,7 +207,7 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
     if (url.pathname.endsWith("/mapping-profile-proposals")) {
       const body = request.postDataJSON() as { headers?: unknown; rows?: unknown };
       expect(body.headers).toEqual(HEADERS);
-      expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(8);
+      expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(100);
       return fulfillJson(route, mappingProposal(rows));
     }
     if (url.pathname.endsWith("/mapping-profiles")) {
@@ -217,7 +225,7 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
     if (url.pathname.endsWith("/catalog-enrichment-proposals/enrichment-golden-40/accept-ready")) {
       return fulfillJson(route, {
         enrichmentReviewId: "review-golden-40",
-        accepted: { names: 8, categories: 8, families: 4, publishableProducts: 8 },
+        accepted: { names: 6144, categories: 6144, families: 4, publishableProducts: 6144 },
         attention: { names: 0, categories: 0, families: 0 },
       }, 201);
     }
@@ -233,7 +241,7 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
         enrichmentReviewId: "review-golden-40",
         previewToken: PREVIEW_TOKEN,
       });
-      return fulfillJson(route, { summary: { total: 8, published: 8, unpublished: 0 }, rows: [] }, 201);
+      return fulfillJson(route, { summary: { total: 6144, published: 6144, unpublished: 0 }, rows: [] }, 201);
     }
     throw new Error(`Unexpected operator gateway request ${request.method()} ${url.pathname}`);
   });
@@ -269,7 +277,7 @@ function confirmedMapping() {
     mappingProfileId: PROFILE_ID,
     profileVersion: 1,
     confirmationState: "human_confirmed",
-    sourceShape: { sheetName: "CSV", headerRowNumber: 1, headers: [...HEADERS] },
+    sourceShape: { sheetName: "FRESH637", headerRowNumber: 1, headers: [...HEADERS] },
     sourceProductIdentity: { sourceHeader: "Item Code", mappedFact: "item_code" },
     mappings: HEADERS.map((sourceHeader, index) => ({
       sourceHeader,
@@ -284,8 +292,8 @@ function sourceSkuPreview(rows: string[][]) {
     mappingProfileId: PROFILE_ID,
     parseRunId: PARSE_RUN_ID,
     parseRunVersion: 40,
-    summary: { total: 8, ready: 8, errors: 0, warnings: 0 },
-    rows: rows.map((row, index) => ({
+    summary: { total: 6144, ready: 6144, errors: 0, warnings: 0 },
+    rows: rows.slice(0, 100).map((row, index) => ({
       sourceRowNumber: index + 2,
       status: "ready",
       sourceFacts: {
@@ -326,7 +334,7 @@ function enrichmentProposal() {
       { categoryId: "tea-coffee-milk-drinks", displayName: "Tea, Coffee & Milk Drinks", parentCategoryId: null },
     ],
     names: {
-      summary: { ready: 8, attention: 0 },
+      summary: { ready: 6144, attention: 0 },
       examples: [
         { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", displayName: "Coca-Cola Original", confidence: 1, status: "ready", canAcceptProposal: true },
         { sourceProductIdentity: "100485", sourceName: "Store-made Wheat Bread 400 g", displayName: "Store-made Wheat Bread", confidence: 1, status: "ready", canAcceptProposal: true },
@@ -334,7 +342,7 @@ function enrichmentProposal() {
       attention: [],
     },
     categories: {
-      summary: { ready: 8, attention: 0 },
+      summary: { ready: 6144, attention: 0 },
       sourceCategoryMappings: [],
       individualMappings: [
         { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", categoryId: "cold-drinks-juices", confidence: 1, status: "ready" },
@@ -342,7 +350,7 @@ function enrichmentProposal() {
       attention: [],
     },
     families: {
-      summary: { sourceSkus: 8, proposedProducts: 4, additionalVariants: 4, confidentFamilies: 4, attentionFamilies: 0 },
+      summary: { sourceSkus: 6144, proposedProducts: 6140, additionalVariants: 4, confidentFamilies: 4, attentionFamilies: 0 },
       examples: [
         {
           familyRef: "family-coke",
@@ -383,7 +391,7 @@ function publicationPreview() {
     parseRunId: PARSE_RUN_ID,
     parseRunVersion: 40,
     summary: {
-      createdListings: 8,
+      createdListings: 6144,
       priceMrpChanges: 0,
       stockChanges: 0,
       newlyUnavailable: 0,

@@ -35,17 +35,23 @@ test('Phase 1 generated client exposes native Product routes without a temporary
 });
 
 test('category PLP delegates price-drop filtering and counts to the catalog server', async () => {
-  const [catalog, landing] = await Promise.all([
+  const [catalog, landing, cartClone] = await Promise.all([
     readFile(join(appRoot, 'src', 'api', 'catalog.ts'), 'utf8'),
     readFile(join(appRoot, 'src', 'api', 'landing.ts'), 'utf8'),
+    readFile(join(appRoot, 'src', 'features', 'cart-clone', 'CartCloneRoute.tsx'), 'utf8'),
   ]);
 
   assert.match(catalog, /priceDrop\?: boolean/);
   assert.match(catalog, /price_drop: options\.priceDrop/);
-  assert.match(catalog, /getCategoryPriceDropCount/);
-  assert.match(landing, /getCategoryPriceDropCount/);
-  assert.match(landing, /priceDropCount/);
+  assert.match(catalog, /getCategoryProductPage/);
+  assert.match(landing, /getCategoryProductPage/);
+  assert.match(landing, /productPage\.facets\.priceDropCount/);
+  assert.doesNotMatch(catalog, /getCategoryPriceDropCount/);
   assert.doesNotMatch(landing, /filter\(hasPriceDrop\)/);
+  assert.match(catalog, /getPriceDropProducts/);
+  assert.match(cartClone, /getPriceDropProducts\(RECOMMENDATION_SLOTS\)/);
+  assert.doesNotMatch(cartClone, /hasPriceDrop/);
+  assert.doesNotMatch(cartClone, /sortProducts/);
 });
 
 test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {

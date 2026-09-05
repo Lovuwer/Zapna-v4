@@ -163,14 +163,17 @@ describe("import control room view", () => {
 
   it("golden 40 accepts the sanitized real pilot stock-export shape without preprocessing", async () => {
     const intents: unknown[] = [];
-    const csv = await readFile(resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.csv"), "utf8");
-    const file = new File([csv], "40-real-pilot-export.csv", { type: "text/csv" });
+    const xlsx = await readFile(resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.xlsx"));
+    const file = new File([xlsx], "40-real-pilot-export.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
 
     chooseFile(view.container, file);
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Sheet FRESH637")).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
-    expect(view.getByText("Data rows 2–9")).toBeTruthy();
+    expect(view.getByText("Data rows 2–6145")).toBeTruthy();
     expect(view.getByText("Commodity/Item")).toBeTruthy();
     expect(view.getByText("Quantity")).toBeTruthy();
     expect(view.getByText("Rate")).toBeTruthy();
@@ -182,9 +185,9 @@ describe("import control room view", () => {
       type: "upload",
       file,
       importKind: "stock_sheet",
-      tableSelection: { sourceSheetName: "CSV", headerRowNumber: 1 },
+      tableSelection: { sourceSheetName: "FRESH637", headerRowNumber: 1 },
     }]);
-  });
+  }, 30_000);
 
   it("renders repair state without revealing raw evidence", () => {
     render(<ImportControlRoomView model={model({ kind: "repair_required", serverVersion: 4, importRunId: "run-123456789", applyLedgerId: "ledger-123456789", reasonCode: "apply_failed" })} onIntent={() => {}} />);

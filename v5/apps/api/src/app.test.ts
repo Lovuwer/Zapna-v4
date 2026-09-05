@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp, createCatalogState } from "./app.js";
+import { createTestCustomerCatalogState } from "./customer-catalog.test-fixtures.js";
 
 const PILOT_SCOPE_HEADERS = {
   "x-zapna-store-id": "store:pilot",
@@ -13,7 +14,7 @@ const SECONDARY_SCOPE_HEADERS = {
 };
 
 async function withApp<T>(run: (app: ReturnType<typeof buildApp>) => Promise<T>): Promise<T> {
-  const app = buildApp();
+  const app = buildApp({ catalogState: await createTestCustomerCatalogState() });
   try {
     return await run(app);
   } finally {
@@ -101,6 +102,22 @@ test("customer catalog requires a server-recognized store and outlet scope", asy
     assert.equal(detailWithUnknownScope.statusCode, 404);
     assert.equal(detailWithUnknownScope.json().error.code, "catalog_scope_not_found");
   });
+});
+
+test("customer catalog never falls back to demo products when persistence has no catalog", async () => {
+  const app = buildApp();
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.json().error.code, "catalog_scope_not_found");
+    assert.doesNotMatch(response.body, /product:coca-cola-original/);
+  } finally {
+    await app.close();
+  }
 });
 
 test("customer catalog serves one Product family with multiple exact sellable Variants", async () => {

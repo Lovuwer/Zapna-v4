@@ -19,8 +19,11 @@
     ]
   },
   "sanitization": {
-    "fixture": "40-real-pilot-export.csv",
-    "row_count": 8,
-    "policy": "Preserve the detected pilot export column order and value shapes while replacing all source item facts with synthetic acceptance values."
+    "fixture": "40-real-pilot-export.xlsx",
+    "sha256": "sha256:8b5554edf2c3e8b64ba5413cd129e357ae3b47628f3c541c200d5841da40da5c",
+    "size_bytes": 224634,
+    "sheet_name": "FRESH637",
+    "row_count": 6144,
+    "policy": "Preserve the detected pilot workbook sheet/table scale, header row, column order and commerce value shapes while replacing every source product fact with synthetic acceptance data."
   }
 }

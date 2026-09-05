@@ -2,8 +2,7 @@ import {
   getAllProducts,
   getCategories,
   getCategory,
-  getCategoryPriceDropCount,
-  getCategoryProducts,
+  getCategoryProductPage,
   type ProductSort,
 } from './catalog';
 import {
@@ -179,19 +178,17 @@ export async function getPage(
     if (pageId.startsWith('category:')) {
       const [, categoryId, subcategoryId] = pageId.split(':');
       if (!categoryId) throw new FeedRequestError('http');
-      const selectedCategoryId = subcategoryId || categoryId;
-      const [category, products, priceDropCount] = await Promise.all([
+      const [category, productPage] = await Promise.all([
         getCategory(categoryId),
-        getCategoryProducts(categoryId, {
+        getCategoryProductPage(categoryId, {
           ...(subcategoryId ? { subcategoryId } : {}),
           sort,
           ...(priceDrop ? { priceDrop: true } : {}),
         }),
-        getCategoryPriceDropCount(categoryId, subcategoryId),
       ]);
       return envelope(
         pageId,
-        [productGridCard(category.name, products, 0, false)],
+        [productGridCard(category.name, productPage.products, 0, false)],
         {
           title: category.name,
           rail: [
@@ -206,7 +203,7 @@ export async function getPage(
             {
               value: 'price_drop',
               label: 'Price Drop',
-              count: priceDropCount,
+              count: productPage.facets.priceDropCount,
             },
           ],
         },

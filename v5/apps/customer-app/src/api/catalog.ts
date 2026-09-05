@@ -148,30 +148,6 @@ export async function getCategory(id: string): Promise<Category> {
   throw new ApiError('not_found');
 }
 
-function discountOf(product: Product): number {
-  const variant = product.variants[0];
-  if (!variant || variant.mrp === 0) return 0;
-  return (variant.mrp - variant.price) / variant.mrp;
-}
-
-export function hasPriceDrop(product: Product): boolean {
-  const variant = product.variants[0];
-  return variant !== undefined && variant.price < variant.mrp;
-}
-
-export function sortProducts(products: Product[], sort?: ProductSort): Product[] {
-  if (!sort || sort === 'relevance') return products;
-  return [...products].sort((left, right) => {
-    if (sort === 'price_asc') {
-      return (left.variants[0]?.price ?? 0) - (right.variants[0]?.price ?? 0);
-    }
-    if (sort === 'price_desc') {
-      return (right.variants[0]?.price ?? 0) - (left.variants[0]?.price ?? 0);
-    }
-    return discountOf(right) - discountOf(left);
-  });
-}
-
 export function selectCategoryProducts(
   products: Product[],
   categoryId: string,
@@ -185,7 +161,7 @@ export function selectCategoryProducts(
   );
 }
 
-async function listProducts(options: {
+type ProductListOptions = {
   categoryId?: string;
   search?: string;
   sort?: ProductSort;
@@ -194,20 +170,32 @@ async function listProducts(options: {
   bestseller?: boolean;
   inStock?: boolean;
   priceDrop?: boolean;
-} = {}): Promise<Product[]> {
+};
+
+async function listProductPage(options: ProductListOptions = {}): Promise<CatalogProductPage> {
   const rows: Product[] = [];
   let cursor: string | undefined;
+  let firstPage: CatalogProductPage | null = null;
   for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
     const page = await fetchProductPage({ ...options, cursor });
+    firstPage ??= page;
     rows.push(...page.products);
     if (!page.page.has_more) {
-      return rows;
+      return {
+        ...firstPage,
+        products: rows,
+        page: page.page,
+      };
     }
     const nextCursor = page.page.next_cursor;
     if (!nextCursor) throw new CatalogApiError('request_failed');
     cursor = nextCursor;
   }
   throw new CatalogApiError('pagination_limit');
+}
+
+async function listProducts(options: ProductListOptions = {}): Promise<Product[]> {
+  return (await listProductPage(options)).products;
 }
 
 async function fetchProductPage(options: {
@@ -250,25 +238,30 @@ export async function getCategoryProducts(
   categoryId: string,
   options?: { subcategoryId?: string; sort?: ProductSort; priceDrop?: boolean },
 ): Promise<Product[]> {
+  return (await getCategoryProductPage(categoryId, options)).products;
+}
+
+export async function getCategoryProductPage(
+  categoryId: string,
+  options?: { subcategoryId?: string; sort?: ProductSort; priceDrop?: boolean },
+): Promise<CatalogProductPage> {
   const selectedCategory = options?.subcategoryId ?? categoryId;
-  return listProducts({
+  return listProductPage({
     categoryId: selectedCategory,
     sort: options?.sort,
     priceDrop: options?.priceDrop,
   });
 }
 
-export async function getCategoryPriceDropCount(
-  categoryId: string,
-  subcategoryId?: string,
-): Promise<number> {
-  const selectedCategory = subcategoryId ?? categoryId;
-  const page = await fetchProductPage({ categoryId: selectedCategory, priceDrop: true, limit: 1 });
-  return page.total;
-}
-
 export function getAllProducts(): Promise<Product[]> {
   return listProducts();
+}
+
+export async function getPriceDropProducts(limit: number): Promise<Product[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > PRODUCT_PAGE_SIZE) {
+    throw new CatalogApiError('request_failed');
+  }
+  return (await fetchProductPage({ priceDrop: true, sort: 'discount', limit })).products;
 }
 
 export function searchProducts(query: string): Promise<Product[]> {

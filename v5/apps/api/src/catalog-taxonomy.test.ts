@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp } from "./app.js";
+import { createTestCustomerCatalogState } from "./customer-catalog.test-fixtures.js";
 
 const PILOT_SCOPE_HEADERS = {
   "x-zapna-store-id": "store:pilot",
@@ -8,7 +9,7 @@ const PILOT_SCOPE_HEADERS = {
 };
 
 test("customer catalog returns the seeded Phase 1 taxonomy through the native HTTP seam", async () => {
-  const app = buildApp();
+  const app = buildApp({ catalogState: await createTestCustomerCatalogState() });
   try {
     const response = await app.inject({
       method: "GET",

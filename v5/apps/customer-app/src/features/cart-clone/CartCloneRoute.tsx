@@ -32,10 +32,9 @@ import { DeliverySlotSheet } from '../../components/cart/DeliverySlotSheet';
 
 import {
   getAllProducts,
+  getPriceDropProducts,
   getProductsByIds,
-  hasPriceDrop,
   selectCategoryProducts,
-  sortProducts,
 } from '../../api/catalog';
 import type { Product, Variant } from '../../api/types';
 import { useServiceabilityVerdict } from '../../hooks/useServiceabilityVerdict';
@@ -471,6 +470,11 @@ export function CartCloneRoute() {
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: getAllProducts,
   });
+  const { data: priceDropProducts } = useQuery({
+    queryKey: ['cart-clone', 'price-drop-recommendations'],
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => getPriceDropProducts(RECOMMENDATION_SLOTS),
+  });
   const cartProductIds = useMemo(
     () => new Set(lines.map((line) => line.productId)),
     [lines]
@@ -481,15 +485,15 @@ export function CartCloneRoute() {
    *
    * - `Did you forget?` is the dormant native rail's own rule (`components/cart/DidYouForget.tsx`)
    *   — the first category's products, minus whatever is already in the cart.
-   * - `Steal Deals` is `hasPriceDrop` ranked by `sortProducts(…, 'discount')`, the same predicate
-   *   and the same sort the product listing offers under `Discount`.
+   * - `Steal Deals` is returned already filtered and discount-ranked by the catalog server, so the
+   *   customer device never becomes a second authority for money-derived membership or ordering.
    *
    * Undecided until the catalogue answers: `undefined`, not two empty rails, so the widgets are
    * not blanked for the moment before the first read lands.
    */
   const recommendationTiles = useMemo(
     () =>
-      allProducts === undefined
+      allProducts === undefined || priceDropProducts === undefined
         ? undefined
         : {
             forget: cartCloneRecommendationTiles(
@@ -498,23 +502,23 @@ export function CartCloneRoute() {
               RECOMMENDATION_SLOTS
             ),
             deals: cartCloneRecommendationTiles(
-              sortProducts(allProducts.filter(hasPriceDrop), 'discount'),
+              priceDropProducts,
               cartProductIds,
               RECOMMENDATION_SLOTS
             ),
           },
-    [allProducts, cartProductIds]
+    [allProducts, cartProductIds, priceDropProducts]
   );
   /** The catalogue product a hydrated tile stands for, by the id its ADD posts back. */
   const productsByTileId = useMemo(
     () =>
       new Map<string, Product>(
-        (allProducts ?? []).map((product) => [
+        [...(allProducts ?? []), ...(priceDropProducts ?? [])].map((product) => [
           `${CART_CLONE_PRODUCT_PREFIX}${product.id}`,
           product,
         ])
       ),
-    [allProducts]
+    [allProducts, priceDropProducts]
   );
   const linesByCloneId = useMemo(
     () =>
