@@ -37,6 +37,11 @@ export type OperatorImportHostCallbacks = Readonly<{
 export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHostCallbacks }: { runtimeInput: RuntimeInput; hostCallbacks?: OperatorImportHostCallbacks }) {
   const search = useSearchParams();
   const importRunId = search.get("import_run_id") ?? undefined;
+  const parseRunId = search.get("parse_run_id") ?? undefined;
+  const parseRunVersionValue = search.get("parse_run_version");
+  const parseRunVersion = parseRunVersionValue && /^\d+$/.test(parseRunVersionValue) && Number(parseRunVersionValue) > 0
+    ? Number(parseRunVersionValue)
+    : undefined;
   const [attempt, setAttempt] = useState(0);
   const [runtime] = useState<OperatorRuntimeConfig | null>(() => {
     try { return parseOperatorRuntimeConfig(runtimeInput); } catch { return null; }
@@ -102,7 +107,7 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   if (!bootstrap) return <section className="boundary-message" aria-live="polite"><p className="eyebrow">Operator imports</p><h1>Confirming protected session</h1><p>Device binding and tenant membership are checked before import state is requested.</p><div className="loading-line" /></section>;
   if (!bootstrap.ok) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Operator access is unavailable.</h1><p>{bootstrap.failure.code === "capability_denied" ? "This identity does not have the import-control-room capability." : "The protected session could not be confirmed."}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry session</button></section>;
   if (!adapter || !scope || !mappingProfileReviewPort || !sourceSkuPreviewPort || !catalogEnrichmentPort || !catalogPublicationPort) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected clients could not be composed. No import state was changed.</p></section>;
-  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} sourceSkuPreviewPort={sourceSkuPreviewPort} catalogEnrichmentPort={catalogEnrichmentPort} catalogPublicationPort={catalogPublicationPort} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
+  return <ConnectedImportControlRoom adapter={adapter} mappingProfileReviewPort={mappingProfileReviewPort} sourceSkuPreviewPort={sourceSkuPreviewPort} catalogEnrichmentPort={catalogEnrichmentPort} catalogPublicationPort={catalogPublicationPort} session={bootstrap.session} scope={scope} importRunId={importRunId} parseRunId={parseRunId} parseRunVersion={parseRunVersion} hostCallbacks={hostCallbacks} />;
 }
 
 function ConnectedImportControlRoom(props: {
@@ -114,9 +119,11 @@ function ConnectedImportControlRoom(props: {
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;
+  parseRunId?: string;
+  parseRunVersion?: number;
   hostCallbacks: OperatorImportHostCallbacks;
 }) {
-  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.catalogPublicationPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
+  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.catalogPublicationPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.parseRunId, props.parseRunVersion]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
@@ -134,18 +141,84 @@ function ConnectedImportControlRoom(props: {
     props.scope,
     props.session.facts.deviceBindingId,
     {
-      ...(props.importRunId ? { initial: { importRunId: props.importRunId } } : {}),
+      ...((props.importRunId || (props.parseRunId && props.parseRunVersion)) ? {
+        initial: {
+          ...(props.importRunId ? { importRunId: props.importRunId } : {}),
+          ...(props.parseRunId && props.parseRunVersion ? { parseRunId: props.parseRunId, parseRunVersion: props.parseRunVersion } : {}),
+        },
+      } : {}),
       ...(stepUpCoordinator ? { stepUpCoordinator } : {}),
       ...(props.hostCallbacks.approvalInputSource ? { approvalInputSource: props.hostCallbacks.approvalInputSource } : {}),
       signal: lifecycle.signal
     }
-  ), [lifecycle, props.adapter, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.hostCallbacks.approvalInputSource, stepUpCoordinator]);
+  ), [lifecycle, props.adapter, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.parseRunId, props.parseRunVersion, props.hostCallbacks.approvalInputSource, stepUpCoordinator]);
   const model = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
 
   useEffect(() => {
     void controller.dispatch({ type: "refresh" });
     return () => { controller.dispose(); lifecycle.abort(); };
   }, [controller, lifecycle]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !model.parseRunId || !model.parseRunVersion) return;
+    const current = new URL(window.location.href);
+    let changed = false;
+    const setCoordinate = (name: string, value: string) => {
+      if (current.searchParams.get(name) === value) return;
+      current.searchParams.set(name, value);
+      changed = true;
+    };
+    setCoordinate("parse_run_id", model.parseRunId);
+    setCoordinate("parse_run_version", String(model.parseRunVersion));
+    if (model.importRunId) setCoordinate("import_run_id", model.importRunId);
+    if (changed) window.history.replaceState(window.history.state, "", `${current.pathname}${current.search}${current.hash}`);
+  }, [model.importRunId, model.parseRunId, model.parseRunVersion]);
+
+  useEffect(() => {
+    if (!model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) return;
+    let active = true;
+    void (async () => {
+      const resumed = await props.mappingProfileReviewPort.resume({
+        scope: props.scope,
+        parseRunId: model.parseRunId!,
+        parseRunVersion: model.parseRunVersion!,
+        signal: lifecycle.signal,
+      });
+      if (!active || lifecycle.signal.aborted) return;
+      if (!resumed.ok) {
+        setMappingReviewState((current) => ({ ...current, problem: resumed.problem }));
+        return;
+      }
+      if (!resumed.data) return;
+
+      const restored = resumed.data;
+      setMappingReviewState({
+        ...(restored.mappingProposal ? { proposal: restored.mappingProposal } : {}),
+        ...(restored.mappingProfile ? { confirmed: restored.mappingProfile } : {}),
+      });
+      setCatalogEnrichmentState({
+        ...(restored.enrichmentProposal ? { proposal: restored.enrichmentProposal } : {}),
+        ...(restored.enrichmentReview ? { accepted: restored.enrichmentReview } : {}),
+      });
+      resetPublicationReview();
+
+      if (!restored.mappingProfile) {
+        setSourceSkuPreviewState({});
+        return;
+      }
+      const preview = await props.sourceSkuPreviewPort.preview({
+        scope: props.scope,
+        mappingProfileId: restored.mappingProfile.mappingProfileId,
+        parseRunId: restored.parseRunId,
+        parseRunVersion: restored.parseRunVersion,
+        pageSize: 100,
+        signal: lifecycle.signal,
+      });
+      if (!active || lifecycle.signal.aborted) return;
+      setSourceSkuPreviewState(preview.ok ? { data: preview.data } : { problem: preview.problem });
+    })();
+    return () => { active = false; };
+  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort]);
 
   function resetPublicationReview() {
     setCatalogPublicationState({});
@@ -160,7 +233,7 @@ function ConnectedImportControlRoom(props: {
   }
 
   async function reviewMapping(aiSampleDisclosureAcknowledged: boolean) {
-    if (!mappingSample || lifecycle.signal.aborted) {
+    if (!mappingSample || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
       setMappingReviewState({ problem: { code: "mapping.sample_unavailable", title: "Choose and upload the detected inventory table before reviewing its mapping.", retryable: false } });
       return;
     }
@@ -168,6 +241,8 @@ function ConnectedImportControlRoom(props: {
     const result = await props.mappingProfileReviewPort.propose({
       scope: props.scope,
       sample: mappingSample,
+      parseRunId: model.parseRunId,
+      parseRunVersion: model.parseRunVersion,
       aiSampleDisclosureAcknowledged,
       signal: lifecycle.signal
     });
@@ -179,7 +254,11 @@ function ConnectedImportControlRoom(props: {
     setSourceSkuPreviewState({});
     setCatalogEnrichmentState({});
     resetPublicationReview();
-    setMappingReviewState({ proposal: result.data });
+    if (result.data.kind === "reused_profile") {
+      setMappingReviewState({ confirmed: result.data.profile });
+      return;
+    }
+    setMappingReviewState({ proposal: result.data.proposal });
   }
 
   async function confirmMapping(sourceProductIdentity: string, mappings: readonly MappingDecision[]) {

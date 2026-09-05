@@ -1384,11 +1384,7 @@ test("automatic GTIN reuse fails closed when canonical trust changes before the 
   const durableState = createCatalogState();
   let injectQuarantineBeforeReuse = true;
   const catalogState: ReturnType<typeof createCatalogState> = {
-    readScope: (storeId, outletId) => durableState.readScope(storeId, outletId),
-    readProduct: (storeId, outletId, productId) => durableState.readProduct(storeId, outletId, productId),
-    readMappingProfile: (mappingProfileId) => durableState.readMappingProfile(mappingProfileId),
-    saveMappingProfile: (record) => durableState.saveMappingProfile(record),
-    readCanonicalVariants: (gtins) => durableState.readCanonicalVariants(gtins),
+    ...durableState,
     async publishFirstScope(storeId, outletId, record, decisions = []) {
       const reuse = decisions.find((decision) => decision.type === "reuse");
       if (reuse && injectQuarantineBeforeReuse) {

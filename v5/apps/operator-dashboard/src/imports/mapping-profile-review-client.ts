@@ -1,13 +1,19 @@
 import type { OperatorAuthMode } from "../config/operator-runtime-config";
 import {
+  parseCatalogEnrichmentAcceptance,
+  parseCatalogEnrichmentProposal,
+} from "./catalog-enrichment";
+import {
   MAPPING_TARGET_FIELDS,
   type HumanConfirmedMappingProfile,
   type MappingDecision,
   type MappingProfileProposal,
+  type MappingProfileProposalOutcome,
   type MappingProfileReviewPort,
   type MappingProfileReviewResult,
   type MappingReviewRow,
-  type MappingTargetField
+  type MappingTargetField,
+  type OwnerImportSessionState,
 } from "./mapping-profile-review";
 
 export function createMappingProfileReviewClient(options: Readonly<{
@@ -53,19 +59,69 @@ export function createMappingProfileReviewClient(options: Readonly<{
     }
   }
 
+  async function resumeOwnerImportSession(input: Parameters<MappingProfileReviewPort["resume"]>[0]): Promise<MappingProfileReviewResult<OwnerImportSessionState | null>> {
+    try {
+      const proof = await options.deviceBindingProof(input.signal);
+      if (typeof proof !== "string" || proof.trim() === "") {
+        return { ok: false, problem: { code: "auth.device_binding_failed", title: "Device verification is unavailable.", retryable: true } };
+      }
+      const headers = new Headers({
+        "X-Zapna-Client-Surface": "operator_web",
+        "X-Device-Binding-Proof": proof.trim(),
+      });
+      if (options.authMode === "bearer") {
+        if (!options.authToken) throw new Error("bearer_auth_token_provider_required");
+        const token = await options.authToken();
+        if (!token) return { ok: false, problem: { code: "auth.session_required", title: "The operator session is unavailable.", retryable: false } };
+        headers.set("authorization", `Bearer ${token}`);
+      }
+      const query = new URLSearchParams({
+        parseRunId: input.parseRunId,
+        parseRunVersion: String(input.parseRunVersion),
+      });
+      const response = await fetchImpl(
+        `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/owner-import-session?${query}`,
+        {
+          method: "GET",
+          headers,
+          credentials: options.authMode === "cookie" ? "include" : "omit",
+          signal: input.signal,
+        },
+      );
+      const payload = await response.json().catch(() => null) as unknown;
+      if (response.status === 404 && isRecord(payload) && payload.code === "catalog.owner_import_session_not_found") {
+        return { ok: true, data: null };
+      }
+      if (!response.ok) return problem(payload, response.status);
+      const parsed = parseOwnerImportSession(payload);
+      if (!parsed || parsed.parseRunId !== input.parseRunId || parsed.parseRunVersion !== input.parseRunVersion) {
+        return { ok: false, problem: { code: "contract.incompatible", title: "The saved import setup response is not usable.", retryable: false } };
+      }
+      return { ok: true, data: parsed };
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return { ok: false, problem: { code: "system.dependency_unready", title: "The saved import setup is unavailable.", retryable: true } };
+    }
+  }
+
   return {
     propose: (input) => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/mapping-profile-proposals`,
       {
         aiSampleDisclosureAcknowledged: input.aiSampleDisclosureAcknowledged,
+        ...(input.parseRunId && input.parseRunVersion ? {
+          parseRunId: input.parseRunId,
+          parseRunVersion: input.parseRunVersion,
+        } : {}),
         sheetName: input.sample.sheetName,
         headerRowNumber: input.sample.headerRowNumber,
         headers: input.sample.headers,
         rows: input.sample.rows
       },
-      parseProposal,
+      parseProposalOutcome,
       input.signal
     ),
+    resume: resumeOwnerImportSession,
     confirm: (input) => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/mapping-profiles`,
       {
@@ -74,13 +130,44 @@ export function createMappingProfileReviewClient(options: Readonly<{
         sourceProductIdentity: input.sourceProductIdentity,
         mappings: input.mappings
       },
-      parseConfirmedProfile,
+      parseConfirmedMappingProfile,
       input.signal
     )
   };
 }
 
-function parseProposal(input: unknown): MappingProfileProposal | null {
+function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null {
+  if (!isRecord(input) || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion)) return null;
+  const mappingProposal = input.mappingProposal === null ? null : parseMappingProfileProposal(input.mappingProposal);
+  const mappingProfile = input.mappingProfile === null ? null : parseConfirmedMappingProfile(input.mappingProfile);
+  const enrichmentProposal = input.enrichmentProposal === null ? null : parseCatalogEnrichmentProposal(input.enrichmentProposal);
+  const enrichmentReview = input.enrichmentReview === null ? null : parseCatalogEnrichmentAcceptance(input.enrichmentReview);
+  if (
+    (input.mappingProposal !== null && !mappingProposal) ||
+    (input.mappingProfile !== null && !mappingProfile) ||
+    (input.enrichmentProposal !== null && !enrichmentProposal) ||
+    (input.enrichmentReview !== null && !enrichmentReview)
+  ) return null;
+  return {
+    parseRunId: input.parseRunId,
+    parseRunVersion: input.parseRunVersion,
+    mappingProposal,
+    mappingProfile,
+    enrichmentProposal,
+    enrichmentReview,
+  };
+}
+
+function parseProposalOutcome(input: unknown): MappingProfileProposalOutcome | null {
+  if (isRecord(input) && "reusedMappingProfile" in input) {
+    const profile = parseConfirmedMappingProfile(input.reusedMappingProfile);
+    return profile ? { kind: "reused_profile", profile } : null;
+  }
+  const proposal = parseMappingProfileProposal(input);
+  return proposal ? { kind: "proposal", proposal } : null;
+}
+
+export function parseMappingProfileProposal(input: unknown): MappingProfileProposal | null {
   if (!isRecord(input) || typeof input.proposalId !== "string" || !Array.isArray(input.mappingRows) || !isRecord(input.sourceProductIdentity)) return null;
   const mappingRows: MappingReviewRow[] = [];
   for (const row of input.mappingRows) {
@@ -117,7 +204,7 @@ function parseMappingRow(input: unknown): MappingReviewRow | null {
   };
 }
 
-function parseConfirmedProfile(input: unknown): HumanConfirmedMappingProfile | null {
+export function parseConfirmedMappingProfile(input: unknown): HumanConfirmedMappingProfile | null {
   if (!isRecord(input) || typeof input.mappingProfileId !== "string" || !positiveInteger(input.profileVersion) || input.confirmationState !== "human_confirmed" || !isRecord(input.sourceShape) || !isRecord(input.sourceProductIdentity) || typeof input.sourceProductIdentity.sourceHeader !== "string" || !["item_code", "barcode", "source_field"].includes(String(input.sourceProductIdentity.mappedFact)) || !Array.isArray(input.mappings)) return null;
   const sourceShape = input.sourceShape;
   if (typeof sourceShape.sheetName !== "string" || !positiveInteger(sourceShape.headerRowNumber) || !Array.isArray(sourceShape.headers) || sourceShape.headers.length === 0 || !sourceShape.headers.every((header) => typeof header === "string" && header.length > 0)) return null;

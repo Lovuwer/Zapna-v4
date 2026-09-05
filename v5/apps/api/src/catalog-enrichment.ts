@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
-import type { CanonicalVariantRecord, CatalogState } from "./catalog-state.js";
+import type {
+  CanonicalVariantRecord,
+  CatalogEnrichmentProposalRecord,
+  CatalogEnrichmentReviewRecord,
+  CatalogOwnerImportSessionRecord,
+  CatalogState,
+} from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import type {
   GtinReferenceLookup,
@@ -71,7 +77,7 @@ export type CatalogEnrichmentReviewLookup = (input: Readonly<{
   enrichmentReviewId: string;
   storeId: string;
   outletId: string;
-}>) => AcceptedCatalogEnrichment | null;
+}>) => AcceptedCatalogEnrichment | null | Promise<AcceptedCatalogEnrichment | null>;
 
 type ProposalRequest = Readonly<{
   mappingProfileId?: unknown;
@@ -273,11 +279,24 @@ const READY_CONFIDENCE = 0.8;
 export function registerCatalogEnrichmentRoutes(
   app: FastifyInstance,
   getProfile: MappingProfileLookup,
-  catalogState: Pick<CatalogState, "readCanonicalVariants" | "readScope">,
+  catalogState: CatalogState,
   gtinReferenceLookup?: Pick<GtinReferenceLookup, "lookupByGtin">,
 ): CatalogEnrichmentReviewLookup {
-  const proposals = new Map<string, ProposalRecord>();
-  const reviews = new Map<string, AcceptedCatalogEnrichment>();
+  const readProposal = async (proposalId: string): Promise<ProposalRecord | null> => {
+    const persisted = await catalogState.readEnrichmentProposal(proposalId);
+    return persisted ? proposalRecordFromCatalog(persisted) : null;
+  };
+  const persistProposal = async (record: ProposalRecord): Promise<void> => {
+    await catalogState.saveEnrichmentProposal({
+      proposalId: record.proposalId,
+      storeId: record.storeId,
+      outletId: record.outletId,
+      mappingProfileId: record.mappingProfileId,
+      parseRunId: record.parseRunId,
+      parseRunVersion: record.parseRunVersion,
+      proposal: record,
+    });
+  };
 
   app.post<{ Params: Params; Body: ProposalRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals",
@@ -300,6 +319,56 @@ export function registerCatalogEnrichmentRoutes(
           code: "catalog.enrichment_mapping_profile_not_found",
           title: "The confirmed mapping profile was not found for this store and outlet.",
         });
+      }
+
+      const existingSession = await catalogState.readOwnerImportSession(
+        request.params.storeId,
+        request.params.outletId,
+        coordinates.parseRunId,
+        coordinates.parseRunVersion,
+      );
+      if (existingSession?.mappingProfileId === coordinates.mappingProfileId && existingSession.enrichmentProposalId) {
+        const existingProposal = await readProposal(existingSession.enrichmentProposalId);
+        if (
+          existingProposal &&
+          existingProposal.storeId === request.params.storeId &&
+          existingProposal.outletId === request.params.outletId &&
+          existingProposal.mappingProfileId === coordinates.mappingProfileId &&
+          existingProposal.parseRunId === coordinates.parseRunId &&
+          existingProposal.parseRunVersion === coordinates.parseRunVersion
+        ) {
+          return reply.code(200).send(proposalResponse(existingProposal));
+        }
+      }
+
+      const persistedProposal = await catalogState.readEnrichmentProposalByCoordinates(
+        request.params.storeId,
+        request.params.outletId,
+        coordinates.mappingProfileId,
+        coordinates.parseRunId,
+        coordinates.parseRunVersion,
+      );
+      if (persistedProposal) {
+        const winner = proposalRecordFromCatalog(persistedProposal);
+        if (winner) {
+          try {
+            await catalogState.updateOwnerImportSession({
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: coordinates.parseRunId,
+              parseRunVersion: coordinates.parseRunVersion,
+              mappingProfileId: coordinates.mappingProfileId,
+              enrichmentProposalId: winner.proposalId,
+              enrichmentReviewId: null,
+            });
+            return reply.code(200).send(proposalResponse(winner));
+          } catch {
+            return reply.code(503).send({
+              code: "catalog.persistence_unavailable",
+              title: "The saved catalog enrichment review could not be resumed.",
+            });
+          }
+        }
       }
 
       const backend = readDecoratedBackend(app);
@@ -337,6 +406,30 @@ export function registerCatalogEnrichmentRoutes(
           gtinReferenceLookup,
         );
       } catch {
+        const persistedWinner = await catalogState.readEnrichmentProposalByCoordinates(
+          request.params.storeId,
+          request.params.outletId,
+          coordinates.mappingProfileId,
+          coordinates.parseRunId,
+          coordinates.parseRunVersion,
+        );
+        const winner = persistedWinner ? proposalRecordFromCatalog(persistedWinner) : null;
+        if (winner) {
+          try {
+            await catalogState.updateOwnerImportSession({
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: coordinates.parseRunId,
+              parseRunVersion: coordinates.parseRunVersion,
+              mappingProfileId: coordinates.mappingProfileId,
+              enrichmentProposalId: winner.proposalId,
+              enrichmentReviewId: null,
+            });
+            return reply.code(200).send(proposalResponse(winner));
+          } catch {
+            // Keep the request failed until the durable session pointer can be repaired.
+          }
+        }
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
           title: "Catalog persistence is unavailable. The catalog review was not changed.",
@@ -510,7 +603,23 @@ export function registerCatalogEnrichmentRoutes(
         references: enrichment.references,
         verifiedImageFallbacks: enrichment.verifiedImageFallbacks,
       };
-      proposals.set(proposalId, record);
+      try {
+        await persistProposal(record);
+        await catalogState.updateOwnerImportSession({
+          storeId: request.params.storeId,
+          outletId: request.params.outletId,
+          parseRunId: coordinates.parseRunId,
+          parseRunVersion: coordinates.parseRunVersion,
+          mappingProfileId: coordinates.mappingProfileId,
+          enrichmentProposalId: proposalId,
+          enrichmentReviewId: null,
+        });
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "The catalog enrichment review could not be saved. Try again before continuing.",
+        });
+      }
 
       return reply.code(201).send(proposalResponse(record));
     },
@@ -527,7 +636,7 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      const proposal = proposals.get(request.params.proposalId);
+      const proposal = await readProposal(request.params.proposalId);
       if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
         return reply.code(404).send({
           code: "catalog.enrichment_proposal_not_found",
@@ -585,7 +694,11 @@ export function registerCatalogEnrichmentRoutes(
             };
           }),
         };
-        proposals.set(proposal.proposalId, updated);
+        try {
+          await persistProposal(updated);
+        } catch {
+          return reply.code(503).send({ code: "catalog.persistence_unavailable", title: "The catalog review change could not be saved." });
+        }
         return reply.send(proposalResponse(updated));
       }
 
@@ -612,7 +725,11 @@ export function registerCatalogEnrichmentRoutes(
           ...proposal,
           families: proposal.families.flatMap((item) => item.familyRef === current.familyRef ? replacement : [item]),
         };
-        proposals.set(proposal.proposalId, updated);
+        try {
+          await persistProposal(updated);
+        } catch {
+          return reply.code(503).send({ code: "catalog.persistence_unavailable", title: "The catalog review change could not be saved." });
+        }
         return reply.send(proposalResponse(updated));
       }
 
@@ -646,7 +763,11 @@ export function registerCatalogEnrichmentRoutes(
           ...proposal,
           families: proposal.families.flatMap((item) => item.familyRef === current.familyRef ? replacement : [item]),
         };
-        proposals.set(proposal.proposalId, updated);
+        try {
+          await persistProposal(updated);
+        } catch {
+          return reply.code(503).send({ code: "catalog.persistence_unavailable", title: "The catalog review change could not be saved." });
+        }
         return reply.send(proposalResponse(updated));
       }
 
@@ -686,7 +807,11 @@ export function registerCatalogEnrichmentRoutes(
             (item) => !affectedProductIdentities.has(item.sourceProductIdentity),
           ),
         };
-        proposals.set(proposal.proposalId, updated);
+        try {
+          await persistProposal(updated);
+        } catch {
+          return reply.code(503).send({ code: "catalog.persistence_unavailable", title: "The catalog review change could not be saved." });
+        }
         return reply.send(proposalResponse(updated));
       }
       const current = proposal.individualCategories.find(
@@ -711,7 +836,11 @@ export function registerCatalogEnrichmentRoutes(
           item.sourceProductIdentity === review.sourceProductIdentity ? reviewedCategory : item,
         ),
       };
-      proposals.set(proposal.proposalId, updated);
+      try {
+        await persistProposal(updated);
+      } catch {
+        return reply.code(503).send({ code: "catalog.persistence_unavailable", title: "The catalog review change could not be saved." });
+      }
       return reply.send(proposalResponse(updated));
     },
   );
@@ -726,12 +855,33 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      const proposal = proposals.get(request.params.proposalId);
+      const proposal = await readProposal(request.params.proposalId);
       if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
         return reply.code(404).send({
           code: "catalog.enrichment_proposal_not_found",
           title: "The catalog enrichment proposal was not found for this store and outlet.",
         });
+      }
+
+      const existingReviewRecord = await catalogState.readEnrichmentReviewByProposal(
+        request.params.storeId,
+        request.params.outletId,
+        proposal.proposalId,
+      );
+      if (existingReviewRecord) {
+        const existingReview = acceptedEnrichmentFromCatalog(existingReviewRecord);
+        if (existingReview) {
+          await catalogState.updateOwnerImportSession({
+            storeId: proposal.storeId,
+            outletId: proposal.outletId,
+            parseRunId: proposal.parseRunId,
+            parseRunVersion: proposal.parseRunVersion,
+            mappingProfileId: proposal.mappingProfileId,
+            enrichmentProposalId: proposal.proposalId,
+            enrichmentReviewId: existingReview.enrichmentReviewId,
+          });
+          return reply.code(200).send(acceptanceResponse(proposal, existingReview));
+        }
       }
 
       const namesByIdentity = new Map(
@@ -817,33 +967,172 @@ export function registerCatalogEnrichmentRoutes(
         parseRunVersion: proposal.parseRunVersion,
         presentations,
       };
-      reviews.set(enrichmentReviewId, accepted);
+      try {
+        await catalogState.saveEnrichmentReview({
+          enrichmentReviewId,
+          proposalId: proposal.proposalId,
+          storeId: proposal.storeId,
+          outletId: proposal.outletId,
+          mappingProfileId: proposal.mappingProfileId,
+          parseRunId: proposal.parseRunId,
+          parseRunVersion: proposal.parseRunVersion,
+          review: accepted,
+        });
+        await catalogState.updateOwnerImportSession({
+          storeId: proposal.storeId,
+          outletId: proposal.outletId,
+          parseRunId: proposal.parseRunId,
+          parseRunVersion: proposal.parseRunVersion,
+          mappingProfileId: proposal.mappingProfileId,
+          enrichmentProposalId: proposal.proposalId,
+          enrichmentReviewId,
+        });
+      } catch {
+        const winnerRecord = await catalogState.readEnrichmentReviewByProposal(
+          proposal.storeId,
+          proposal.outletId,
+          proposal.proposalId,
+        );
+        const winner = winnerRecord ? acceptedEnrichmentFromCatalog(winnerRecord) : null;
+        if (winner) {
+          try {
+            await catalogState.updateOwnerImportSession({
+              storeId: proposal.storeId,
+              outletId: proposal.outletId,
+              parseRunId: proposal.parseRunId,
+              parseRunVersion: proposal.parseRunVersion,
+              mappingProfileId: proposal.mappingProfileId,
+              enrichmentProposalId: proposal.proposalId,
+              enrichmentReviewId: winner.enrichmentReviewId,
+            });
+            return reply.code(200).send(acceptanceResponse(proposal, winner));
+          } catch {
+            // Keep the response failed until the durable resume marker can be repaired.
+          }
+        }
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "The accepted catalog review could not be saved. No publication was enabled.",
+        });
+      }
 
-      return reply.code(201).send({
-        enrichmentReviewId,
-        accepted: {
-          names: proposal.names.filter((item) => item.status === "ready").length,
-          categories:
-            proposal.sourceCategories.filter((item) => item.status === "ready").length +
-            proposal.individualCategories.filter((item) => item.status === "ready").length,
-          families: proposal.families.filter((item) => item.status === "ready").length,
-          publishableProducts: presentations.length,
-        },
-        attention: {
-          names: proposal.names.filter((item) => item.status === "attention").length,
-          categories:
-            proposal.sourceCategories.filter((item) => item.status === "attention").length +
-            proposal.individualCategories.filter((item) => item.status === "attention").length,
-          families: proposal.families.filter((item) => item.status === "attention").length,
-        },
-      });
+      return reply.code(201).send(acceptanceResponse(proposal, accepted));
     },
   );
 
-  return ({ enrichmentReviewId, storeId, outletId }) => {
-    const review = reviews.get(enrichmentReviewId);
+  return async ({ enrichmentReviewId, storeId, outletId }) => {
+    const persisted = await catalogState.readEnrichmentReview(enrichmentReviewId);
+    const review = persisted ? acceptedEnrichmentFromCatalog(persisted) : null;
     if (!review || review.storeId !== storeId || review.outletId !== outletId) return null;
     return review;
+  };
+}
+
+export async function readCatalogEnrichmentSessionState(
+  catalogState: CatalogState,
+  session: CatalogOwnerImportSessionRecord,
+): Promise<Readonly<{
+  proposal: ReturnType<typeof proposalResponse> | null;
+  review: ReturnType<typeof acceptanceResponse> | null;
+}>> {
+  let proposal: ProposalRecord | null = null;
+  if (session.enrichmentProposalId) {
+    const record = await catalogState.readEnrichmentProposal(session.enrichmentProposalId);
+    const parsed = record ? proposalRecordFromCatalog(record) : null;
+    if (parsed && enrichmentCoordinatesMatchSession(parsed, session)) proposal = parsed;
+  }
+
+  let review: AcceptedCatalogEnrichment | null = null;
+  if (session.enrichmentReviewId) {
+    const record = await catalogState.readEnrichmentReview(session.enrichmentReviewId);
+    const parsed = record ? acceptedEnrichmentFromCatalog(record) : null;
+    if (parsed && enrichmentCoordinatesMatchSession(parsed, session)) review = parsed;
+  }
+
+  return {
+    proposal: proposal ? proposalResponse(proposal) : null,
+    review: proposal && review ? acceptanceResponse(proposal, review) : null,
+  };
+}
+
+function proposalRecordFromCatalog(record: CatalogEnrichmentProposalRecord): ProposalRecord | null {
+  const value = record.proposal;
+  if (!isRecord(value) ||
+    typeof value.proposalId !== "string" ||
+    typeof value.storeId !== "string" ||
+    typeof value.outletId !== "string" ||
+    typeof value.mappingProfileId !== "string" ||
+    typeof value.parseRunId !== "string" ||
+    typeof value.parseRunVersion !== "number" || !Number.isSafeInteger(value.parseRunVersion) || value.parseRunVersion < 1 ||
+    !Array.isArray(value.names) ||
+    !Array.isArray(value.sourceCategories) ||
+    !Array.isArray(value.individualCategories) ||
+    !Array.isArray(value.families) ||
+    typeof value.sourceSkuCount !== "number" || !Number.isSafeInteger(value.sourceSkuCount) || value.sourceSkuCount < 0 ||
+    !Array.isArray(value.products) ||
+    !Array.isArray(value.references) ||
+    !Array.isArray(value.verifiedImageFallbacks)) return null;
+  if (
+    value.proposalId !== record.proposalId ||
+    value.storeId !== record.storeId ||
+    value.outletId !== record.outletId ||
+    value.mappingProfileId !== record.mappingProfileId ||
+    value.parseRunId !== record.parseRunId ||
+    value.parseRunVersion !== record.parseRunVersion
+  ) return null;
+  return value as unknown as ProposalRecord;
+}
+
+function acceptedEnrichmentFromCatalog(record: CatalogEnrichmentReviewRecord): AcceptedCatalogEnrichment | null {
+  const value = record.review;
+  if (!isRecord(value) ||
+    typeof value.enrichmentReviewId !== "string" ||
+    typeof value.storeId !== "string" ||
+    typeof value.outletId !== "string" ||
+    typeof value.mappingProfileId !== "string" ||
+    typeof value.parseRunId !== "string" ||
+    typeof value.parseRunVersion !== "number" || !Number.isSafeInteger(value.parseRunVersion) || value.parseRunVersion < 1 ||
+    !Array.isArray(value.presentations)) return null;
+  if (
+    value.enrichmentReviewId !== record.enrichmentReviewId ||
+    value.storeId !== record.storeId ||
+    value.outletId !== record.outletId ||
+    value.mappingProfileId !== record.mappingProfileId ||
+    value.parseRunId !== record.parseRunId ||
+    value.parseRunVersion !== record.parseRunVersion
+  ) return null;
+  return value as unknown as AcceptedCatalogEnrichment;
+}
+
+function enrichmentCoordinatesMatchSession(
+  value: Pick<ProposalRecord, "storeId" | "outletId" | "mappingProfileId" | "parseRunId" | "parseRunVersion">,
+  session: CatalogOwnerImportSessionRecord,
+): boolean {
+  return value.storeId === session.storeId &&
+    value.outletId === session.outletId &&
+    value.mappingProfileId === session.mappingProfileId &&
+    value.parseRunId === session.parseRunId &&
+    value.parseRunVersion === session.parseRunVersion;
+}
+
+function acceptanceResponse(proposal: ProposalRecord, accepted: AcceptedCatalogEnrichment) {
+  return {
+    enrichmentReviewId: accepted.enrichmentReviewId,
+    accepted: {
+      names: proposal.names.filter((item) => item.status === "ready").length,
+      categories:
+        proposal.sourceCategories.filter((item) => item.status === "ready").length +
+        proposal.individualCategories.filter((item) => item.status === "ready").length,
+      families: proposal.families.filter((item) => item.status === "ready").length,
+      publishableProducts: accepted.presentations.length,
+    },
+    attention: {
+      names: proposal.names.filter((item) => item.status === "attention").length,
+      categories:
+        proposal.sourceCategories.filter((item) => item.status === "attention").length +
+        proposal.individualCategories.filter((item) => item.status === "attention").length,
+      families: proposal.families.filter((item) => item.status === "attention").length,
+    },
   };
 }
 

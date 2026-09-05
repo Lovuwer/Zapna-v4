@@ -2455,11 +2455,7 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
   });
 
   return {
-    readScope: (storeId, outletId) => state.readScope(storeId, outletId),
-    readProduct: (storeId, outletId, productId) => state.readProduct(storeId, outletId, productId),
-    readMappingProfile: (mappingProfileId) => state.readMappingProfile(mappingProfileId),
-    saveMappingProfile: (record) => state.saveMappingProfile(record),
-    readCanonicalVariants: (gtins) => state.readCanonicalVariants(gtins),
+    ...state,
     publishFirstScope: (storeId, outletId, record, decisions) =>
       state.publishFirstScope(storeId, outletId, record, decisions),
     async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, decisions) {

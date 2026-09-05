@@ -1,3 +1,5 @@
+import type { CatalogEnrichmentAcceptance, CatalogEnrichmentProposal } from "./catalog-enrichment";
+
 export const MAPPING_TARGET_FIELDS = [
   "display_name",
   "item_code",
@@ -81,13 +83,34 @@ export type MappingProfileReviewResult<T> =
   | Readonly<{ ok: true; data: T }>
   | Readonly<{ ok: false; problem: MappingProfileReviewProblem }>;
 
+export type MappingProfileProposalOutcome =
+  | Readonly<{ kind: "proposal"; proposal: MappingProfileProposal }>
+  | Readonly<{ kind: "reused_profile"; profile: HumanConfirmedMappingProfile }>;
+
+export type OwnerImportSessionState = Readonly<{
+  parseRunId: string;
+  parseRunVersion: number;
+  mappingProposal: MappingProfileProposal | null;
+  mappingProfile: HumanConfirmedMappingProfile | null;
+  enrichmentProposal: CatalogEnrichmentProposal | null;
+  enrichmentReview: CatalogEnrichmentAcceptance | null;
+}>;
+
 export type MappingProfileReviewPort = Readonly<{
   propose(input: Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     sample: MappingSample;
+    parseRunId?: string;
+    parseRunVersion?: number;
     aiSampleDisclosureAcknowledged: boolean;
     signal?: AbortSignal;
-  }>): Promise<MappingProfileReviewResult<MappingProfileProposal>>;
+  }>): Promise<MappingProfileReviewResult<MappingProfileProposalOutcome>>;
+  resume(input: Readonly<{
+    scope: Readonly<{ storeId: string; outletId: string }>;
+    parseRunId: string;
+    parseRunVersion: number;
+    signal?: AbortSignal;
+  }>): Promise<MappingProfileReviewResult<OwnerImportSessionState | null>>;
   confirm(input: Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     proposalId: string;
