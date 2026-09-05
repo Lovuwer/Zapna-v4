@@ -53,7 +53,7 @@ const MAPPING_SAMPLE_ROW_LIMIT = 100;
 
 const stages = [
   ["01", "Upload", "upload"],
-  ["02", "Scan & stage", "staged"],
+  ["02", "Prepare file", "staged"],
   ["03", "Mapping", "mapping"],
   ["04", "Validate", "validation"],
   ["05", "Approve", "approval"],
@@ -109,13 +109,13 @@ export function ImportControlRoomView({ model, onIntent, mappingProfileReview, s
 
   return <div className="imports-page">
     <header className="page-header">
-      <div><div className="eyebrow">Operator / Imports</div><h1>Import control room</h1><p>Move a supplier sheet through scan, mapping, validation, approval, and publication with the server as the source of truth.</p></div>
+      <div><div className="eyebrow">Operator / Imports</div><h1>Import control room</h1><p>Choose a supplier sheet, confirm its product table and columns, review exceptions, then publish the customer catalog.</p></div>
       <div className="header-meta"><div>OUTLET <strong>{model.outletLabel}</strong></div><div>SESSION <strong>verified</strong></div><div>VERSION <strong className="mono">{projection.serverVersion}</strong></div></div>
     </header>
     <div className="control-room">
-      <aside className="rail" aria-label="Import stages"><div className="rail-heading"><h2>Run stages</h2><span className="mono">{activeStage}/06</span></div><ol className="stage-list" aria-label="Import run progress" tabIndex={0}>{stages.map(([index, label, key]) => <li key={key} data-active={key === activeStage}><span className="stage-index">{index}</span><span>{label}</span><span className="stage-state">{key === activeStage ? "current" : "—"}</span></li>)}</ol></aside>
+      <aside className="rail" aria-label="Import progress"><div className="rail-heading"><h2>Progress</h2><span className="mono">{stages.find(([, , key]) => key === activeStage)?.[0] ?? "01"}/06</span></div><ol className="stage-list" aria-label="Import run progress" tabIndex={0}>{stages.map(([index, label, key]) => <li key={key} data-active={key === activeStage}><span className="stage-index">{index}</span><span>{label}</span><span className="stage-state">{key === activeStage ? "current" : "—"}</span></li>)}</ol></aside>
       <section className="workspace" aria-labelledby="workspace-title">
-        <div className="workspace-top"><div><div className="eyebrow">{mappingFlowActive ? "Inventory mapping" : "Backend-owned state"}</div><h2 id="workspace-title">{mappingFlowActive ? "Review mapping" : projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{mappingFlowActive ? "mapping" : projection.kind.replaceAll("_", " ")}</span></div>
+        <div className="workspace-top"><div><div className="eyebrow">{mappingFlowActive ? "Inventory mapping" : "Import status"}</div><h2 id="workspace-title">{mappingFlowActive ? "Review mapping" : projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{mappingFlowActive ? "mapping" : projectionTag(projection)}</span></div>
         <div className="workspace-body">
           {!mappingFlowActive ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
           {projection.kind === "empty"
@@ -230,8 +230,8 @@ function ProjectionDetails({ projection, model, onIntent, mappingProfileReview, 
   mappingProfileReview?: ImportControlRoomViewProps["mappingProfileReview"];
   sourceSkuPreview?: ImportControlRoomViewProps["sourceSkuPreview"];
 }) {
-  if (projection.kind === "uploaded") return <section aria-labelledby="upload-ready-title"><p className="section-label">Upload ready</p><h3 id="upload-ready-title">Security scan completed</h3><p className="muted-copy">V2-029 marked this upload ready. Start parsing to create the server-owned staging run.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
-  if (projection.kind === "scanning") return <section aria-labelledby="scan-title"><p className="section-label">Scan & parse</p><h3 id="scan-title">Security scan in progress</h3><p className="muted-copy">The browser never decides scan success. This view will update when V2-029 publishes the next upload projection.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
+  if (projection.kind === "uploaded") return <section aria-labelledby="upload-ready-title"><p className="section-label">File ready</p><h3 id="upload-ready-title">File ready</h3><p className="muted-copy">Zapna has accepted this file. Prepare its product rows to continue to column mapping.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
+  if (projection.kind === "scanning") return <section aria-labelledby="scan-title"><p className="section-label">Preparing file</p><h3 id="scan-title">Preparing products</h3><p className="muted-copy">Zapna is checking the uploaded sheet and preparing its product rows. This page updates automatically when it is ready.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "staged" && mappingProfileReview) {
     const mappingDrift = !mappingProfileReview.state.proposal && sourceSkuPreview?.state.problem?.mappingReviewRequired === true
       ? sourceSkuPreview.state.problem
@@ -241,7 +241,7 @@ function ProjectionDetails({ projection, model, onIntent, mappingProfileReview, 
       : mappingProfileReview.state;
     return <section aria-labelledby="staged-title"><p className="section-label">Inventory mapping</p><h3 id="staged-title">{projection.rowCount} products are ready for mapping</h3><p className="muted-copy">Review how each source column should be used, then save this export format only when the mapping is correct.</p><MappingProfileReviewPanel enabled={model.actions.includes("start_mapping")} state={mappingState} onReview={mappingProfileReview.onReview} onConfirm={mappingProfileReview.onConfirm} />{mappingProfileReview.state.confirmed && !mappingDrift && sourceSkuPreview ? <SourceSkuPreviewPanel enabled={sourceSkuPreview.enabled} profile={mappingProfileReview.state.confirmed} state={sourceSkuPreview.state} onPreview={sourceSkuPreview.onPreview} /> : null}{model.actions.includes("refresh") ? <div className="action-row"><button type="button" onClick={() => onIntent({ type: "refresh" })}>Refresh</button></div> : null}</section>;
   }
-  if (projection.kind === "staged") return <section aria-labelledby="staged-title"><p className="section-label">Parse result</p><h3 id="staged-title">{projection.rowCount} rows staged for review</h3><p className="muted-copy">Import kind and row safety came from V2-033. The persisted parse version is {projection.parseRunVersion ?? "unavailable"}.</p><LegacyMappingDisclosure enabled={model.actions.includes("start_mapping")} onReview={() => onIntent({ type: "start_mapping", providerMode: "provider_if_available" })} /><ActionButtons model={model} onIntent={onIntent} /></section>;
+  if (projection.kind === "staged") return <section aria-labelledby="staged-title"><p className="section-label">Products ready</p><h3 id="staged-title">{projection.rowCount} products are ready for mapping</h3><p className="muted-copy">Review how each product column should be used before continuing.</p><LegacyMappingDisclosure enabled={model.actions.includes("start_mapping")} onReview={() => onIntent({ type: "start_mapping", providerMode: "provider_if_available" })} /><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "mapping") return <section aria-labelledby="mapping-title"><p className="section-label">Mapping suggestions</p><h3 id="mapping-title">{projection.reviewedCount} reviewed / {projection.suggestionCount} suggestions</h3><p className="muted-copy">Deterministic suggestions lead. Optional provider metadata is advisory and has no publish authority.</p>{model.profile ? <p className="muted-copy">Profile {model.profile.state}; profile version {model.profile.profileVersion}; state version {model.profile.stateVersion}.</p> : null}<ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "partial_acceptance") return <section aria-labelledby="partial-title"><p className="section-label">Row decisions</p><h3 id="partial-title">Partial acceptance is ready for review</h3><div className="table-wrap"><table><caption className="sr-only">Import row decision summary</caption><thead><tr><th scope="col">Row</th><th scope="col">Decision</th><th scope="col">Issues</th><th scope="col">Operator action</th></tr></thead><tbody>{(model.rows ?? []).map((row) => <tr key={row.rowNumber}><th scope="row" className="mono">{row.rowNumber}</th><td>{row.decision}</td><td>{row.issueCodes.length ? row.issueCodes.join(", ") : "none"}</td><td><button type="button" disabled={!model.actions.includes("record_row_decision")} onClick={() => onIntent({ type: "record_row_decision", rowNumber: row.rowNumber, decision: "accept" })}>Accept</button><button type="button" disabled={!model.actions.includes("record_row_decision")} onClick={() => onIntent({ type: "record_row_decision", rowNumber: row.rowNumber, decision: "reject" })}>Reject</button></td></tr>)}</tbody></table></div><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "awaiting_approval") {
@@ -267,7 +267,7 @@ function LegacyMappingDisclosure({ enabled, onReview }: { enabled: boolean; onRe
 function ActionButtons({ model, onIntent }: { model: SafeImportControlRoomModel; onIntent(intent: ImportControlRoomIntent): void }) {
   return <div className="action-row">
     {model.actions.includes("refresh") ? <button type="button" onClick={() => onIntent({ type: "refresh" })}>Refresh</button> : null}
-    {model.actions.includes("start_parse") ? <button type="button" className="action-button" onClick={() => onIntent({ type: "start_parse" })}>Start parsing</button> : null}
+    {model.actions.includes("start_parse") ? <button type="button" className="action-button" onClick={() => onIntent({ type: "start_parse" })}>Prepare products</button> : null}
     {model.actions.includes("create_mapping_profile") ? <button type="button" className="action-button" onClick={() => onIntent({ type: "create_mapping_profile" })}>Create mapping profile</button> : null}
     {model.actions.includes("activate_mapping_profile") ? <button type="button" className="action-button" onClick={() => onIntent({ type: "activate_mapping_profile" })}>Activate profile</button> : null}
     {model.actions.includes("revoke_mapping_profile") ? <button type="button" className="action-button" onClick={() => onIntent({ type: "revoke_mapping_profile" })}>Revoke profile</button> : null}
@@ -289,16 +289,23 @@ function stageForProjection(kind: ImportControlRoomProjection["kind"]): string {
 }
 
 function projectionTitle(projection: ImportControlRoomProjection): string {
-  const titles: Record<ImportControlRoomProjection["kind"], string> = { loading: "Confirming protected state", empty: "No active import", retryable_failure: "Import state needs attention", quarantined: "Import state is quarantined", uploaded: "Ready to parse", scanning: "Checking the uploaded file", staged: "Rows are staged", mapping: "Review mapping suggestions", validation_blocked: "Validation needs correction", partial_acceptance: "Review accepted and held rows", awaiting_approval: "Awaiting protected approval", applying: "Applying import", repair_required: "Repair required", published: "Catalog and stock published" };
+  const titles: Record<ImportControlRoomProjection["kind"], string> = { loading: "Checking import status", empty: "No active import", retryable_failure: "Import state needs attention", quarantined: "Import state is quarantined", uploaded: "File ready", scanning: "Preparing products", staged: "Products ready for mapping", mapping: "Review mapping suggestions", validation_blocked: "Validation needs correction", partial_acceptance: "Review accepted and held rows", awaiting_approval: "Awaiting protected approval", applying: "Applying import", repair_required: "Repair required", published: "Catalog and stock published" };
   return titles[projection.kind];
 }
 
 function projectionMessage(projection: ImportControlRoomProjection): string {
-  if (projection.kind === "loading") return "Reading the current backend projection.";
-  if (projection.kind === "uploaded") return "The backend marked the upload safe and ready for parsing.";
-  if (projection.kind === "staged") return `${projection.rowCount} rows are staged.`;
+  if (projection.kind === "loading") return "Checking the current import status.";
+  if (projection.kind === "uploaded") return "The uploaded file is ready to prepare.";
+  if (projection.kind === "staged") return `${projection.rowCount} products are ready for mapping.`;
   if (projection.kind === "mapping") return "Suggestions are advisory until an operator decision is recorded.";
   return "No local state has been inferred.";
+}
+
+function projectionTag(projection: ImportControlRoomProjection): string {
+  if (projection.kind === "uploaded") return "file ready";
+  if (projection.kind === "scanning") return "preparing";
+  if (projection.kind === "staged") return "mapping next";
+  return projection.kind.replaceAll("_", " ");
 }
 
 function toneForProjection(projection: ImportControlRoomProjection): "warning" | "failure" | "success" | "info" {

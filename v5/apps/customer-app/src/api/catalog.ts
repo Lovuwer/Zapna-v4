@@ -38,6 +38,7 @@ export interface CatalogProductPage {
   facets: {
     brands: CatalogBrandFacetOption[];
     priceCaps: CatalogPriceCapOption[];
+    priceDropCount: number;
   };
   page: {
     has_more: boolean;
@@ -68,68 +69,6 @@ type CatalogScopeHeaders = {
   'X-Zapna-Store-ID': string;
   'X-Zapna-Outlet-ID': string;
 };
-
-interface NativeProductPageResponse {
-  data: CatalogProductPage;
-}
-
-interface NativeProductDetailResponse {
-  data: {
-    product: Product;
-  };
-}
-
-type NativeCatalogResult<T> = {
-  data?: T;
-  error?: unknown;
-  response: { status: number };
-};
-
-interface NativeProductCatalogClient {
-  GET(
-    path: '/v1/catalog/products',
-    options: {
-      params: {
-        header: CatalogScopeHeaders;
-        query: {
-          limit: number;
-          cursor?: string;
-          category_id?: string;
-          search?: string;
-          sort?: ProductSort;
-          brand?: string;
-          max_price?: number;
-          bestseller?: boolean;
-          in_stock?: boolean;
-        };
-      };
-    },
-  ): Promise<NativeCatalogResult<NativeProductPageResponse>>;
-  GET(
-    path: '/v1/catalog/products/{product_id}',
-    options: {
-      params: {
-        path: { product_id: string };
-        header: CatalogScopeHeaders;
-      };
-    },
-  ): Promise<NativeCatalogResult<NativeProductDetailResponse>>;
-}
-
-/**
- * TEMPORARY V5 CONTRACT BRIDGE.
- *
- * Remove when the generated @zapna/api-client-ts contract contains BOTH:
- * - GET /v1/catalog/products
- * - GET /v1/catalog/products/{product_id}
- *
- * Guarded by real-catalog-source-contract.test.mjs, which makes CI reject this bridge as soon as
- * both generated operations exist. Until then, this preserves the shared client's base URL, auth,
- * compatibility headers, and cancellation behavior without weakening its app-wide generated type.
- */
-function nativeProductCatalogClient(): NativeProductCatalogClient {
-  return getCustomerAppApiClient() as unknown as NativeProductCatalogClient;
-}
 
 function currentCatalogScope(): CatalogScope {
   const addressState = useAddresses.getState();
@@ -209,30 +148,6 @@ export async function getCategory(id: string): Promise<Category> {
   throw new ApiError('not_found');
 }
 
-function discountOf(product: Product): number {
-  const variant = product.variants[0];
-  if (!variant || variant.mrp === 0) return 0;
-  return (variant.mrp - variant.price) / variant.mrp;
-}
-
-export function hasPriceDrop(product: Product): boolean {
-  const variant = product.variants[0];
-  return variant !== undefined && variant.price < variant.mrp;
-}
-
-export function sortProducts(products: Product[], sort?: ProductSort): Product[] {
-  if (!sort || sort === 'relevance') return products;
-  return [...products].sort((left, right) => {
-    if (sort === 'price_asc') {
-      return (left.variants[0]?.price ?? 0) - (right.variants[0]?.price ?? 0);
-    }
-    if (sort === 'price_desc') {
-      return (right.variants[0]?.price ?? 0) - (left.variants[0]?.price ?? 0);
-    }
-    return discountOf(right) - discountOf(left);
-  });
-}
-
 export function selectCategoryProducts(
   products: Product[],
   categoryId: string,
@@ -246,7 +161,7 @@ export function selectCategoryProducts(
   );
 }
 
-async function listProducts(options: {
+type ProductListOptions = {
   categoryId?: string;
   search?: string;
   sort?: ProductSort;
@@ -254,20 +169,34 @@ async function listProducts(options: {
   maxPrice?: number;
   bestseller?: boolean;
   inStock?: boolean;
-} = {}): Promise<Product[]> {
+  priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
+};
+
+async function listProductPage(options: ProductListOptions = {}): Promise<CatalogProductPage> {
   const rows: Product[] = [];
   let cursor: string | undefined;
+  let firstPage: CatalogProductPage | null = null;
   for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
     const page = await fetchProductPage({ ...options, cursor });
+    firstPage ??= page;
     rows.push(...page.products);
     if (!page.page.has_more) {
-      return rows;
+      return {
+        ...firstPage,
+        products: rows,
+        page: page.page,
+      };
     }
     const nextCursor = page.page.next_cursor;
     if (!nextCursor) throw new CatalogApiError('request_failed');
     cursor = nextCursor;
   }
   throw new CatalogApiError('pagination_limit');
+}
+
+async function listProducts(options: ProductListOptions = {}): Promise<Product[]> {
+  return (await listProductPage(options)).products;
 }
 
 async function fetchProductPage(options: {
@@ -278,11 +207,13 @@ async function fetchProductPage(options: {
   maxPrice?: number;
   bestseller?: boolean;
   inStock?: boolean;
+  priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
   limit?: number;
   cursor?: string;
 } = {}): Promise<CatalogProductPage> {
   const scope = currentCatalogScope();
-  const result = await nativeProductCatalogClient().GET('/v1/catalog/products', {
+  const result = await getCustomerAppApiClient().GET('/v1/catalog/products', {
     params: {
       header: scopeHeaders(scope),
       query: {
@@ -295,6 +226,10 @@ async function fetchProductPage(options: {
         ...(options.maxPrice !== undefined ? { max_price: options.maxPrice } : {}),
         ...(options.bestseller !== undefined ? { bestseller: options.bestseller } : {}),
         ...(options.inStock !== undefined ? { in_stock: options.inStock } : {}),
+        ...(options.priceDrop !== undefined ? { price_drop: options.priceDrop } : {}),
+        ...(options.excludedProductIds?.length
+          ? { exclude_product_id: [...options.excludedProductIds] }
+          : {}),
       },
     },
   });
@@ -306,14 +241,45 @@ async function fetchProductPage(options: {
 
 export async function getCategoryProducts(
   categoryId: string,
-  options?: { subcategoryId?: string; sort?: ProductSort },
+  options?: { subcategoryId?: string; sort?: ProductSort; priceDrop?: boolean },
 ): Promise<Product[]> {
+  return (await getCategoryProductPage(categoryId, options)).products;
+}
+
+export async function getCategoryProductPage(
+  categoryId: string,
+  options?: { subcategoryId?: string; sort?: ProductSort; priceDrop?: boolean },
+): Promise<CatalogProductPage> {
   const selectedCategory = options?.subcategoryId ?? categoryId;
-  return listProducts({ categoryId: selectedCategory, sort: options?.sort });
+  return listProductPage({
+    categoryId: selectedCategory,
+    sort: options?.sort,
+    priceDrop: options?.priceDrop,
+  });
 }
 
 export function getAllProducts(): Promise<Product[]> {
   return listProducts();
+}
+
+export async function getPriceDropProducts(
+  limit: number,
+  excludedProductIds: readonly string[] = [],
+): Promise<Product[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > PRODUCT_PAGE_SIZE) {
+    throw new CatalogApiError('request_failed');
+  }
+  const exclusions = [...new Set(excludedProductIds.map((id) => id.trim()))];
+  if (exclusions.length > 100 || exclusions.some((id) => id.length === 0)) {
+    throw new CatalogApiError('request_failed');
+  }
+  return (await fetchProductPage({
+    priceDrop: true,
+    inStock: true,
+    sort: 'discount',
+    limit,
+    excludedProductIds: exclusions,
+  })).products;
 }
 
 export function searchProducts(query: string): Promise<Product[]> {
@@ -340,7 +306,7 @@ export async function searchProductPage(
       products: [],
       total: 0,
       browse: [],
-      facets: { brands: [], priceCaps: [] },
+      facets: { brands: [], priceCaps: [], priceDropCount: 0 },
       page: { has_more: false, next_cursor: null },
     };
   }
@@ -362,7 +328,7 @@ export async function searchProductPage(
 
 export async function getProduct(id: string): Promise<Product> {
   const scope = currentCatalogScope();
-  const result = await nativeProductCatalogClient().GET(
+  const result = await getCustomerAppApiClient().GET(
     '/v1/catalog/products/{product_id}',
     {
       params: {

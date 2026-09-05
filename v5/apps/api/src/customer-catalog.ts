@@ -45,6 +45,8 @@ interface CatalogListQuery {
   max_price?: CatalogQueryValue;
   in_stock?: CatalogQueryValue;
   bestseller?: CatalogQueryValue;
+  price_drop?: CatalogQueryValue;
+  exclude_product_id?: CatalogQueryValue;
 }
 
 interface CategoryListQuery {
@@ -59,6 +61,8 @@ interface CatalogFilterQuery {
   maxPrice?: number;
   inStock?: boolean;
   bestseller?: boolean;
+  priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
 }
 
 interface CatalogProductParams {
@@ -74,158 +78,19 @@ type CatalogScopeResolution =
       detail: string;
     };
 
+type CatalogScopeIdsResolution =
+  | { ok: true; storeId: string; outletId: string }
+  | {
+      ok: false;
+      status: 400;
+      code: "catalog_scope_required";
+      detail: string;
+    };
+
 const DEFAULT_PRODUCT_PAGE_SIZE = 100;
 const MAX_PRODUCT_PAGE_SIZE = 100;
 const DEFAULT_CATEGORY_PAGE_SIZE = 200;
 const MAX_CATEGORY_PAGE_SIZE = 200;
-
-const PILOT_CATALOG: readonly CatalogProductRecord[] = [
-  {
-    id: "product:coca-cola-original",
-    name: "Coca-Cola Original Taste",
-    brand: "Coca-Cola",
-    images: [],
-    categoryId: "snacks-drinks",
-    subcategoryId: "cold-drinks-juices",
-    etaMins: 0,
-    variants: [
-      {
-        id: "listing:coca-cola-original:750ml",
-        label: "750 ml",
-        price: 4000,
-        mrp: 4500,
-        displayPrice: "₹40",
-        displayOriginalPrice: "₹45",
-        displayDiscount: "11% OFF",
-        unitLabel: "750 ml",
-        inStock: true,
-        packBaseQuantity: 750,
-      },
-      {
-        id: "listing:coca-cola-original:2l",
-        label: "2 L",
-        price: 9500,
-        mrp: 10000,
-        displayPrice: "₹95",
-        displayOriginalPrice: "₹100",
-        displayDiscount: "5% OFF",
-        unitLabel: "2 L",
-        inStock: false,
-        packBaseQuantity: 2000,
-      },
-      {
-        id: "listing:coca-cola-original:250ml",
-        label: "250 ml",
-        price: 2000,
-        mrp: 2000,
-        displayPrice: "₹20",
-        unitLabel: "250 ml",
-        inStock: true,
-        packBaseQuantity: 250,
-      },
-    ],
-  },
-  {
-    id: "product:festival-sweets",
-    name: "Assorted Festival Sweets",
-    images: [],
-    categoryId: "snacks-drinks",
-    subcategoryId: "sweet-corner",
-    etaMins: 0,
-    variants: [
-      {
-        id: "listing:festival-sweets:family-box",
-        label: "Family box",
-        price: 14900,
-        mrp: 14900,
-        displayPrice: "₹149",
-        unitLabel: "Family box",
-        inStock: true,
-      },
-      {
-        id: "listing:festival-sweets:value-box",
-        label: "Value box",
-        price: 9900,
-        mrp: 9900,
-        displayPrice: "₹99",
-        unitLabel: "Value box",
-        inStock: true,
-      },
-    ],
-  },
-  {
-    id: "product:orange-sorbet",
-    name: "Orange Sorbet",
-    images: [],
-    categoryId: "ice-creams-frozen-desserts",
-    etaMins: 0,
-    variants: [
-      {
-        id: "listing:orange-sorbet:b",
-        label: "500 ml",
-        price: 18000,
-        mrp: 18000,
-        displayPrice: "₹180",
-        unitLabel: "500 ml",
-        inStock: false,
-        packBaseQuantity: 500,
-      },
-      {
-        id: "listing:orange-sorbet:a",
-        label: "100 ml",
-        price: 6000,
-        mrp: 6000,
-        displayPrice: "₹60",
-        unitLabel: "100 ml",
-        inStock: false,
-        packBaseQuantity: 100,
-      },
-    ],
-  },
-];
-
-const SECONDARY_CATALOG: readonly CatalogProductRecord[] = [
-  {
-    id: "product:coca-cola-original",
-    name: "Coca-Cola Original Taste",
-    brand: "Coca-Cola",
-    images: [],
-    categoryId: "snacks-drinks",
-    subcategoryId: "cold-drinks-juices",
-    etaMins: 0,
-    variants: [
-      {
-        id: "listing:secondary:coca-cola-original:250ml",
-        label: "250 ml",
-        price: 2300,
-        mrp: 2500,
-        displayPrice: "₹23",
-        displayOriginalPrice: "₹25",
-        displayDiscount: "8% OFF",
-        unitLabel: "250 ml",
-        inStock: false,
-        packBaseQuantity: 250,
-      },
-      {
-        id: "listing:secondary:coca-cola-original:750ml",
-        label: "750 ml",
-        price: 4300,
-        mrp: 4500,
-        displayPrice: "₹43",
-        displayOriginalPrice: "₹45",
-        displayDiscount: "4% OFF",
-        unitLabel: "750 ml",
-        inStock: false,
-        packBaseQuantity: 750,
-      },
-    ],
-  },
-];
-
-const LEGACY_T01_SCOPES = [
-  { storeId: "store:pilot", outletId: "outlet:pilot", products: PILOT_CATALOG },
-  { storeId: "store:secondary", outletId: "outlet:secondary", products: SECONDARY_CATALOG },
-] as const;
 
 function compareStableId(left: CatalogVariantRecord, right: CatalogVariantRecord): number {
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
@@ -296,10 +161,7 @@ function exactHeader(value: string | string[] | undefined): string | null {
   return !trimmed || trimmed.includes(",") ? null : trimmed;
 }
 
-async function resolveCatalogScope(
-  headers: IncomingHttpHeaders,
-  catalogState: CatalogState,
-): Promise<CatalogScopeResolution> {
+function resolveCatalogScopeIds(headers: IncomingHttpHeaders): CatalogScopeIdsResolution {
   const storeId = exactHeader(headers["x-zapna-store-id"]);
   const outletId = exactHeader(headers["x-zapna-outlet-id"]);
   if (!storeId || !outletId) {
@@ -310,9 +172,18 @@ async function resolveCatalogScope(
       detail: "X-Zapna-Store-ID and X-Zapna-Outlet-ID are required exactly once",
     };
   }
+  return { ok: true, storeId, outletId };
+}
+
+async function resolveCatalogScope(
+  headers: IncomingHttpHeaders,
+  catalogState: CatalogState,
+): Promise<CatalogScopeResolution> {
+  const scope = resolveCatalogScopeIds(headers);
+  if (!scope.ok) return scope;
 
   try {
-    const persisted = await catalogState.readScope(storeId, outletId);
+    const persisted = await catalogState.readScope(scope.storeId, scope.outletId);
     if (persisted) return { ok: true, products: persisted.products };
   } catch {
     return {
@@ -322,11 +193,6 @@ async function resolveCatalogScope(
       detail: "Catalog persistence is unavailable for this store and outlet scope",
     };
   }
-
-  const legacy = LEGACY_T01_SCOPES.find(
-    (candidate) => candidate.storeId === storeId && candidate.outletId === outletId,
-  );
-  if (legacy) return { ok: true, products: legacy.products };
 
   return {
     ok: false,
@@ -355,17 +221,33 @@ function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined 
   return typeof value === "string" ? value : null;
 }
 
+function readOptionalStringListFilter(value: CatalogQueryValue): readonly string[] | undefined | null {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : [value];
+  if (values.length > 100) return null;
+  const normalized = values.map((entry) => entry.trim());
+  if (normalized.some((entry) => entry.length === 0)) return null;
+  return [...new Set(normalized)];
+}
+
 function filterProducts(products: readonly CatalogProductRecord[], query: CatalogFilterQuery): readonly CatalogProductRecord[] {
   const category = query.category_id?.trim();
   const search = query.search?.trim().toLowerCase();
   const brand = query.brand?.trim().toLowerCase();
+  const excludedProductIds = new Set(query.excludedProductIds ?? []);
   return products.filter((product) => {
+    if (excludedProductIds.has(product.id)) return false;
     if (query.bestseller === true) return false;
     if (category && product.categoryId !== category && product.subcategoryId !== category) return false;
     if (brand && product.brand?.toLowerCase() !== brand) return false;
     if (query.maxPrice !== undefined) {
       const defaultVariant = [...product.variants].sort(compareDefaultFirst)[0];
       if (!defaultVariant || defaultVariant.price > query.maxPrice) return false;
+    }
+    if (query.priceDrop !== undefined) {
+      const defaultVariant = [...product.variants].sort(compareDefaultFirst)[0];
+      const hasPriceDrop = defaultVariant !== undefined && defaultVariant.price < defaultVariant.mrp;
+      if (hasPriceDrop !== query.priceDrop) return false;
     }
     if (query.inStock !== undefined && product.variants.some((variant) => variant.inStock) !== query.inStock) {
       return false;
@@ -499,6 +381,10 @@ function buildFacetOptions(products: readonly CustomerCatalogProduct[]) {
       value,
       label: `Up to ${priceLabels.get(value) ?? ""}`,
     })),
+    priceDropCount: products.filter((product) => {
+      const variant = product.variants[0];
+      return variant !== undefined && variant.price < variant.mrp;
+    }).length,
   };
 }
 
@@ -570,11 +456,13 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
       const maxPrice = parseOptionalMoneyFilter(request.query.max_price);
       const inStock = parseOptionalBooleanFilter(request.query.in_stock);
       const bestseller = parseOptionalBooleanFilter(request.query.bestseller);
-      if (categoryId === null || search === null || sort === null || brand === null || maxPrice === null || inStock === null || bestseller === null) {
+      const priceDrop = parseOptionalBooleanFilter(request.query.price_drop);
+      const excludedProductIds = readOptionalStringListFilter(request.query.exclude_product_id);
+      if (categoryId === null || search === null || sort === null || brand === null || maxPrice === null || inStock === null || bestseller === null || priceDrop === null || excludedProductIds === null) {
         return reply.code(400).send({
           error: {
             code: "invalid_catalog_query",
-            detail: "catalog filters must each be supplied at most once",
+            detail: "catalog filters are invalid or exceed their supported cardinality",
           },
         });
       }
@@ -592,6 +480,8 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
         ...(maxPrice === undefined ? {} : { maxPrice }),
         ...(inStock === undefined ? {} : { inStock }),
         ...(bestseller === undefined ? {} : { bestseller }),
+        ...(priceDrop === undefined ? {} : { priceDrop }),
+        ...(excludedProductIds === undefined ? {} : { excludedProductIds }),
       }).map(toCustomerProduct), sort, search);
       const pageProducts = products.slice(offset, offset + limit);
       const nextOffset = offset + pageProducts.length;
@@ -614,15 +504,31 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
   app.get<{ Params: CatalogProductParams }>(
     "/v1/catalog/products/:product_id",
     async (request, reply) => {
-      const scope = await resolveCatalogScope(request.headers, catalogState);
+      const scope = resolveCatalogScopeIds(request.headers);
       if (!scope.ok) {
         return reply.code(scope.status).send({ error: { code: scope.code, detail: scope.detail } });
       }
 
-      const product = scope.products
-        .map(toCustomerProduct)
-        .find((candidate) => candidate.id === request.params.product_id);
-      if (!product) {
+      let lookup;
+      try {
+        lookup = await catalogState.readProduct(scope.storeId, scope.outletId, request.params.product_id);
+      } catch {
+        return reply.code(503).send({
+          error: {
+            code: "catalog_persistence_unavailable",
+            detail: "Catalog persistence is unavailable for this store and outlet scope",
+          },
+        });
+      }
+      if (!lookup.scopeExists) {
+        return reply.code(404).send({
+          error: {
+            code: "catalog_scope_not_found",
+            detail: "No catalog is available for this store and outlet scope",
+          },
+        });
+      }
+      if (!lookup.product) {
         return reply.code(404).send({
           error: {
             code: "catalog_product_not_found",
@@ -630,7 +536,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
           },
         });
       }
-      return { data: { product } };
+      return { data: { product: toCustomerProduct(lookup.product) } };
     },
   );
 }

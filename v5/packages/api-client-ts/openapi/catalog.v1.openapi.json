@@ -1,0 +1,140 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Zapna v5 customer catalog", "version": "1.0.0" },
+  "paths": {
+    "/v1/catalog/products": {
+      "get": {
+        "operationId": "listV5CatalogProducts",
+        "parameters": [
+          { "$ref": "#/components/parameters/StoreId" },
+          { "$ref": "#/components/parameters/OutletId" },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } },
+          { "name": "category_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["relevance", "price_asc", "price_desc", "discount"] } },
+          { "name": "brand", "in": "query", "schema": { "type": "string" } },
+          { "name": "max_price", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "bestseller", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "in_stock", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "price_drop", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "exclude_product_id", "in": "query", "schema": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1 } } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer Product families in the requested store scope",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogProductPageEnvelope" } } }
+          },
+          "default": {
+            "description": "Catalog request failed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogProblemEnvelope" } } }
+          }
+        }
+      }
+    },
+    "/v1/catalog/products/{product_id}": {
+      "get": {
+        "operationId": "getV5CatalogProduct",
+        "parameters": [
+          { "$ref": "#/components/parameters/StoreId" },
+          { "$ref": "#/components/parameters/OutletId" },
+          { "name": "product_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "One customer Product family with its exact Variants",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogProductDetailEnvelope" } } }
+          },
+          "default": {
+            "description": "Catalog request failed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogProblemEnvelope" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "StoreId": { "name": "X-Zapna-Store-ID", "in": "header", "required": true, "schema": { "type": "string" } },
+      "OutletId": { "name": "X-Zapna-Outlet-ID", "in": "header", "required": true, "schema": { "type": "string" } }
+    },
+    "schemas": {
+      "CatalogVariant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "price", "mrp", "displayPrice", "unitLabel", "inStock"],
+        "properties": {
+          "id": { "type": "string" }, "label": { "type": "string" }, "price": { "type": "integer" }, "mrp": { "type": "integer" },
+          "displayPrice": { "type": "string" }, "displayOriginalPrice": { "type": "string" }, "displayDiscount": { "type": "string" },
+          "unitLabel": { "type": "string" }, "inStock": { "type": "boolean" }
+        }
+      },
+      "CatalogProduct": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "images", "categoryId", "etaMins", "soldOut", "variants"],
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" }, "images": { "type": "array", "items": { "type": "string" } },
+          "categoryId": { "type": "string" }, "subcategoryId": { "type": "string" }, "etaMins": { "type": "integer" },
+          "brand": { "type": "string" }, "isVeg": { "type": "boolean" }, "tagline": { "type": "string" }, "soldOut": { "type": "boolean" },
+          "variants": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogVariant" } }
+        }
+      },
+      "CatalogBrowseOption": {
+        "type": "object", "additionalProperties": false, "required": ["value", "label", "count"],
+        "properties": { "value": { "type": ["string", "null"] }, "label": { "type": "string" }, "count": { "type": "integer" } }
+      },
+      "CatalogBrandFacetOption": {
+        "type": "object", "additionalProperties": false, "required": ["value", "label", "count"],
+        "properties": { "value": { "type": "string" }, "label": { "type": "string" }, "count": { "type": "integer" } }
+      },
+      "CatalogPriceCapOption": {
+        "type": "object", "additionalProperties": false, "required": ["value", "label"],
+        "properties": { "value": { "type": "integer" }, "label": { "type": "string" } }
+      },
+      "CatalogPage": {
+        "type": "object", "additionalProperties": false, "required": ["has_more", "next_cursor"],
+        "properties": { "has_more": { "type": "boolean" }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CatalogProductPage": {
+        "type": "object", "additionalProperties": false, "required": ["products", "total", "browse", "facets", "page"],
+        "properties": {
+          "products": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogProduct" } },
+          "total": { "type": "integer" },
+          "browse": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogBrowseOption" } },
+          "facets": {
+            "type": "object", "additionalProperties": false, "required": ["brands", "priceCaps", "priceDropCount"],
+            "properties": {
+              "brands": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogBrandFacetOption" } },
+              "priceCaps": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogPriceCapOption" } },
+              "priceDropCount": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "page": { "$ref": "#/components/schemas/CatalogPage" }
+        }
+      },
+      "CatalogProductPageEnvelope": {
+        "type": "object", "additionalProperties": false, "required": ["data"],
+        "properties": { "data": { "$ref": "#/components/schemas/CatalogProductPage" } }
+      },
+      "CatalogProductDetailEnvelope": {
+        "type": "object", "additionalProperties": false, "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object", "additionalProperties": false, "required": ["product"],
+            "properties": { "product": { "$ref": "#/components/schemas/CatalogProduct" } }
+          }
+        }
+      },
+      "CatalogProblemEnvelope": {
+        "type": "object", "additionalProperties": false, "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object", "additionalProperties": false, "required": ["code", "detail"],
+            "properties": { "code": { "type": "string" }, "detail": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

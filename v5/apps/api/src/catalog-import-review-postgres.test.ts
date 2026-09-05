@@ -20,12 +20,21 @@ test("Postgres rollback survives restart while a canonical variant created by th
   const gtinSeed = Date.now() % 1_000_000_000;
   const baselineGtin = testGtin13(`890${String(gtinSeed).padStart(9, "0")}`);
   const badImportGtin = testGtin13(`890${String((gtinSeed + 1) % 1_000_000_000).padStart(9, "0")}`);
-  const snapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>([
-    [snapshotKey(firstScope, "parse-baseline"), { version: 1, rows: [["BASE", baselineGtin, "Baseline Cola 750ml", "50", "40", "8", "Base"]] }],
+  const snapshots = new Map<string, Readonly<{ version: number; rows: readonly (readonly string[])[]; createdAt?: string }>>([
+    [snapshotKey(firstScope, "parse-baseline"), {
+      version: 1,
+      createdAt: "2026-08-30T00:01:00.000Z",
+      rows: [["BASE", baselineGtin, "Baseline Cola 750ml", "50", "40", "8", "Base"]],
+    }],
     [snapshotKey(firstScope, "parse-bad"), { version: 2, rows: [
       ["BASE", baselineGtin, "Baseline Cola 750ml", "50", "4", "0", "Base"],
       ["NEW", badImportGtin, "New Verified Drink 1L", "80", "75", "3", "New"],
-    ] }],
+    ], createdAt: "2026-08-30T00:02:00.000Z" }],
+    [snapshotKey(firstScope, "parse-after-rollback"), {
+      version: 3,
+      createdAt: "2026-08-30T00:01:30.000Z",
+      rows: [["BASE", baselineGtin, "Baseline Cola 750ml", "50", "39", "7", "Base"]],
+    }],
     [snapshotKey(secondScope, "parse-reuse"), { version: 1, rows: [["OTHER", badImportGtin, "New Verified Drink 1L", "80", "74", "5", "New"]] }],
   ]);
   const backend = stagedBackend(snapshots);
@@ -87,6 +96,17 @@ test("Postgres rollback survives restart while a canonical variant created by th
     assert.equal(rollback.statusCode, 200, rollback.body);
     assert.equal(rollback.json().state, "rolled_back");
     assert.deepEqual(await browse(secondApp, firstScope), baselineCatalog);
+
+    const recurringAfterRollback = await applyReviewedPublication(secondApp, firstOperator, {
+      mappingProfileId: firstProfile,
+      parseRunId: "parse-after-rollback",
+      parseRunVersion: 3,
+    });
+    assert.equal(recurringAfterRollback.statusCode, 201, recurringAfterRollback.body);
+    const afterRollbackCatalog = await browse(secondApp, firstScope);
+    const baselineVariant = afterRollbackCatalog.data.products[0]?.variants[0];
+    assert.equal(baselineVariant?.price, 3900);
+    assert.equal(baselineVariant?.inStock, true);
 
     const secondProfile = await createConfirmedProfile(secondApp, secondOperator);
     const reused = await applyReviewedPublication(secondApp, secondOperator, {
@@ -167,7 +187,11 @@ function snapshotKey(scope: Readonly<{ storeId: string; outletId: string }>, par
   return `${scope.storeId}/${scope.outletId}/${parseRunId}`;
 }
 
-function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number; rows: readonly (readonly string[])[] }>>): SourceSkuPreviewBackend {
+function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{
+  version: number;
+  rows: readonly (readonly string[])[];
+  createdAt?: string;
+}>>): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
       const snapshot = snapshots.get(`${storeId}/${outletId}/${parseRunId}`);
@@ -179,7 +203,7 @@ function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{ version: number
           version: snapshot.version,
           state: "staged",
           stagedRowCount: snapshot.rows.length,
-          createdAt: new Date(Date.UTC(2026, 7, 30, 0, snapshot.version, 0)).toISOString(),
+          createdAt: snapshot.createdAt ?? new Date(Date.UTC(2026, 7, 30, 0, snapshot.version, 0)).toISOString(),
         },
       };
     },

@@ -11,6 +11,7 @@
                     "./native-secure-auth-storage":  "./src/native-secure-auth-storage.ts"
                 },
     "scripts":  {
+                    "generate:catalog":  "openapi-typescript openapi/catalog.v1.openapi.json -o src/generated/catalog.ts",
                     "lint":  "node --experimental-strip-types ../../scripts/repo/api-gate.ts lint",
                     "typecheck":  "tsc -p tsconfig.json --noEmit",
                     "test":  "node scripts/check-generated-drift.mjs \u0026\u0026 cd ../.. \u0026\u0026 node --experimental-strip-types --test packages/api-client-ts/src/*.test.mjs packages/api-client-ts/src/*.test.ts",

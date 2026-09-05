@@ -211,6 +211,10 @@ export type CatalogScopeRecord = Readonly<{
   sourceSnapshot?: Readonly<{ parseRunId: string; createdAt: string }>;
 }>;
 
+export type CatalogProductLookupResult =
+  | Readonly<{ scopeExists: false; product: null }>
+  | Readonly<{ scopeExists: true; product: CatalogProductRecord | null }>;
+
 export type CatalogMappingProfileRecord = Readonly<{
   mappingProfileId: string;
   storeId: string;
@@ -234,6 +238,7 @@ export class CatalogImportReplayConflictError extends Error {
 
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
+  readProduct(storeId: string, outletId: string, productId: string): Promise<CatalogProductLookupResult>;
   readMappingProfile(mappingProfileId: string): Promise<CatalogMappingProfileRecord | null>;
   saveMappingProfile(record: CatalogMappingProfileRecord): Promise<void>;
   readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
@@ -435,6 +440,15 @@ export function createCatalogState(): CatalogState {
       const record = scopes.get(scopeKey(storeId, outletId));
       return record ? cloneRecord(record) : null;
     },
+    async readProduct(storeId, outletId, productId) {
+      const record = scopes.get(scopeKey(storeId, outletId));
+      if (!record) return { scopeExists: false, product: null };
+      const product = record.products.find((candidate) => candidate.id === productId);
+      return {
+        scopeExists: true,
+        product: product ? structuredClone(product) : null,
+      };
+    },
     async readMappingProfile(mappingProfileId) {
       const record = mappingProfiles.get(mappingProfileId);
       return record ? structuredClone(record) : null;
@@ -589,6 +603,7 @@ export function createCatalogState(): CatalogState {
 }
 
 type SqlClient = ReturnType<typeof postgres>;
+type SqlQueryClient = SqlClient | postgres.TransactionSql;
 
 type PublicationRow = Readonly<{
   publication_key: string;
@@ -605,6 +620,12 @@ type ProductRow = Readonly<{
 type ListingRow = Readonly<{
   product_id: string;
   listing_json: CatalogVariantRecord;
+}>;
+
+type ProductLookupRow = Readonly<{
+  product_id: string | null;
+  presentation_json: Omit<CatalogProductRecord, "variants"> | null;
+  listing_json: CatalogVariantRecord | null;
 }>;
 
 type CanonicalVariantRow = Readonly<{
@@ -762,6 +783,10 @@ export function createPostgresCatalogState(
         )
       `;
       await tx`
+        CREATE INDEX IF NOT EXISTS zapna_v5_store_listings_product_lookup
+        ON zapna_v5_store_listings (store_id, outlet_id, product_id, sort_index, listing_id)
+      `;
+      await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_operator_product_images (
           store_id text NOT NULL,
           outlet_id text NOT NULL,
@@ -812,7 +837,7 @@ export function createPostgresCatalogState(
   };
 
   const readScopeWith = async (
-    db: SqlClient,
+    db: SqlQueryClient,
     storeId: string,
     outletId: string,
   ): Promise<CatalogScopeRecord | null> => {
@@ -861,7 +886,41 @@ export function createPostgresCatalogState(
   return {
     async readScope(storeId, outletId) {
       const db = await ensureSchema();
-      return readScopeWith(db, storeId, outletId);
+      return db.begin("read only isolation level repeatable read", (tx) =>
+        readScopeWith(tx, storeId, outletId));
+    },
+    async readProduct(storeId, outletId, productId) {
+      const db = await ensureSchema();
+      const rows = await db<ProductLookupRow[]>`
+        SELECT
+          product.product_id,
+          product.presentation_json,
+          listing.listing_json
+        FROM zapna_v5_catalog_publications AS publication
+        LEFT JOIN zapna_v5_catalog_products AS product
+          ON product.store_id = publication.store_id
+          AND product.outlet_id = publication.outlet_id
+          AND product.product_id = ${productId}
+        LEFT JOIN zapna_v5_store_listings AS listing
+          ON listing.store_id = publication.store_id
+          AND listing.outlet_id = publication.outlet_id
+          AND listing.product_id = product.product_id
+        WHERE publication.store_id = ${storeId}
+          AND publication.outlet_id = ${outletId}
+        ORDER BY listing.sort_index ASC, listing.listing_id ASC
+      `;
+      const first = rows[0];
+      if (!first) return { scopeExists: false, product: null };
+      if (!first.product_id || !first.presentation_json) {
+        return { scopeExists: true, product: null };
+      }
+      return {
+        scopeExists: true,
+        product: {
+          ...first.presentation_json,
+          variants: rows.flatMap((row) => row.listing_json ? [row.listing_json] : []),
+        },
+      };
     },
     async readMappingProfile(mappingProfileId) {
       const db = await ensureSchema();
@@ -1529,7 +1588,9 @@ export function createPostgresCatalogState(
           await tx`
             UPDATE zapna_v5_catalog_publications
             SET publication_key = ${before.publicationKey},
-                result_json = ${tx.json(before.result)}
+                result_json = ${tx.json(before.result)},
+                source_parse_run_id = ${before.sourceSnapshot?.parseRunId ?? null},
+                source_snapshot_created_at = ${before.sourceSnapshot?.createdAt ?? null}
             WHERE store_id = ${storeId} AND outlet_id = ${outletId}
           `;
           for (const [productIndex, product] of before.products.entries()) {

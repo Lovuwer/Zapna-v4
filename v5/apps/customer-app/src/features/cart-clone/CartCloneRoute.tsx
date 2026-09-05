@@ -32,12 +32,11 @@ import { DeliverySlotSheet } from '../../components/cart/DeliverySlotSheet';
 
 import {
   getAllProducts,
+  getPriceDropProducts,
   getProductsByIds,
-  hasPriceDrop,
   selectCategoryProducts,
-  sortProducts,
 } from '../../api/catalog';
-import type { Product, Variant } from '../../api/types';
+import type { Product } from '../../api/types';
 import { useServiceabilityVerdict } from '../../hooks/useServiceabilityVerdict';
 import { deliveryPromiseLabel } from '../../lib/deliverySlots';
 import type { SheetHandle } from '../../lib/sheet';
@@ -78,14 +77,6 @@ const PAYMENT_ROUTE = '/payment' as Href;
 const RECOMMENDATION_CATEGORY = 'fresh-vegetables';
 /** The wider of the two captured rails. A shorter rail hides its spare cards. */
 const RECOMMENDATION_SLOTS = 8;
-const RECOMMENDATION_CATALOG = new Map<
-  string,
-  {
-    rootId: string;
-    price: number;
-    mrp: number;
-  }
->();
 /** The splice anchor. `generated-contract.test.ts` pins one occurrence in every document. */
 const DOCUMENT_HEAD = '<head>';
 /**
@@ -224,10 +215,6 @@ const CLONE_DOCUMENT_READY_SCRIPT = `<script>
 const CART_CLONE_SESSION_STATE = {
   bagOptOut: false,
 };
-
-function recommendationVariantId(productId: string): string {
-  return `${productId}:default`;
-}
 
 /**
  * What stands in for the clone while its document parses — a wait the owner measured at 4-7 s of
@@ -466,7 +453,7 @@ export function CartCloneRoute() {
    * search grid read, fetched once and never refetched (the fixture transport is stable for the
    * session). One read serves both rails: the selections below are pure.
    */
-  const { data: allProducts } = useQuery({
+  const { data: allProducts, isError: allProductsFailed } = useQuery({
     queryKey: ['cart-clone', 'recommendation-catalog'],
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: getAllProducts,
@@ -475,46 +462,61 @@ export function CartCloneRoute() {
     () => new Set(lines.map((line) => line.productId)),
     [lines]
   );
+  const priceDropExclusions = useMemo(
+    () => [...cartProductIds].sort(),
+    [cartProductIds]
+  );
+  const { data: priceDropProducts, isError: priceDropProductsFailed } = useQuery({
+    queryKey: ['cart-clone', 'price-drop-recommendations', priceDropExclusions],
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => getPriceDropProducts(RECOMMENDATION_SLOTS, priceDropExclusions),
+  });
   /**
    * Which products each widget shows, decided by rules the app already has rather than by new
    * ones invented for a WebView:
    *
    * - `Did you forget?` is the dormant native rail's own rule (`components/cart/DidYouForget.tsx`)
    *   — the first category's products, minus whatever is already in the cart.
-   * - `Steal Deals` is `hasPriceDrop` ranked by `sortProducts(…, 'discount')`, the same predicate
-   *   and the same sort the product listing offers under `Discount`.
+   * - `Steal Deals` is returned already filtered and discount-ranked by the catalog server, so the
+   *   customer device never becomes a second authority for money-derived membership or ordering.
    *
    * Undecided until the catalogue answers: `undefined`, not two empty rails, so the widgets are
    * not blanked for the moment before the first read lands.
    */
-  const recommendationTiles = useMemo(
-    () =>
-      allProducts === undefined
-        ? undefined
-        : {
-            forget: cartCloneRecommendationTiles(
-              selectCategoryProducts(allProducts, RECOMMENDATION_CATEGORY),
-              cartProductIds,
-              RECOMMENDATION_SLOTS
-            ),
-            deals: cartCloneRecommendationTiles(
-              sortProducts(allProducts.filter(hasPriceDrop), 'discount'),
-              cartProductIds,
-              RECOMMENDATION_SLOTS
-            ),
-          },
-    [allProducts, cartProductIds]
-  );
+  const recommendationTiles = useMemo(() => {
+    const allProductsPending = allProducts === undefined && !allProductsFailed;
+    const priceDropsPending =
+      priceDropProducts === undefined && !priceDropProductsFailed;
+    if (allProductsPending || priceDropsPending) return undefined;
+    return {
+      forget: cartCloneRecommendationTiles(
+        selectCategoryProducts(allProducts ?? [], RECOMMENDATION_CATEGORY),
+        cartProductIds,
+        RECOMMENDATION_SLOTS
+      ),
+      deals: cartCloneRecommendationTiles(
+        priceDropProducts ?? [],
+        cartProductIds,
+        RECOMMENDATION_SLOTS
+      ),
+    };
+  }, [
+    allProducts,
+    allProductsFailed,
+    cartProductIds,
+    priceDropProducts,
+    priceDropProductsFailed,
+  ]);
   /** The catalogue product a hydrated tile stands for, by the id its ADD posts back. */
   const productsByTileId = useMemo(
     () =>
       new Map<string, Product>(
-        (allProducts ?? []).map((product) => [
+        [...(allProducts ?? []), ...(priceDropProducts ?? [])].map((product) => [
           `${CART_CLONE_PRODUCT_PREFIX}${product.id}`,
           product,
         ])
       ),
-    [allProducts]
+    [allProducts, priceDropProducts]
   );
   const linesByCloneId = useMemo(
     () =>
@@ -543,11 +545,7 @@ export function CartCloneRoute() {
       footerOriginalTotal,
       bill,
       deliveryPromise,
-      recommendations: cartCloneHydrationLines(
-        lines,
-        variantsById,
-        RECOMMENDATION_CATALOG
-      ),
+      recommendations: cartCloneHydrationLines(lines, variantsById),
       ...(recommendationTiles === undefined ? {} : { recommendationTiles }),
     }),
     [
@@ -702,52 +700,11 @@ export function CartCloneRoute() {
         // than a product synthesised from the tile's own descriptor below.
         const tileProduct = productsByTileId.get(message.item.id);
         const tileVariant = tileProduct?.variants[0];
-        if (tileProduct && tileVariant) {
-          if (message.action === 'add') add(tileProduct, tileVariant);
-          else if (message.action === 'increment') {
-            increment(tileProduct.id, tileVariant.id);
-          } else decrement(tileProduct.id, tileVariant.id);
-          return;
-        }
-        RECOMMENDATION_CATALOG.set(message.item.id, {
-          rootId: message.item.rootId,
-          price: message.item.price,
-          mrp: message.item.mrp,
-        });
-        const variantId = recommendationVariantId(message.item.id);
-        if (message.action === 'add') {
-          const variant: Variant = {
-            id: variantId,
-            label: message.item.label,
-            price: message.item.price,
-            mrp: message.item.mrp,
-            displayPrice: `₹${message.item.price}`,
-            ...(message.item.mrp > message.item.price
-              ? {
-                  displayOriginalPrice: `₹${message.item.mrp}`,
-                }
-              : {}),
-            unitLabel: message.item.label,
-            inStock: true,
-          };
-          const product: Product = {
-            id: message.item.id,
-            name: message.item.name,
-            images: [],
-            categoryId: 'cart-recommendations',
-            subcategoryId: 'cart-recommendations',
-            etaMins: 25,
-            isVeg: true,
-            variants: [variant],
-          };
-          add(product, variant);
-          return;
-        }
-        if (message.action === 'increment') {
-          increment(message.item.id, variantId);
-          return;
-        }
-        decrement(message.item.id, variantId);
+        if (!tileProduct || !tileVariant) return;
+        if (message.action === 'add') add(tileProduct, tileVariant);
+        else if (message.action === 'increment') {
+          increment(tileProduct.id, tileVariant.id);
+        } else decrement(tileProduct.id, tileVariant.id);
         return;
       }
 
@@ -759,7 +716,6 @@ export function CartCloneRoute() {
           // `clear()` empties the desired list, which is what derives the empty surface.
           case 'empty':
             clear();
-            RECOMMENDATION_CATALOG.clear();
             CART_CLONE_SESSION_STATE.bagOptOut = false;
             setBagOptOut(false);
             setWebBackAvailable(false);

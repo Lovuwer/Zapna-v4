@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   buildApp,
@@ -24,13 +25,303 @@ const DEFAULT_ROWS = [
 ] as const;
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 
-test("golden 34: ready Source SKUs publish with safe missing imagery while invalid rows stay unpublished", async () => {
-  const provider = stubGemini();
+test("golden 40: sanitized real pilot export completes the first import into native customer Product families", async () => {
+  const supportUrl = new URL("./golden40-fixture.test-support.mjs", import.meta.url);
+  const { detectGolden40Table, detectedGolden40SnapshotsBackend } = await import(supportUrl.href);
+  const fixtureUrl = new URL("../../../fixtures/catalog/40-real-pilot-export.xlsx", import.meta.url);
+  const [table, metadataText] = await Promise.all([
+    detectGolden40Table(fixtureUrl),
+    readFile(new URL("../../../fixtures/catalog/40-real-pilot-export.meta.json", import.meta.url), "utf8"),
+  ]);
+  const metadata = JSON.parse(metadataText) as {
+    schema_version: string;
+    source_binding: {
+      sha256: string;
+      size_bytes: number;
+      source_type: string;
+      sheet_count: number;
+      detected_header_row_number: number;
+      data_row_count: number;
+      headers: string[];
+    };
+    sanitization: { fixture: string; sha256: string; size_bytes: number; sheet_name: string; row_count: number };
+  };
+  const pilotHeaders = table.headers;
+  const pilotRows = table.rows;
+  assert.equal(metadata.schema_version, "v5.phase1.real-pilot-export.v1");
+  assert.equal(metadata.source_binding.sha256, "sha256:d252fd612083376cec15a455a6af1875200f47703698f741591e2e9aa4df62e0");
+  assert.equal(metadata.source_binding.size_bytes, 407434);
+  assert.equal(metadata.source_binding.source_type, "xlsx");
+  assert.equal(metadata.source_binding.sheet_count, 1);
+  assert.equal(metadata.source_binding.detected_header_row_number, 1);
+  assert.equal(metadata.source_binding.data_row_count, 6144);
+  assert.equal(metadata.sanitization.fixture, "40-real-pilot-export.xlsx");
+  assert.equal(metadata.sanitization.sha256, "sha256:d03b698a4c2f31a9b7d25630596cd82cfabc8b3d205dfd3921c5f27cddf6d788");
+  assert.equal(metadata.sanitization.size_bytes, 224257);
+  assert.equal(metadata.sanitization.sheet_name, "FRESH637");
+  assert.equal(table.sourceType, "xlsx");
+  assert.equal(table.sheetName, metadata.sanitization.sheet_name);
+  assert.equal(table.headerRowNumber, 1);
+  assert.deepEqual(pilotHeaders, metadata.source_binding.headers);
+  assert.equal(pilotRows.length, 6144);
+  assert.equal(pilotRows.length, metadata.sanitization.row_count);
+
+  const parseRunId = "parse-run-real-pilot-40";
+  const parseRunVersion = 40;
+  const recurringParseRunId = "parse-run-real-pilot-40-recurring";
+  const recurringParseRunVersion = 41;
+  const recurringPilotRows = pilotRows.map((row: readonly string[]) => [...row]);
+  recurringPilotRows[0]![5] = "0";
+  recurringPilotRows[0]![6] = "43.00";
+  recurringPilotRows[0]![7] = "0.00";
+  recurringPilotRows[6]![5] = "2";
+  recurringPilotRows[6]![6] = "140.00";
+  recurringPilotRows[6]![7] = "280.00";
+  const provider = stubPilotGemini(pilotHeaders);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
   const app = buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: stagedBackend(DEFAULT_ROWS),
+    sourceSkuPreviewBackend: detectedGolden40SnapshotsBackend({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      snapshots: new Map([
+      [parseRunId, {
+        table,
+        parseRunVersion,
+        createdAt: "2026-08-31T00:00:00.000Z",
+      }],
+      [recurringParseRunId, {
+        table: { ...table, rows: recurringPilotRows },
+        parseRunVersion: recurringParseRunVersion,
+        createdAt: "2026-08-31T01:00:00.000Z",
+      }],
+      ]),
+    }),
+  });
+
+  try {
+    const proposal = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: table.sheetName,
+        headerRowNumber: 1,
+        headers: pilotHeaders,
+        rows: pilotRows.slice(0, 5),
+      },
+    });
+    assert.equal(proposal.statusCode, 201, proposal.body);
+    assert.equal(proposal.json().sourceProductIdentity.recommendedSourceHeader, "Item Code");
+    assert.equal(
+      proposal.json().mappingRows.find((row: { sourceHeader: string }) => row.sourceHeader === "Rate")?.providerSuggestedField,
+      "selling_price_paise",
+    );
+
+    const profile = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/mapping-profiles`,
+      payload: {
+        proposalId: proposal.json().proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "Item Code",
+        mappings: [
+          { sourceHeader: "Slno", targetField: null },
+          { sourceHeader: "Item Code", targetField: "item_code" },
+          { sourceHeader: "Commodity/Item", targetField: "display_name" },
+          { sourceHeader: "MRP", targetField: "mrp_paise" },
+          { sourceHeader: "Tx%", targetField: null },
+          { sourceHeader: "Quantity", targetField: "stock_quantity" },
+          { sourceHeader: "Rate", targetField: "selling_price_paise" },
+          { sourceHeader: "Stk. Value", targetField: null },
+        ],
+      },
+    });
+    assert.equal(profile.statusCode, 201, profile.body);
+    const mappingProfileId = profile.json().mappingProfileId as string;
+
+    const sourceSkus = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/source-sku-previews`,
+      payload: { mappingProfileId, parseRunId, parseRunVersion, pageSize: 100 },
+    });
+    assert.equal(sourceSkus.statusCode, 200, sourceSkus.body);
+    assert.deepEqual(sourceSkus.json().summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
+    assert.deepEqual(sourceSkus.json().rows[0].sourceFacts, {
+      sourceProductIdentity: "100482",
+      itemCode: "100482",
+      barcode: null,
+      rawName: "Coca-Cola Original 750 ml",
+      mrp: "45",
+      sellingPrice: "42",
+      stock: "17",
+    });
+
+    const enrichmentProposal = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId, parseRunVersion },
+    });
+    assert.equal(enrichmentProposal.statusCode, 201, enrichmentProposal.body);
+    const enrichmentReview = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals/${enrichmentProposal.json().proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(enrichmentReview.statusCode, 201, enrichmentReview.body);
+    assert.equal(enrichmentReview.json().accepted.publishableProducts, 6144);
+
+    const publish = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId,
+      parseRunVersion,
+      enrichmentReviewId: enrichmentReview.json().enrichmentReviewId,
+    });
+    assert.equal(publish.statusCode, 201, publish.body);
+    assert.deepEqual(publish.json().summary, { total: 6144, published: 6144, unpublished: 0 });
+
+    const categories = await app.inject({ method: "GET", url: "/v1/catalog/categories", headers: CUSTOMER_HEADERS });
+    assert.equal(categories.statusCode, 200);
+    assert.ok(categories.json().data.categories.length > 0);
+
+    const browse = await app.inject({ method: "GET", url: "/v1/catalog/products?search=Coca-Cola%20Original&sort=relevance", headers: CUSTOMER_HEADERS });
+    assert.equal(browse.statusCode, 200, browse.body);
+    assert.equal(browse.json().data.total, 1);
+    const products = browse.json().data.products as Array<any>;
+
+    const cola = products.find((product) => product.name === "Coca-Cola Original");
+    assert.ok(cola);
+    assert.equal(cola.subcategoryId, "cold-drinks-juices");
+    assert.equal(cola.soldOut, false);
+    assert.deepEqual(
+      cola.variants.map((variant: any) => [variant.label, variant.price, variant.mrp, variant.inStock]),
+      [
+        ["250 ml", 2000, 2000, true],
+        ["750 ml", 4200, 4500, true],
+        ["2 L", 9500, 10000, false],
+      ],
+    );
+
+    const sorbetResponse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Orange%20Sorbet&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(sorbetResponse.statusCode, 200, sorbetResponse.body);
+    const sorbet = sorbetResponse.json().data.products.find((product: any) => product.name === "Orange Sorbet");
+    assert.ok(sorbet);
+    assert.equal(sorbet.soldOut, true);
+    assert.deepEqual(sorbet.variants.map((variant: any) => variant.label).sort(), ["100 ml", "500 ml"]);
+
+    const search = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Premium%20Tea&sort=relevance&in_stock=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(search.statusCode, 200);
+    assert.deepEqual(search.json().data.products.map((product: any) => product.name), ["Premium Tea"]);
+
+    const priceDrops = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?price_drop=true&sort=discount",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(priceDrops.statusCode, 200);
+    assert.deepEqual(priceDrops.json().data.products.map((product: any) => product.name), ["Premium Tea"]);
+    assert.equal(priceDrops.json().data.facets.priceDropCount, 1);
+
+    const detail = await app.inject({
+      method: "GET",
+      url: `/v1/catalog/products/${encodeURIComponent(cola.id)}`,
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(detail.statusCode, 200);
+    assert.deepEqual(
+      detail.json().data.product.variants.map((variant: any) => variant.id),
+      cola.variants.map((variant: any) => variant.id),
+    );
+    assert.equal(provider.mappingCalls, 1);
+    assert.ok(provider.enrichmentCalls >= 1);
+
+    const enrichmentCallsAfterFirstImport = provider.enrichmentCalls;
+    globalThis.fetch = async () => {
+      throw new Error("Gemini must not be needed for a normal same-shape recurring pilot snapshot");
+    };
+    const recurringPreview = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/source-sku-previews`,
+      payload: {
+        mappingProfileId,
+        parseRunId: recurringParseRunId,
+        parseRunVersion: recurringParseRunVersion,
+        pageSize: 100,
+      },
+    });
+    assert.equal(recurringPreview.statusCode, 200, recurringPreview.body);
+    assert.deepEqual(recurringPreview.json().summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
+
+    const recurring = await publishReviewed(app, {
+      mappingProfileId,
+      parseRunId: recurringParseRunId,
+      parseRunVersion: recurringParseRunVersion,
+    });
+    assert.equal(recurring.statusCode, 201, recurring.body);
+    assert.deepEqual(recurring.json().summary, { total: 6144, published: 6144, unpublished: 0 });
+    assert.equal(provider.mappingCalls, 1);
+    assert.equal(provider.enrichmentCalls, enrichmentCallsAfterFirstImport);
+
+    const recurringBrowse = await app.inject({ method: "GET", url: "/v1/catalog/products?search=Coca-Cola%20Original&sort=relevance", headers: CUSTOMER_HEADERS });
+    assert.equal(recurringBrowse.statusCode, 200, recurringBrowse.body);
+    const recurringCola = recurringBrowse.json().data.products.find((product: any) => product.name === "Coca-Cola Original");
+    assert.ok(recurringCola);
+    assert.deepEqual(
+      recurringCola.variants.find((variant: any) => variant.label === "750 ml"),
+      {
+        ...cola.variants.find((variant: any) => variant.label === "750 ml"),
+        price: 4300,
+        displayPrice: "₹43",
+        displayOriginalPrice: "₹45",
+        displayDiscount: "4% OFF",
+        inStock: false,
+      },
+    );
+    const recurringTea = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?search=Premium%20Tea&sort=relevance",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(recurringTea.statusCode, 200, recurringTea.body);
+    const recurringTeaProduct = recurringTea.json().data.products.find((product: any) => product.name === "Premium Tea");
+    assert.ok(recurringTeaProduct);
+    assert.equal(recurringTeaProduct.variants.find((variant: any) => variant.label === "250 g")?.price, 14000);
+    assert.equal(recurringTeaProduct.variants.find((variant: any) => variant.label === "250 g")?.inStock, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("golden 23 and 34: valid Source SKUs publish while identity, duplicate, money, and stock failures stay unpublished", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const partialRows = [
+    ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
+    ["", "8901234567891", "Pepsi 1L", "80", "72", "0"],
+    ["100483", "8901234567892", "Sprite 750ml", "45", "42", "17.000"],
+    ["100483", "8901234567893", "Sprite 1L", "50", "48", "14"],
+    ["100484", "8901234567894", "Milk 1L", "60", "42.005", "-2"],
+    ["100485", "8901234567895", "Bread 400g", "40", "38", "17.5"],
+    ["100486", "8901234567896", "Curd 500g", "36", "35", "N/A"],
+    ["100487", "8901234567897", "Rice 5kg", "450", "410", "--"],
+    ["100488", "PLU-42", "Store-made Bread", "30", "28", "4"],
+    ["100489", "8901234567898", "Tea 250g", "0", "10", "3"],
+    ["100490", "8901234567899", "Coffee 250g", "-1", "10", "3"],
+  ] as const;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(partialRows),
   });
 
   try {
@@ -40,15 +331,24 @@ test("golden 34: ready Source SKUs publish with safe missing imagery while inval
     assert.equal(publish.statusCode, 201);
     const publication = publish.json();
     assert.deepEqual(publication.summary, {
-      total: 3,
+      total: 11,
       published: 2,
-      unpublished: 1,
+      unpublished: 9,
     });
-    const invalid = publication.rows.find(
+    const missingIdentity = publication.rows.find(
       (row: { sourceRowNumber: number }) => row.sourceRowNumber === 3,
     );
-    assert.equal(invalid.status, "unpublished");
-    assert.match(JSON.stringify(invalid.errors), /product identifier/i);
+    assert.equal(missingIdentity.status, "unpublished");
+    assert.match(JSON.stringify(missingIdentity.errors), /product identifier/i);
+    const duplicateRows = publication.rows.filter((row: { sourceRowNumber: number }) => row.sourceRowNumber === 4 || row.sourceRowNumber === 5);
+    assert.equal(duplicateRows.length, 2);
+    assert.ok(duplicateRows.every((row: { status: string; errors: unknown[] }) => row.status === "unpublished" && /duplicate/i.test(JSON.stringify(row.errors))));
+    const invalidMoney = publication.rows.find((row: { sourceRowNumber: number }) => row.sourceRowNumber === 6);
+    assert.equal(invalidMoney.status, "unpublished");
+    assert.match(JSON.stringify(invalidMoney.errors), /selling price|stock/i);
+    const invalidStock = publication.rows.find((row: { sourceRowNumber: number }) => row.sourceRowNumber === 8);
+    assert.equal(invalidStock.status, "unpublished");
+    assert.match(JSON.stringify(invalidStock.errors), /stock/i);
 
     const browse = await app.inject({
       method: "GET",
@@ -77,9 +377,9 @@ test("golden 34: ready Source SKUs publish with safe missing imagery while inval
     assert.ok(bread);
     assert.equal(bread.categoryId, "grocery-kitchen");
     assert.equal(bread.subcategoryId, undefined);
-    assert.equal(bread.soldOut, true);
+    assert.equal(bread.soldOut, false);
     assert.equal(bread.variants[0].price, 2800);
-    assert.equal(bread.variants[0].inStock, false);
+    assert.equal(bread.variants[0].inStock, true);
 
     assert.doesNotMatch(JSON.stringify(products), /100482|100488|PLU-42/);
     assert.doesNotMatch(JSON.stringify(products), /Broken Cola/);
@@ -280,6 +580,50 @@ test("golden case 44: customer catalog preserves the imported search/sort/filter
       relevance.json().data.products.map((product: { name: string }) => product.name),
       ["Premium Tea", "Store-made Bread"],
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("Gate X keeps price-drop filtering and facet counts server-authored", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const rows = [
+    ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"],
+    ["100488", "PLU-42", "Store-made Bread", "30", "30", "5", "Premium Bakery"],
+  ] as const;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const publish = await publishReviewed(app, publicationPayload(mappingProfileId));
+    assert.equal(publish.statusCode, 201);
+
+    const browse = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(browse.statusCode, 200);
+    assert.equal(browse.json().data.facets.priceDropCount, 1);
+
+    const priceDrops = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?price_drop=true",
+      headers: CUSTOMER_HEADERS,
+    });
+    assert.equal(priceDrops.statusCode, 200);
+    assert.deepEqual(
+      priceDrops.json().data.products.map((product: { name: string }) => product.name),
+      ["Coca-Cola 750ml"],
+    );
+    assert.equal(priceDrops.json().data.facets.priceDropCount, 1);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -646,13 +990,15 @@ test("golden 25 and 45 keep a malformed-present known row Not updated while vali
       rows: [
         ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"],
         ["100483", "8901234567891", "Pepsi 1L", "80.00", "72.00", "9"],
+        ["100484", "PLU-42", "Store-made Bread", "30.00", "28.00", "5"],
       ],
     }],
     ["parse-run-malformed-present", {
       version: PARSE_RUN_VERSION + 1,
       rows: [
-        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "4oops", "N/A"],
-        ["100483", "8901234567891", "Pepsi 1L", "80.00", "70.00", "3"],
+        ["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "10"],
+        ["100483", "8901234567891", "Pepsi 1L", "80.00", "7oops", "N/A"],
+        ["100484", "PLU-42", "Store-made Bread", "30.00", "27.00", "3"],
       ],
     }],
   ]);
@@ -667,11 +1013,12 @@ test("golden 25 and 45 keep a malformed-present known row Not updated while vali
       presentations: [
         { sourceProductIdentity: "100482", categoryId: "cold-drinks-juices" },
         { sourceProductIdentity: "100483", categoryId: "cold-drinks-juices" },
+        { sourceProductIdentity: "100484", categoryId: "grocery-kitchen" },
       ],
     }));
     assert.equal(first.statusCode, 201);
-    const colaListingId = first.json().rows.find(
-      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
+    const pepsiListingId = first.json().rows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100483",
     ).listingId;
 
     const recurring = await publishReviewed(app, {
@@ -681,16 +1028,16 @@ test("golden 25 and 45 keep a malformed-present known row Not updated while vali
     });
     assert.equal(recurring.statusCode, 201);
     assert.deepEqual(recurring.json().summary, {
-      total: 2,
-      published: 1,
+      total: 3,
+      published: 2,
       unpublished: 0,
       notUpdated: 1,
     });
     const notUpdated = recurring.json().rows.find(
-      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100482",
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "100483",
     );
     assert.equal(notUpdated.status, "not_updated");
-    assert.equal(notUpdated.listingId, colaListingId);
+    assert.equal(notUpdated.listingId, pepsiListingId);
     assert.ok(notUpdated.errors.some((issue: { field: string }) => issue.field === "sellingPrice"));
     assert.ok(notUpdated.errors.some((issue: { field: string }) => issue.field === "stock"));
 
@@ -702,10 +1049,13 @@ test("golden 25 and 45 keep a malformed-present known row Not updated while vali
     assert.equal(browse.statusCode, 200);
     const cola = browse.json().data.products.find((product: { name: string }) => product.name === "Coca-Cola 750ml");
     const pepsi = browse.json().data.products.find((product: { name: string }) => product.name === "Pepsi 1L");
-    assert.equal(cola.variants[0].price, 4200);
+    const bread = browse.json().data.products.find((product: { name: string }) => product.name === "Store-made Bread");
+    assert.equal(cola.variants[0].price, 4000);
     assert.equal(cola.variants[0].inStock, true);
-    assert.equal(pepsi.variants[0].price, 7000);
+    assert.equal(pepsi.variants[0].price, 7200);
     assert.equal(pepsi.variants[0].inStock, true);
+    assert.equal(bread.variants[0].price, 2700);
+    assert.equal(bread.variants[0].inStock, true);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -2106,6 +2456,7 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
 
   return {
     readScope: (storeId, outletId) => state.readScope(storeId, outletId),
+    readProduct: (storeId, outletId, productId) => state.readProduct(storeId, outletId, productId),
     readMappingProfile: (mappingProfileId) => state.readMappingProfile(mappingProfileId),
     saveMappingProfile: (record) => state.saveMappingProfile(record),
     readCanonicalVariants: (gtins) => state.readCanonicalVariants(gtins),
@@ -2118,6 +2469,144 @@ function concurrentReplacementCatalogState(state: CatalogState): CatalogState {
       return state.replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, decisions);
     },
     close: () => state.close(),
+  };
+}
+
+function stubPilotGemini(pilotHeaders: readonly string[]): {
+  fetch: typeof globalThis.fetch;
+  readonly mappingCalls: number;
+  readonly enrichmentCalls: number;
+  restoreEnvironment(): void;
+} {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  let mappingCalls = 0;
+  let enrichmentCalls = 0;
+  const mappingTargets = new Map<string, string | null>([
+    ["Slno", null],
+    ["Item Code", "item_code"],
+    ["Commodity/Item", "display_name"],
+    ["MRP", "mrp_paise"],
+    ["Tx%", null],
+    ["Quantity", "stock_quantity"],
+    ["Rate", "selling_price_paise"],
+    ["Stk. Value", null],
+  ]);
+
+  return {
+    get mappingCalls() { return mappingCalls; },
+    get enrichmentCalls() { return enrichmentCalls; },
+    fetch: async (_input, init) => {
+      const request = typeof init?.body === "string" ? JSON.parse(init.body) as {
+        contents?: readonly { parts?: readonly { text?: string }[] }[];
+      } : {};
+      const providerInput = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as {
+        headers?: readonly string[];
+        products?: readonly { productRef: string; sourceName: string }[];
+      };
+      let responseText: string;
+      if (Array.isArray(providerInput.headers)) {
+        mappingCalls += 1;
+        assert.deepEqual(providerInput.headers, pilotHeaders);
+        responseText = JSON.stringify({
+          mappings: pilotHeaders.map((sourceHeader) => ({
+            sourceHeader,
+            targetField: mappingTargets.get(sourceHeader) ?? null,
+            confidence: sourceHeader === "Rate" || sourceHeader === "Quantity" || sourceHeader === "Commodity/Item" ? 0.9 : 0.99,
+            explanation: "The sampled pilot export shape supports this operator-reviewable mapping.",
+          })),
+          uncertainties: ["Commodity/Item", "Quantity", "Rate"],
+        });
+      } else {
+        enrichmentCalls += 1;
+        const products = providerInput.products ?? [];
+        const refByName = new Map(products.map((product) => [product.sourceName, product.productRef] as const));
+        const ref = (name: string) => {
+          const value = refByName.get(name);
+          assert.ok(value, `pilot enrichment input omitted ${name}`);
+          return value;
+        };
+        const categoryFor = (name: string) => {
+          if (name.startsWith("Coca-Cola")) return "cold-drinks-juices";
+          if (name.startsWith("Orange Sorbet")) return "ice-creams-frozen-desserts";
+          if (name.startsWith("Premium Tea")) return "tea-coffee-milk-drinks";
+          return "grocery-kitchen";
+        };
+        const namedFamilyMembers = new Set([
+          "Coca-Cola Original 750 ml",
+          "Coca-Cola Original 2 L",
+          "Coca-Cola Original 250 ml",
+          "Store-made Wheat Bread 400 g",
+          "Orange Sorbet 100 ml",
+          "Orange Sorbet 500 ml",
+          "Premium Tea 250 g",
+          "Premium Tea 500 g",
+        ]);
+        responseText = JSON.stringify({
+          names: products.map((product) => ({
+            productRef: product.productRef,
+            displayName: product.sourceName,
+            confidence: 0.99,
+          })),
+          sourceCategories: [],
+          individualCategories: products.map((product) => ({
+            productRef: product.productRef,
+            categoryId: categoryFor(product.sourceName),
+            confidence: 0.99,
+          })),
+          families: [
+            {
+              displayName: "Coca-Cola Original",
+              confidence: 0.99,
+              members: [
+                { productRef: ref("Coca-Cola Original 750 ml"), variantLabel: "750 ml" },
+                { productRef: ref("Coca-Cola Original 2 L"), variantLabel: "2 L" },
+                { productRef: ref("Coca-Cola Original 250 ml"), variantLabel: "250 ml" },
+              ],
+            },
+            {
+              displayName: "Store-made Wheat Bread",
+              confidence: 0.99,
+              members: [{ productRef: ref("Store-made Wheat Bread 400 g"), variantLabel: "400 g" }],
+            },
+            {
+              displayName: "Orange Sorbet",
+              confidence: 0.99,
+              members: [
+                { productRef: ref("Orange Sorbet 100 ml"), variantLabel: "100 ml" },
+                { productRef: ref("Orange Sorbet 500 ml"), variantLabel: "500 ml" },
+              ],
+            },
+            {
+              displayName: "Premium Tea",
+              confidence: 0.99,
+              members: [
+                { productRef: ref("Premium Tea 250 g"), variantLabel: "250 g" },
+                { productRef: ref("Premium Tea 500 g"), variantLabel: "500 g" },
+              ],
+            },
+            ...products
+              .filter((product) => !namedFamilyMembers.has(product.sourceName))
+              .map((product) => ({
+                displayName: product.sourceName,
+                confidence: 0.99,
+                members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+              })),
+          ],
+        });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: responseText }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+    restoreEnvironment() {
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    },
   };
 }
 

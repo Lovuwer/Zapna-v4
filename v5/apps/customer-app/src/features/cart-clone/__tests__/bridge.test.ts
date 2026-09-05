@@ -264,14 +264,13 @@ describe('Cart clone WebView boundary', () => {
     expect(CART_CLONE_LINE_ARTWORK).not.toContain('base64');
     const [first, second] = cartCloneHydrationLines(
       [paneer, milk],
-      variants,
-      new Map()
+      variants
     );
     expect(first?.image).toBe(second?.image);
   });
 
   test('a hydrated line id survives the document round trip back to its own line', () => {
-    const [line] = cartCloneHydrationLines([paneer], variants, new Map());
+    const [line] = cartCloneHydrationLines([paneer], variants);
     const echoed = parseCartCloneBridgeMessage(
       JSON.stringify({
         type: 'recommendation',
@@ -293,7 +292,7 @@ describe('Cart clone WebView boundary', () => {
     expect(cartLineCloneId(unreconciled)).toBe(cartLineCloneId(paneer));
   });
 
-  test('document-contributed lines keep their captured catalogue entry', () => {
+  test('captured recommendation-only lines are withheld unless the live catalogue backs them', () => {
     const cloneLine: CartLine = {
       productId: 'instamart-clone:fresh-eggs:12-pieces',
       variantId: 'instamart-clone:fresh-eggs:12-pieces:default',
@@ -305,13 +304,7 @@ describe('Cart clone WebView boundary', () => {
     expect(
       cartCloneHydrationLines(
         [milk, cloneLine],
-        variants,
-        new Map([
-          [
-            cloneLine.productId,
-            { rootId: 'instamart-clone:fresh-eggs', price: 108, mrp: 145 },
-          ],
-        ])
+        variants
       )
     ).toEqual([
       {
@@ -324,24 +317,11 @@ describe('Cart clone WebView boundary', () => {
         qty: 1,
         image: CART_CLONE_LINE_ARTWORK,
       },
-      // No `image`: the document resolves this row's artwork from its own captured catalogue,
-      // and that trade dress is deliberately kept.
-      {
-        id: 'instamart-clone:fresh-eggs:12-pieces',
-        rootId: 'instamart-clone:fresh-eggs',
-        name: 'Fresh Eggs White eggs',
-        label: '12 Pieces',
-        price: 108,
-        mrp: 145,
-        qty: 1,
-      },
     ]);
   });
 
   test('a line with no catalogue variant is withheld rather than mispriced', () => {
-    expect(cartCloneHydrationLines([paneer, milk], new Map(), new Map())).toEqual(
-      []
-    );
+    expect(cartCloneHydrationLines([paneer, milk], new Map())).toEqual([]);
   });
 
   test('silences unlabelled images without renaming the labelled ones', () => {
@@ -637,8 +617,7 @@ describe('Cart clone WebView boundary', () => {
       ...hydration({}),
       recommendations: cartCloneHydrationLines(
         [paneer, { ...paneer, productId: 'instamart-clone:fresh-eggs' }],
-        variants,
-        new Map()
+        variants
       ),
     });
     // Matched the way the document matches its own rows, so a re-capture that renames the
@@ -650,7 +629,7 @@ describe('Cart clone WebView boundary', () => {
     expect(script.indexOf('__ZAPNA_CART_CLONE_HYDRATE__')).toBeLessThan(
       script.indexOf('cart-item-thumbnail-container')
     );
-    // One image in the payload: the clone-contributed line keeps its captured artwork.
+    // One image in the payload: the captured-only line is withheld rather than trusted.
     expect(script.split('data:image/svg+xml').length - 1).toBe(1);
   });
 
@@ -744,7 +723,7 @@ describe('Cart clone WebView boundary', () => {
     ).toHaveLength(1);
   });
 
-  test('both recommendation widgets are hydrated from the catalogue, or left alone', () => {
+  test('both recommendation widgets are hydrated from the catalogue, or hidden until it answers', () => {
     const script = cartCloneHydrateScript({
       ...hydration({}),
       deliveryPromise: 'Schedule delivery',
@@ -769,12 +748,13 @@ describe('Cart clone WebView boundary', () => {
       script.indexOf('item-carousel_collection-ux4')
     );
     expect(script).not.toContain('[aria-label^="Delivery in "]');
-    // Fail closed: before the catalogue answers, the whole pass is skipped and the capture's own
-    // tiles stand rather than fourteen slots blinking empty.
-    expect(script).toContain('if (s.recommendationTiles)');
-    expect(cartCloneHydrateScript(hydration({}))).not.toContain(
-      '"recommendationTiles"'
-    );
+    // Fail closed: before the catalogue answers there is no authoritative descriptor payload,
+    // and both captured widgets are explicitly hidden instead of remaining interactive.
+    const unanswered = cartCloneHydrateScript(hydration({}));
+    expect(unanswered).not.toContain('"recommendationTiles"');
+    expect(unanswered).toContain('if (!s.recommendationTiles)');
+    expect(unanswered).toContain('recShow(forgetWidget, false)');
+    expect(unanswered).toContain('recShow(dealsWidget, false)');
   });
 
   test('an address that contains markup cannot close the injected script', () => {

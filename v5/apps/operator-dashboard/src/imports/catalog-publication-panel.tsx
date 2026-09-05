@@ -21,7 +21,7 @@ export function CatalogPublicationPanel({
   if (!state.preview) {
     return <section aria-labelledby="catalog-publication-title">
       <p className="section-label">Import review</p>
-      <h4 id="catalog-publication-title">Review changes before applying</h4>
+      <h2 id="catalog-publication-title">Review changes before applying</h2>
       <p className="muted-copy">See the store listings, prices and stock this import would change. Ordinary updates stay simple; unusual commercial changes are called out for attention.</p>
       {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
       <div className="action-row">
@@ -48,7 +48,7 @@ export function CatalogPublicationPanel({
 
   return <section aria-labelledby="catalog-publication-title">
     <p className="section-label">Import review</p>
-    <h4 id="catalog-publication-title">Changes in this import</h4>
+    <h2 id="catalog-publication-title">Changes in this import</h2>
     <p className="muted-copy">This is one batch. Small day-to-day price and stock changes do not need separate approval for every row.</p>
 
     <ul aria-label="Import change counts">

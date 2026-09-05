@@ -12,8 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm test:imports",
     "test:imports": "node --experimental-strip-types --test src/imports/*.test.mjs && vitest run --passWithNoTests=false",
-    "test:imports:browser": "playwright test src/imports/*.spec.ts --grep-invert='@a11y'",
-    "test:imports:accessibility": "playwright test src/imports/*.spec.ts --grep='@a11y'"
+    "test:imports:browser": "playwright test \"src/imports/.*\\.spec\\.ts\" --grep-invert=@a11y",
+    "test:imports:accessibility": "playwright test \"src/imports/.*\\.spec\\.ts\" --grep=@a11y"
   },
   "dependencies": {
     "@tanstack/react-query": "5.80.7",
@@ -29,7 +29,7 @@
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.2.0",
     "@types/node": "22.15.21",
-    "@types/react": "19.1.2",
+    "@types/react": "19.1.17",
     "@types/react-dom": "19.1.2",
     "jsdom": "26.1.0",
     "typescript": "5.8.3",

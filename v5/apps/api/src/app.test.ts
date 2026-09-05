@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApp, createCatalogState } from "./app.js";
+import { createTestCustomerCatalogState } from "./customer-catalog.test-fixtures.js";
 
 const PILOT_SCOPE_HEADERS = {
   "x-zapna-store-id": "store:pilot",
@@ -13,7 +14,7 @@ const SECONDARY_SCOPE_HEADERS = {
 };
 
 async function withApp<T>(run: (app: ReturnType<typeof buildApp>) => Promise<T>): Promise<T> {
-  const app = buildApp();
+  const app = buildApp({ catalogState: await createTestCustomerCatalogState() });
   try {
     return await run(app);
   } finally {
@@ -103,6 +104,22 @@ test("customer catalog requires a server-recognized store and outlet scope", asy
   });
 });
 
+test("customer catalog never falls back to demo products when persistence has no catalog", async () => {
+  const app = buildApp();
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.json().error.code, "catalog_scope_not_found");
+    assert.doesNotMatch(response.body, /product:coca-cola-original/);
+  } finally {
+    await app.close();
+  }
+});
+
 test("customer catalog serves one Product family with multiple exact sellable Variants", async () => {
   await withApp(async (app) => {
     const response = await app.inject({
@@ -167,6 +184,56 @@ test("customer catalog rejects repeated scalar filters instead of throwing", asy
     assert.equal(repeatedSearch.statusCode, 400);
     assert.equal(repeatedSearch.json().error.code, "invalid_catalog_query");
   });
+});
+
+test("discount recommendations apply stock and cart exclusions before the page limit", async () => {
+  const catalogState = createCatalogState();
+  const products = Array.from({ length: 11 }, (_, index) => ({
+    id: `product:deal-${index}`,
+    name: `Deal ${index}`,
+    images: [],
+    categoryId: "snacks-drinks",
+    etaMins: 0,
+    variants: [{
+      id: `listing:deal-${index}`,
+      label: "1 pack",
+      price: 100 + index,
+      mrp: 1000,
+      displayPrice: `Rs ${100 + index}`,
+      displayOriginalPrice: "Rs 1000",
+      displayDiscount: `${90 - index}% OFF`,
+      unitLabel: "1 pack",
+      inStock: index !== 0,
+      packBaseQuantity: 1,
+    }],
+  }));
+  await catalogState.publishFirstScope("store:deals", "outlet:deals", {
+    publicationKey: "deal-recommendations",
+    products,
+    result: { summary: { total: products.length, published: products.length, unpublished: 0 }, rows: [] },
+  });
+  const app = buildApp({ catalogState });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?price_drop=true&in_stock=true&sort=discount&limit=8&exclude_product_id=product%3Adeal-1&exclude_product_id=product%3Adeal-2",
+      headers: {
+        "x-zapna-store-id": "store:deals",
+        "x-zapna-outlet-id": "outlet:deals",
+      },
+    });
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(
+      response.json().data.products.map((product: { id: string }) => product.id),
+      Array.from({ length: 8 }, (_, index) => `product:deal-${index + 3}`),
+    );
+    assert.equal(response.json().data.products.length, 8);
+    assert.equal(response.json().data.total, 8);
+    assert.equal(response.json().data.page.has_more, false);
+  } finally {
+    await app.close();
+  }
 });
 
 test("customer catalog isolates exact listing identity, price, and stock by store scope", async () => {
@@ -263,6 +330,37 @@ test("product detail is addressed by Product identity and scoped to the requeste
     });
     assert.equal(listingAsProduct.statusCode, 404);
   });
+});
+
+test("product detail reads only the requested Product instead of loading the whole catalog", async () => {
+  const backingState = await createTestCustomerCatalogState();
+  const catalogState = {
+    ...backingState,
+    async readScope() {
+      throw new Error("whole-catalog read must not be used for Product detail");
+    },
+  };
+  const app = buildApp({ catalogState });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products/product%3Acoca-cola-original",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().data.product.id, "product:coca-cola-original");
+    assert.deepEqual(
+      response.json().data.product.variants.map((variant: { id: string }) => variant.id),
+      [
+        "listing:coca-cola-original:250ml",
+        "listing:coca-cola-original:750ml",
+        "listing:coca-cola-original:2l",
+      ],
+    );
+  } finally {
+    await app.close();
+  }
 });
 
 test("catalog pagination rejects an invalid cursor at the public HTTP seam", async () => {

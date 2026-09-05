@@ -1,4 +1,6 @@
 import React from "react";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
@@ -140,6 +142,52 @@ describe("import control room view", () => {
     fireEvent.click(confirmButton);
     expect(intents).toEqual([{ type: "upload", file, importKind: "fresh_produce_sheet", tableSelection: { sourceSheetName: "Stock South", headerRowNumber: 1 } }]);
   });
+
+  it("Gate J keeps backend scan, stage, and parser lifecycle names out of the primary uploaded-file UX", () => {
+    const intents: unknown[] = [];
+    const uploadedModel = {
+      ...model({ kind: "uploaded", serverVersion: 1, uploadId: "upload-1" }),
+      actions: ["start_parse"] as const,
+    };
+    const view = render(<ImportControlRoomView model={uploadedModel} onIntent={(intent) => intents.push(intent)} />);
+
+    expect(view.getByRole("heading", { level: 2, name: "File ready" })).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "Prepare products" }));
+    expect(intents).toEqual([{ type: "start_parse" }]);
+
+    const primary = [".page-header", ".rail", ".workspace"]
+      .map((selector) => view.container.querySelector(selector)?.textContent ?? "")
+      .join(" ");
+    expect(primary).not.toMatch(/scan\s*&?\s*stage|start parsing|staging run|server-owned|backend-owned|v2-029/i);
+  });
+
+  it("golden 40 accepts the sanitized real pilot stock-export shape without preprocessing", async () => {
+    const intents: unknown[] = [];
+    const xlsx = await readFile(resolve(process.cwd(), "../../fixtures/catalog/40-real-pilot-export.xlsx"));
+    const file = new File([xlsx], "40-real-pilot-export.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+
+    chooseFile(view.container, file);
+    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(view.getByText("Sheet FRESH637")).toBeTruthy();
+    expect(view.getByText("Header row 1")).toBeTruthy();
+    expect(view.getByText("Data rows 2–6145")).toBeTruthy();
+    expect(view.getByText("Commodity/Item")).toBeTruthy();
+    expect(view.getByText("Quantity")).toBeTruthy();
+    expect(view.getByText("Rate")).toBeTruthy();
+    expect(intents).toEqual([]);
+
+    fireEvent.click(view.getByRole("radio", { name: "Ordinary stock" }));
+    fireEvent.click(view.getByRole("button", { name: "Use this table and upload" }));
+    expect(intents).toEqual([{
+      type: "upload",
+      file,
+      importKind: "stock_sheet",
+      tableSelection: { sourceSheetName: "FRESH637", headerRowNumber: 1 },
+    }]);
+  }, 30_000);
 
   it("renders repair state without revealing raw evidence", () => {
     render(<ImportControlRoomView model={model({ kind: "repair_required", serverVersion: 4, importRunId: "run-123456789", applyLedgerId: "ledger-123456789", reasonCode: "apply_failed" })} onIntent={() => {}} />);

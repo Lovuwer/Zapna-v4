@@ -252,6 +252,50 @@ test("generated client reads the bearer token for every request", async () => {
   assert.deepEqual(authorizations, ["Bearer first-session", "Bearer refreshed-session"]);
 });
 
+test("generated catalog client serializes repeated product exclusions", async () => {
+  let observedUrl = "";
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    fetch: async request => {
+      observedUrl = request.url;
+      return new Response(JSON.stringify({
+        data: {
+          products: [],
+          total: 0,
+          browse: [],
+          facets: { brands: [], priceCaps: [], priceDropCount: 0 },
+          page: { has_more: false, next_cursor: null }
+        }
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+  });
+
+  await client.GET("/v1/catalog/products", {
+    params: {
+      header: {
+        "X-Zapna-Store-ID": "store-1",
+        "X-Zapna-Outlet-ID": "outlet-1"
+      },
+      query: {
+        limit: 8,
+        sort: "discount",
+        in_stock: true,
+        price_drop: true,
+        exclude_product_id: ["product:one", "product:two"]
+      }
+    }
+  });
+
+  const url = new URL(observedUrl);
+  assert.deepEqual(url.searchParams.getAll("exclude_product_id"), ["product:one", "product:two"]);
+  assert.equal(url.searchParams.get("limit"), "8");
+  assert.equal(url.searchParams.get("in_stock"), "true");
+  assert.equal(url.searchParams.get("price_drop"), "true");
+});
+
 test("generated client strips stale bearer state when the current session is absent", async () => {
   let authorization = "not-observed";
   const client = createZapnaApiClient({

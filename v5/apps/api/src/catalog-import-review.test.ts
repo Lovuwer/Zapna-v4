@@ -6,6 +6,8 @@ const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOC
 const TARGETS = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity", "brand"] as const;
 const OPERATOR_SCOPE = "/api/v1/stores/store-1/outlets/outlet-1/operator";
 const CUSTOMER_HEADERS = { "x-zapna-store-id": "store-1", "x-zapna-outlet-id": "outlet-1" };
+const STORE_B_OPERATOR_SCOPE = "/api/v1/stores/store-2/outlets/outlet-2/operator";
+const STORE_B_CUSTOMER_HEADERS = { "x-zapna-store-id": "store-2", "x-zapna-outlet-id": "outlet-2" };
 
 test("golden 29 previews an extreme price collapse without mutating the customer catalog", async () => {
   const provider = stubGemini();
@@ -590,6 +592,9 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
   const snapshots = new Map([
+    ["parse-store-b", { version: 1, rows: [
+      ["STORE-B-TEA", "8901234567999", "Store B Tea 250g", "150", "140", "4", "Store B"],
+    ] }],
     ["parse-baseline", { version: 1, rows: [
       ["A", "8901234567890", "Cola A 750ml", "50", "40", "8", "A"],
       ["B", "8901234567891", "Cola B 750ml", "60", "50", "6", "B"],
@@ -603,8 +608,24 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
       ["B", "8901234567891", "Cola B 750ml", "60", "51", "5", "B"],
     ] }],
   ] as const);
-  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: stagedBackend(snapshots, new Map([
+      ["parse-store-b", { storeId: "store-2", outletId: "outlet-2" }],
+    ])),
+  });
   try {
+    const storeBMappingProfileId = await createConfirmedProfile(app, STORE_B_OPERATOR_SCOPE);
+    await publish(
+      app,
+      storeBMappingProfileId,
+      "parse-store-b",
+      1,
+      [{ sourceProductIdentity: "STORE-B-TEA", categoryId: "tea-coffee-milk-drinks" }],
+      STORE_B_OPERATOR_SCOPE,
+    );
+    const storeBBaseline = await browse(app, STORE_B_CUSTOMER_HEADERS);
+
     const mappingProfileId = await createConfirmedProfile(app);
     await publish(app, mappingProfileId, "parse-baseline", 1, ["A", "B"].map((sourceProductIdentity) => ({ sourceProductIdentity, categoryId: "cold-drinks-juices" })));
     const baseline = await browse(app);
@@ -625,6 +646,7 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
     assert.equal(rollback.statusCode, 200, rollback.body);
     assert.equal(rollback.json().state, "rolled_back");
     assert.deepEqual(await browse(app), baseline);
+    assert.deepEqual(await browse(app, STORE_B_CUSTOMER_HEADERS), storeBBaseline);
     const repeated = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications/${badImportId}/rollback`, payload: {} });
     assert.equal(repeated.statusCode, 200, repeated.body);
     assert.equal(repeated.json().state, "already_rolled_back");
@@ -645,6 +667,7 @@ test("golden 38 rolls back exactly one applied batch, retains history, and refus
     assert.equal(conflict.statusCode, 409, conflict.body);
     assert.equal(conflict.json().code, "catalog.rollback_conflict");
     assert.deepEqual(await browse(app), newerCatalog);
+    assert.deepEqual(await browse(app, STORE_B_CUSTOMER_HEADERS), storeBBaseline);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -658,14 +681,15 @@ async function publish(
   parseRunId: string,
   parseRunVersion: number,
   presentations?: readonly Readonly<{ sourceProductIdentity: string; categoryId: string }>[],
+  operatorScope = OPERATOR_SCOPE,
 ) {
   const payload = {
     mappingProfileId, parseRunId, parseRunVersion, ...(presentations ? { presentations } : {}),
   };
-  const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload });
+  const preview = await app.inject({ method: "POST", url: `${operatorScope}/catalog-publication-previews`, payload });
   assert.equal(preview.statusCode, 200, preview.body);
   const reviewed = preview.json();
-  const response = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+  const response = await app.inject({ method: "POST", url: `${operatorScope}/catalog-publications`, payload: {
     ...payload,
     previewToken: reviewed.previewToken,
     ...(reviewed.disappearance ? { disappearanceConfirmationToken: reviewed.disappearance.confirmationToken } : {}),
@@ -677,14 +701,14 @@ async function publish(
   return response;
 }
 
-async function browse(app: ReturnType<typeof buildApp>) {
-  const response = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: CUSTOMER_HEADERS });
+async function browse(app: ReturnType<typeof buildApp>, customerHeaders = CUSTOMER_HEADERS) {
+  const response = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: customerHeaders });
   assert.equal(response.statusCode, 200, response.body);
   return response.json();
 }
 
-async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise<string> {
-  const proposalResponse = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/mapping-profile-proposals`, payload: {
+async function createConfirmedProfile(app: ReturnType<typeof buildApp>, operatorScope = OPERATOR_SCOPE): Promise<string> {
+  const proposalResponse = await app.inject({ method: "POST", url: `${operatorScope}/mapping-profile-proposals`, payload: {
     aiSampleDisclosureAcknowledged: true,
     sheetName: "Stock",
     headerRowNumber: 1,
@@ -692,7 +716,7 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
     rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17", "Coca-Cola"]],
   } });
   assert.equal(proposalResponse.statusCode, 201, proposalResponse.body);
-  const profileResponse = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/mapping-profiles`, payload: {
+  const profileResponse = await app.inject({ method: "POST", url: `${operatorScope}/mapping-profiles`, payload: {
     proposalId: proposalResponse.json().proposalId,
     humanConfirmed: true,
     sourceProductIdentity: "ITEMCODE",
@@ -712,15 +736,19 @@ async function createAcceptedEnrichmentReview(app: ReturnType<typeof buildApp>, 
   return accepted.json().enrichmentReviewId as string;
 }
 
-function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{
-  version: number;
-  rows: readonly (readonly string[])[];
-  createdAt?: string;
-}>>): SourceSkuPreviewBackend {
+function stagedBackend(
+  snapshots: ReadonlyMap<string, Readonly<{
+    version: number;
+    rows: readonly (readonly string[])[];
+    createdAt?: string;
+  }>>,
+  scopesByParseRun: ReadonlyMap<string, Readonly<{ storeId: string; outletId: string }>> = new Map(),
+): SourceSkuPreviewBackend {
   return {
     readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
-      assert.equal(storeId, "store-1");
-      assert.equal(outletId, "outlet-1");
+      const expectedScope = scopesByParseRun.get(parseRunId) ?? { storeId: "store-1", outletId: "outlet-1" };
+      assert.equal(storeId, expectedScope.storeId);
+      assert.equal(outletId, expectedScope.outletId);
       const snapshot = snapshots.get(parseRunId);
       assert.ok(snapshot, `unexpected parse run ${parseRunId}`);
       return {
@@ -735,8 +763,9 @@ function stagedBackend(snapshots: ReadonlyMap<string, Readonly<{
       };
     },
     listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
-      assert.equal(storeId, "store-1");
-      assert.equal(outletId, "outlet-1");
+      const expectedScope = scopesByParseRun.get(parseRunId) ?? { storeId: "store-1", outletId: "outlet-1" };
+      assert.equal(storeId, expectedScope.storeId);
+      assert.equal(outletId, expectedScope.outletId);
       assert.equal(pageSize, 100);
       assert.equal(cursor, undefined);
       const snapshot = snapshots.get(parseRunId);

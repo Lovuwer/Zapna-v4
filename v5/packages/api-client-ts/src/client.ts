@@ -1,9 +1,11 @@
 import createClient, { type Client } from "openapi-fetch";
-import type { components, paths } from "./generated/core.js";
+import type { paths as CatalogPaths } from "./generated/catalog.js";
+import type { components, paths as LegacyPaths } from "./generated/core.js";
 
 export const API_CLIENT_VERSION = "1.0.0";
 
-export type ZapnaApiClient = Client<paths>;
+export type ZapnaApiPaths = LegacyPaths & CatalogPaths;
+export type ZapnaApiClient = Client<ZapnaApiPaths>;
 export type ZapnaApiBlockKind = "route_sunset" | "force_upgrade" | "runtime_blocked" | "unsupported_api_client" | "kill_switch" | "web_build_stale" | "none";
 export type ZapnaMobileApp = "customer" | "picker" | "rider";
 export type ZapnaMobilePlatform = "android" | "ios";
@@ -177,7 +179,7 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
     options.onMetadata?.(metadataFromResponse(response));
     return response;
   };
-  return createClient<paths>({ baseUrl: options.baseUrl, fetch: metadataFetch });
+  return createClient<ZapnaApiPaths>({ baseUrl: options.baseUrl, fetch: metadataFetch });
 }
 
 function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {

@@ -28,7 +28,7 @@ export function CatalogEnrichmentPanel({
   if (!proposal) {
     return <section aria-labelledby="catalog-enrichment-title">
       <p className="section-label">Customer presentation</p>
-      <h4 id="catalog-enrichment-title">Organize names, categories and Product families</h4>
+      <h2 id="catalog-enrichment-title">Organize names, categories and Product families</h2>
       <p className="muted-copy">Gemini reviews only trusted product names, source categories and pack-family evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay server-owned and are not part of this review.</p>
       {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
       <div className="action-row">
@@ -39,9 +39,15 @@ export function CatalogEnrichmentPanel({
     </section>;
   }
 
+  const verifiedReuseMembers = proposal.families.examples.flatMap((family) =>
+    family.members
+      .filter((member) => !member.canSeparate)
+      .map((member) => ({ familyName: family.displayName, member })),
+  );
+
   return <section aria-labelledby="catalog-enrichment-title">
     <p className="section-label">Customer presentation</p>
-    <h4 id="catalog-enrichment-title">Review names, categories and Product families</h4>
+    <h2 id="catalog-enrichment-title">Review names, categories and Product families</h2>
     <p className="muted-copy">Ready proposals can be accepted together. Uncertain names, categories and Product families stay out of bulk acceptance and remain visible for individual review.</p>
 
     <div className="workspace-grid">
@@ -56,6 +62,27 @@ export function CatalogEnrichmentPanel({
       <div><p><strong>{proposal.families.summary.confidentFamilies}</strong> confident famil{proposal.families.summary.confidentFamilies === 1 ? "y" : "ies"}</p></div>
       <div><p><strong>{proposal.families.summary.attentionFamilies}</strong> famil{proposal.families.summary.attentionFamilies === 1 ? "y" : "ies"} needing attention</p></div>
     </div>
+
+    {verifiedReuseMembers.length > 0 ? <div>
+      <p className="section-label">Known GTIN reuse</p>
+      <p className="muted-copy">These source products are already tied to a confirmed Verified catalog Product. Their exact GTIN evidence remains visible in the preceding source-product review.</p>
+      <ul>{verifiedReuseMembers.map(({ familyName, member }) => <li key={`${familyName}:${member.sourceProductIdentity}`}>
+        <strong>{member.sourceName}</strong> · {member.variantLabel} · Confirmed Verified catalog Product
+      </li>)}</ul>
+    </div> : null}
+
+    {proposal.references.examples.length > 0 ? <div>
+      <p className="section-label">Matching Open Food Facts evidence</p>
+      <p className="muted-copy"><strong>{proposal.references.summary.matching}</strong> matching external reference{proposal.references.summary.matching === 1 ? "" : "s"}. These candidates support presentation review but do not become canonical authority.</p>
+      <ul>{proposal.references.examples.map((reference) => {
+        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity]
+          .filter((value): value is string => Boolean(value))
+          .join(" · ");
+        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}>
+          <strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · {candidate}</> : null}{reference.reason ? <>. {reference.reason}</> : null}
+        </li>;
+      })}</ul>
+    </div> : null}
 
     {proposal.references.conflicts.length > 0 ? <div>
       <p className="section-label">Open Food Facts conflicts</p>

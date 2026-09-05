@@ -147,6 +147,65 @@ describe("catalog enrichment review", () => {
     expect(screen.getByText(/product identity conflicts with the trusted store product evidence/i)).toBeTruthy();
   });
 
+  it("shows bounded matching Open Food Facts examples as external reference evidence", () => {
+    const proposalWithMatchingReference = {
+      ...proposal,
+      references: {
+        summary: { matching: 1, conflicts: 0 },
+        examples: [{
+          sourceProductIdentity: "1001",
+          status: "matching",
+          gtin: "8901234567890",
+          metadata: { name: "Coca-Cola Original", brand: "Coca-Cola", quantity: "750 ml" },
+          provenance: {
+            source: "Open Food Facts",
+            sourceRecordId: "8901234567890",
+            dataLicense: "ODbL-1.0",
+            attribution: "Open Food Facts contributors",
+          },
+        }],
+        conflicts: [],
+      },
+    } as CatalogEnrichmentProposal;
+
+    const { container } = render(
+      <CatalogEnrichmentPanel
+        enabled
+        state={{ proposal: proposalWithMatchingReference }}
+        onReview={() => {}}
+        onAcceptReady={() => {}}
+        onReviewAttention={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/matching open food facts evidence/i)).toBeTruthy();
+    expect(container.textContent).toContain("1 matching external reference");
+    expect(screen.getByText(/1001/)).toBeTruthy();
+    expect(screen.getByText(/8901234567890/)).toBeTruthy();
+    expect(container.textContent).toContain("Coca-Cola Original");
+  });
+
+  it("shows canonical-locked family members as known GTIN catalog reuse", () => {
+    const proposalWithVerifiedReuse: CatalogEnrichmentProposal = {
+      ...proposal,
+      families: {
+        ...proposal.families,
+        examples: [{
+          ...proposal.families.examples[0]!,
+          members: [
+            { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", variantLabel: "750 ml", packBaseQuantity: 750, canSeparate: false },
+          ],
+        }],
+      },
+    };
+
+    const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal: proposalWithVerifiedReuse }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
+
+    expect(screen.getByText(/known gtin reuse/i)).toBeTruthy();
+    expect(container.textContent).toContain("COCACOLA PET 750ML");
+    expect(container.textContent).toContain("Confirmed Verified catalog Product");
+  });
+
   it("keeps ambiguous family proposals in an exception queue with opaque family decisions", () => {
     const onReviewAttention = vi.fn();
     render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
