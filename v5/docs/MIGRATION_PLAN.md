@@ -6,7 +6,7 @@ Prove that a real supermarket can import a real inventory export, turn it into t
 
 ## Migration rule
 
-No whole-repository Go-to-TypeScript conversion. For each slice, use v4 handlers, tests, migrations, and golden-run operations as behavioral source material, then reimplement the behavior idiomatically behind the v5 HTTP seam.
+No whole-repository Go-to-TypeScript conversion. For each slice, use v4 handlers, tests, migrations, and legacy end-to-end run operations as behavioral source material, then reimplement the behavior idiomatically behind the v5 HTTP seam.
 
 Preserve proven customer and operator product behavior where it helps the pilot. Do not preserve v4 infrastructure merely because it exists.
 
@@ -23,12 +23,9 @@ Exit: v5 can be installed independently; the API seam has one behavior test; v4 
 
 Phase 1 is complete only when one real supermarket export drives the existing customer-app catalog experience. The importer is not complete merely because spreadsheet rows reach a database.
 
-The normative Phase 1 design is defined by both:
+The normative Phase 1 product design is `docs/specs/V5-002-catalog-import-and-canonical-enrichment.md`.
 
-- `docs/specs/V5-002-catalog-import-and-canonical-enrichment.md`;
-- `docs/specs/V5-002A-grilling-fidelity-clarifications.md`.
-
-V5-002A is a binding clarification where it is more specific.
+`docs/specs/V5-002A-grilling-fidelity-clarifications.md` is retained only as a historical compatibility pointer; its decisions have been consolidated into V5-002.
 
 ### 1A — customer catalog contract
 
@@ -59,11 +56,11 @@ V5-002A is a binding clarification where it is more specific.
 - Preserve source item code, source barcode, source name, price, MRP, and stock as source facts.
 - Validate GTINs before treating a barcode as globally reusable; store-local barcodes/PLUs remain store-scoped.
 - Reuse existing Verified canonical metadata when a trustworthy GTIN already exists in Zapna.
-- For unknown packaged products, use approved enrichment sources and Gemini to propose customer display name, brand, pack quantity/unit, Zapna category, and product-family grouping.
-- Show representative before/after cleaned-name examples, ready/attention counts, and allow the non-exception name proposals to be accepted in bulk rather than product-by-product.
-- Organize product families as a confidence-driven bulk proposal: show Source SKU count, proposed Product count, additional pack-variant count, confident-family count, and attention-required family count; only ambiguous/conflicting families require item-level review.
+- For unknown packaged products, use approved enrichment sources and Gemini to propose customer display name, brand, pack quantity/unit, Zapna category/subcategory, and product-family grouping. Process unknown enrichment in durable bounded batches targeting roughly 100 ordinary products per request, shrinking when payload/token limits require it.
+- Show representative before/after cleaned-name examples and Ready/Needs-attention counts; ordinary safe proposals are bulk-reviewable rather than product-by-product. A small bounded number of enrichment batches may run concurrently, and progress is measured from durably processed products.
+- Organize product families as a confidence-driven bulk proposal across the whole import, not per provider batch: show Source SKU count, proposed Product count, additional pack-variant count, confident-family count, and attention-required family count; only ambiguous/conflicting families require item-level review.
 - Keep pack-size variants of substantially the same consumer product under one customer Product; flavors/formulations remain separate Products.
-- Never let AI invent or alter price, MRP, stock, item code, GTIN, or regulatory attributes.
+- Never let AI invent or alter price, MRP, stock, item code, GTIN, or regulatory attributes. A file without trustworthy stock may enrich catalog presentation but cannot create sellable inventory from a fabricated default quantity.
 - Require human attention for identity conflicts and quarantine conflicting shared metadata.
 
 ### 1D — Open Food Facts and imagery
@@ -78,8 +75,10 @@ V5-002A is a binding clarification where it is more specific.
 
 ### 1E — review, apply, recurrence, rollback
 
-- Preview customer-facing names, categories, variants, prices, stock, and problems before the first import is applied.
-- Allow valid rows to import while bad rows remain unpublished on the first catalog import.
+- Persist long-running catalog preparation/enrichment so the Operator can refresh, leave, or return without losing completed work; provider failures retry only the affected batch.
+- Present a summary-first review with separate Ready / Needs attention / Excluded outcomes instead of implying thousands of safe products need manual review.
+- Preview customer-facing names, categories, variants, prices, stock, and problems before the first import is applied; preview is read-only and publication is explicit.
+- Allow the Ready subset to publish while Needs-attention and Excluded rows remain unpublished and persist for later resolution.
 - Treat recurring pilot uploads as complete inventory snapshots.
 - Reuse a trusted Mapping Profile when the export shape still matches.
 - On recurring imports, update valid existing listings even if a few new/invalid rows need attention.
@@ -88,7 +87,7 @@ V5-002A is a binding clarification where it is more specific.
 - Treat suspicious mass disappearance as an anomaly so a partial export cannot silently take most of the store offline.
 - Detect suspicious price/stock changes and require attention only for anomalies, not every normal change.
 - Keep enough before/after state to preview and roll back an applied import batch.
-- If Gemini is unavailable, known profiles and known products continue to update; only unknown mapping/enrichment work waits.
+- If Gemini is unavailable, known profiles and known products continue to update; only unknown mapping/enrichment work waits, and previously completed enrichment progress remains durable.
 
 ### Phase 1 exit contract
 
@@ -107,24 +106,24 @@ A real supermarket export must produce a customer-visible catalog through v5 whe
 - Cart addition of the exact selected variant.
 - Safe placeholders for missing images.
 - Operator-visible disclosure before first-time AI sample analysis.
+- Durable bounded enrichment progress that resumes after browser refresh and API-process restart.
+- Summary-first Ready / Needs attention / Excluded review, with only exception items requiring human resolution.
 - Bulk acceptance of normal cleaned-name proposals with exception review.
 - Confidence-based product-family bulk organization with ambiguous-family review.
 - Reuse of a confirmed Mapping Profile on the next matching inventory snapshot.
 - Reuse of Verified GTIN-backed canonical metadata across a second supermarket without rerunning product enrichment for that item.
 - Quarantine rather than silent overwrite when a new source conflicts materially with Verified GTIN metadata.
 - Distinct behavior for a malformed-present recurring row versus a genuinely absent row.
+- Explicit customer preview and publication of the Ready subset while unresolved items remain unpublished.
 - Rollback of one applied import.
 
-The detailed authoritative behavior is in `docs/specs/V5-002-catalog-import-and-canonical-enrichment.md` plus `docs/specs/V5-002A-grilling-fidelity-clarifications.md`.
+The detailed authoritative behavior is in `docs/specs/V5-002-catalog-import-and-canonical-enrichment.md`.
 
-The binding verification set is:
+The binding Phase 1 completion contract is `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`. Its primary authority is the real Owner Run: an owner-supplied supermarket export through the real Operator UI, API/Postgres runtime, configured real Gemini provider where required, publication path, and real Customer app with no mocked-provider/demo/fixture-only shortcut.
 
-- `v5/docs/GOLDEN_WORKBOOK_CORPUS.md`;
-- `v5/docs/GOLDEN_WORKBOOK_CORPUS_ADDENDUM.md`;
-- `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`;
-- `v5/docs/PHASE1_CATALOG_ACCEPTANCE_ADDENDUM.md`.
+`v5/docs/PHASE1_REGRESSION_CORPUS.md` is supporting regression evidence only. It must be green, but it can never substitute for a passing Owner Run.
 
-All applicable original and addendum cases/gates must pass together.
+**Phase 2 implementation does not begin until the Phase 1 Owner Run is PASS.**
 
 ## Phase 2 — cart and COD order
 
@@ -150,7 +149,7 @@ Add only failures observed or required by the pilot: authentication, idempotency
 
 ## Review gates for every slice
 
-1. Spec: does the behavior match V5-002, V5-002A, and accepted design decisions?
+1. Spec: does the behavior match V5-002 and the binding Phase 1 acceptance contract?
 2. Product: does the slice move a real supermarket closer to the customer commerce loop rather than reproducing infrastructure?
 3. Standards: is the module deep, is the interface small, and did we avoid speculative seams?
 4. Verification: focused behavior tests first, then the full v5 test command.

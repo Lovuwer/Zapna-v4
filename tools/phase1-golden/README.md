@@ -1,11 +1,14 @@
-# Phase 1 golden runner
+# Legacy Phase 1 golden runner
 
 For a start-to-finish operator walkthrough, including GitHub-built Android
 APKs, see
 [`docs/runbooks/phase1-demo.md`](../../docs/runbooks/phase1-demo.md).
 
-The golden runner owns one resumable, product-facing proof of the complete
-16-stage Phase 1 flow. Its runtime identity is only:
+This runner is retained legacy supporting automation. It can still exercise and diagnose the older 16-stage retained-stack flow, but it is **not** the v5 Phase 1 completion authority.
+
+Current v5 Phase 1 acceptance is the real Owner Run in `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`; the deterministic supporting cases live in `v5/docs/PHASE1_REGRESSION_CORPUS.md`. A successful command from this tool cannot substitute for that Owner Run.
+
+The runner's runtime identity is only:
 
 - the deployed Core image digest;
 - the repository migration head; and
@@ -31,8 +34,7 @@ pnpm phase1:golden:check -- --run <run-id> \
   --config /srv/zapna/golden/config.json
 ```
 
-`--api-only` is intended for backend iteration. Final acceptance requires an
-Android-backed run. Demo codes and allowlisted demo phone numbers are read
+`--api-only` is intended for backend iteration. For this legacy runner, its own complete retained-stack receipt requires Android-backed evidence; that receipt is still supporting evidence rather than v5 Phase 1 acceptance. Demo codes and allowlisted demo phone numbers are read
 from private files. Production OTP is read only through the runner's hidden
 TTY prompt; it is never a CLI argument, report field, or persisted secret.
 

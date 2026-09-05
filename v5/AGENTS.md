@@ -26,4 +26,7 @@ v5 is an isolated product-first reboot. v4 remains intact and is source material
 
 - Tests verify public behavior, not implementation details.
 - Run the smallest relevant test while implementing and `pnpm check` from `v5/` before completion.
+- For Phase 1 catalog work, `v5/docs/PHASE1_REGRESSION_CORPUS.md` is supporting regression evidence; it is not final acceptance.
+- Phase 1 is complete only after the real Owner Run in `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md` passes through the real Operator UI, API/Postgres runtime, configured Gemini provider where required, publication path, and Customer app.
+- Do not begin Phase 2 implementation while the Phase 1 Owner Run is failing or incomplete.
 - Review every PR against both the originating spec and these standards.

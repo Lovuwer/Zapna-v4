@@ -1,17 +1,16 @@
-# Phase 1 Workflow And Authority Map
+# Legacy Retained-Stack Phase 1 Workflow And Authority Map
 
-- **Status:** Accepted Phase 1 scope authority.
-- **Updated:** 2026-08-10.
+- **Status:** Legacy retained-stack reference; not v5 phase authority.
+- **Updated:** 2026-09-05.
 - **Canonical specifications:** `docs/specs`.
 - **Pilot boundary:** one invite-only supermarket, one owner-bound store, and
   exactly one outlet.
 
 ## Precedence
 
-This document is the current Phase 1 scope override. A `Phase 1 Pilot
-Disposition` in an owning specification has the same current authority. When
-older text in that file describes a broader Phase 1, the disposition and this
-map win. The broader text is retained only as future implementation reference.
+For the isolated v5 reboot, this document does **not** override V5-002 or the v5 phase boundary. v5 Phase 1 is the catalog/import tracer bullet defined by `docs/specs/V5-002-catalog-import-and-canonical-enrichment.md`, and its completion authority is `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`. Commerce/fulfilment implementation begins only after that Owner Run passes.
+
+The remainder of this map is retained as historical/retained-stack product reference for the broader pre-v5 pilot flow. A legacy `Phase 1 Pilot Disposition` may still explain that older stack, but it does not redefine v5 Phase 1.
 
 Root `specs/` remains legacy and excluded. Already-working implementation may
 remain in place, but it does not make a deferred capability a launch dependency
@@ -19,7 +18,7 @@ and must not be expanded until an accepted future scope reopens it.
 
 ## Product Outcome
 
-Phase 1 is complete only when one real supermarket can:
+The legacy retained-stack flow considered its broader Phase 1 complete only when one real supermarket could:
 
 ```text
 receive an invitation and create its owner account
@@ -136,7 +135,7 @@ candidate-bound retained-stack receipt:
 The receipt must prove the ordered product outcome above through public/
 generated clients and persisted side effects. Existing focused import, picker,
 rider, or operator receipts may be retained as supporting evidence, but missing
-secondary receipts cannot block the one golden journey.
+secondary receipts cannot block that retained-stack integration journey.
 
 Independent review remains required for the final meaningful diff and for
 auth, tenant, order/stock, and money boundaries. It is not repeated per

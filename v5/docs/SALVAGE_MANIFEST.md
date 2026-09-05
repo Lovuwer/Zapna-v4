@@ -13,7 +13,7 @@ Decisions use four labels: **CLONE**, **PORT**, **REFERENCE**, and **DEFER**.
 | Go Core handlers | PORT | Extract observable behavior only; rewrite behind v5 HTTP seam. |
 | Go pure rules/normalizers | PORT | Translate selectively when tests/examples prove the rule is still needed. |
 | SQL migrations/schema | REFERENCE | Use domain/schema knowledge; start v5 with a fresh minimal schema rather than migration history. |
-| Phase 1 golden runner | REFERENCE | Primary source for end-to-end commerce behavior and acceptance examples. |
+| Legacy Phase 1 runner | REFERENCE | Supporting source for historical end-to-end behavior and diagnostics only. It is not the v5 Phase 1 acceptance authority; the real Owner Run is. |
 | Catalog import mapping workflow | PORT | Keep upload -> parse -> map -> review -> publish behavior, collapse distributed machinery initially. |
 | Picker app | DEFER | Keep in v4 until pilot operations prove a dedicated picker surface is necessary. |
 | Rider app | DEFER | Keep in v4 until pilot operations prove a dedicated rider surface is necessary. |

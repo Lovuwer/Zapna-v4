@@ -141,7 +141,9 @@ plus SHA-256 checksums.
 
 Play Store submission remains separate.
 
-## Final acceptance
+## Legacy retained-stack acceptance receipt
+
+The commands below remain available to verify the older 16-stage retained-stack production journey. They are supporting operational evidence only and do not constitute v5 Phase 1 acceptance. Current v5 Phase 1 completion follows the real Owner Run in `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`.
 
 When human OTP input is explicitly available:
 
@@ -158,5 +160,5 @@ pnpm phase1:golden:check -- \
   --config /srv/zapna/golden-private/production.json
 ```
 
-Production is accepted only when all 16 stages are green on one runtime
-identity with Android-backed customer, picker, and rider outcomes.
+This legacy retained-stack receipt is complete only when all 16 stages are green on one runtime
+identity with Android-backed customer, picker, and rider outcomes. It does not override the v5 Owner Run completion rule.

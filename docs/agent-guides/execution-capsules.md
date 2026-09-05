@@ -3,7 +3,7 @@
 Execution capsules and journey ledgers are retained for optional manual audits.
 They are not implementation, pull-request, or Phase 1 golden-run prerequisites.
 For normal work, use the owning module's focused tests and `pnpm verify:fast`.
-For the executable Phase 1 proof, use `pnpm phase1:golden`.
+For v5 Phase 1 completion, follow the real Owner Run in `v5/docs/PHASE1_CATALOG_ACCEPTANCE.md`. `pnpm phase1:golden` is retained legacy diagnostic/integration evidence only and cannot substitute for that Owner Run.
 
 When an operator explicitly chooses the legacy audit path, `repo:context` can
 still recommend a capsule and the commands below remain available under their
