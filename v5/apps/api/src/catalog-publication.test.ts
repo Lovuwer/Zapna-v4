@@ -26,7 +26,7 @@ const DEFAULT_ROWS = [
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 
 test("golden 40: sanitized real pilot export completes the first import into native customer Product families", async () => {
-  const supportUrl = new URL("../../operator-dashboard/src/imports/golden40-fixture.test-support.mjs", import.meta.url);
+  const supportUrl = new URL("./golden40-fixture.test-support.mjs", import.meta.url);
   const { detectGolden40Table, detectedGolden40SnapshotsBackend } = await import(supportUrl.href);
   const fixtureUrl = new URL("../../../fixtures/catalog/40-real-pilot-export.xlsx", import.meta.url);
   const [table, metadataText] = await Promise.all([
