@@ -458,15 +458,19 @@ export function CartCloneRoute() {
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: getAllProducts,
   });
-  const { data: priceDropProducts, isError: priceDropProductsFailed } = useQuery({
-    queryKey: ['cart-clone', 'price-drop-recommendations'],
-    staleTime: Number.POSITIVE_INFINITY,
-    queryFn: () => getPriceDropProducts(RECOMMENDATION_SLOTS),
-  });
   const cartProductIds = useMemo(
     () => new Set(lines.map((line) => line.productId)),
     [lines]
   );
+  const priceDropExclusions = useMemo(
+    () => [...cartProductIds].sort(),
+    [cartProductIds]
+  );
+  const { data: priceDropProducts, isError: priceDropProductsFailed } = useQuery({
+    queryKey: ['cart-clone', 'price-drop-recommendations', priceDropExclusions],
+    staleTime: Number.POSITIVE_INFINITY,
+    queryFn: () => getPriceDropProducts(RECOMMENDATION_SLOTS, priceDropExclusions),
+  });
   /**
    * Which products each widget shows, decided by rules the app already has rather than by new
    * ones invented for a WebView:

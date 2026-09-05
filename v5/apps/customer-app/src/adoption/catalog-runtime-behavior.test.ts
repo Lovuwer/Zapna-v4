@@ -179,14 +179,16 @@ test('Gate I executes the native Product catalog through landing, PDP, and exact
   assert.equal(allProducts[0]?.variants[1]?.displayOriginalPrice, '₹45');
 
   apiCalls.length = 0;
-  const dealProducts = await catalog.getPriceDropProducts(8);
+  const dealProducts = await catalog.getPriceDropProducts(8, ['product:already-in-cart']);
   assert.deepEqual(dealProducts.map((product) => product.id), [cocaCola.id]);
   const dealCalls = apiCalls.filter((call) => call.path === '/v1/catalog/products');
   assert.equal(dealCalls.length, 1);
   assert.deepEqual(requestQuery(dealCalls[0]?.options), {
     limit: 8,
     sort: 'discount',
+    in_stock: true,
     price_drop: true,
+    exclude_product_id: ['product:already-in-cart'],
   });
 
   const landing = await getLanding();

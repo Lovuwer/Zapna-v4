@@ -17,7 +17,8 @@
           { "name": "max_price", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
           { "name": "bestseller", "in": "query", "schema": { "type": "boolean" } },
           { "name": "in_stock", "in": "query", "schema": { "type": "boolean" } },
-          { "name": "price_drop", "in": "query", "schema": { "type": "boolean" } }
+          { "name": "price_drop", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "exclude_product_id", "in": "query", "schema": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1 } } }
         ],
         "responses": {
           "200": {

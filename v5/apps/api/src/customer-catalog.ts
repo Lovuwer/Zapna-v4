@@ -46,6 +46,7 @@ interface CatalogListQuery {
   in_stock?: CatalogQueryValue;
   bestseller?: CatalogQueryValue;
   price_drop?: CatalogQueryValue;
+  exclude_product_id?: CatalogQueryValue;
 }
 
 interface CategoryListQuery {
@@ -61,6 +62,7 @@ interface CatalogFilterQuery {
   inStock?: boolean;
   bestseller?: boolean;
   priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
 }
 
 interface CatalogProductParams {
@@ -219,11 +221,22 @@ function readOptionalScalarFilter(value: CatalogQueryValue): string | undefined 
   return typeof value === "string" ? value : null;
 }
 
+function readOptionalStringListFilter(value: CatalogQueryValue): readonly string[] | undefined | null {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : [value];
+  if (values.length > 100) return null;
+  const normalized = values.map((entry) => entry.trim());
+  if (normalized.some((entry) => entry.length === 0)) return null;
+  return [...new Set(normalized)];
+}
+
 function filterProducts(products: readonly CatalogProductRecord[], query: CatalogFilterQuery): readonly CatalogProductRecord[] {
   const category = query.category_id?.trim();
   const search = query.search?.trim().toLowerCase();
   const brand = query.brand?.trim().toLowerCase();
+  const excludedProductIds = new Set(query.excludedProductIds ?? []);
   return products.filter((product) => {
+    if (excludedProductIds.has(product.id)) return false;
     if (query.bestseller === true) return false;
     if (category && product.categoryId !== category && product.subcategoryId !== category) return false;
     if (brand && product.brand?.toLowerCase() !== brand) return false;
@@ -444,11 +457,12 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
       const inStock = parseOptionalBooleanFilter(request.query.in_stock);
       const bestseller = parseOptionalBooleanFilter(request.query.bestseller);
       const priceDrop = parseOptionalBooleanFilter(request.query.price_drop);
-      if (categoryId === null || search === null || sort === null || brand === null || maxPrice === null || inStock === null || bestseller === null || priceDrop === null) {
+      const excludedProductIds = readOptionalStringListFilter(request.query.exclude_product_id);
+      if (categoryId === null || search === null || sort === null || brand === null || maxPrice === null || inStock === null || bestseller === null || priceDrop === null || excludedProductIds === null) {
         return reply.code(400).send({
           error: {
             code: "invalid_catalog_query",
-            detail: "catalog filters must each be supplied at most once",
+            detail: "catalog filters are invalid or exceed their supported cardinality",
           },
         });
       }
@@ -467,6 +481,7 @@ export function registerCustomerCatalogRoutes(app: FastifyInstance, catalogState
         ...(inStock === undefined ? {} : { inStock }),
         ...(bestseller === undefined ? {} : { bestseller }),
         ...(priceDrop === undefined ? {} : { priceDrop }),
+        ...(excludedProductIds === undefined ? {} : { excludedProductIds }),
       }).map(toCustomerProduct), sort, search);
       const pageProducts = products.slice(offset, offset + limit);
       const nextOffset = offset + pageProducts.length;

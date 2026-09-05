@@ -186,6 +186,56 @@ test("customer catalog rejects repeated scalar filters instead of throwing", asy
   });
 });
 
+test("discount recommendations apply stock and cart exclusions before the page limit", async () => {
+  const catalogState = createCatalogState();
+  const products = Array.from({ length: 11 }, (_, index) => ({
+    id: `product:deal-${index}`,
+    name: `Deal ${index}`,
+    images: [],
+    categoryId: "snacks-drinks",
+    etaMins: 0,
+    variants: [{
+      id: `listing:deal-${index}`,
+      label: "1 pack",
+      price: 100 + index,
+      mrp: 1000,
+      displayPrice: `Rs ${100 + index}`,
+      displayOriginalPrice: "Rs 1000",
+      displayDiscount: `${90 - index}% OFF`,
+      unitLabel: "1 pack",
+      inStock: index !== 0,
+      packBaseQuantity: 1,
+    }],
+  }));
+  await catalogState.publishFirstScope("store:deals", "outlet:deals", {
+    publicationKey: "deal-recommendations",
+    products,
+    result: { summary: { total: products.length, published: products.length, unpublished: 0 }, rows: [] },
+  });
+  const app = buildApp({ catalogState });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products?price_drop=true&in_stock=true&sort=discount&limit=8&exclude_product_id=product%3Adeal-1&exclude_product_id=product%3Adeal-2",
+      headers: {
+        "x-zapna-store-id": "store:deals",
+        "x-zapna-outlet-id": "outlet:deals",
+      },
+    });
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(
+      response.json().data.products.map((product: { id: string }) => product.id),
+      Array.from({ length: 8 }, (_, index) => `product:deal-${index + 3}`),
+    );
+    assert.equal(response.json().data.products.length, 8);
+    assert.equal(response.json().data.total, 8);
+    assert.equal(response.json().data.page.has_more, false);
+  } finally {
+    await app.close();
+  }
+});
+
 test("customer catalog isolates exact listing identity, price, and stock by store scope", async () => {
   await withApp(async (app) => {
     const [pilotResponse, secondaryResponse] = await Promise.all([

@@ -170,6 +170,7 @@ type ProductListOptions = {
   bestseller?: boolean;
   inStock?: boolean;
   priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
 };
 
 async function listProductPage(options: ProductListOptions = {}): Promise<CatalogProductPage> {
@@ -207,6 +208,7 @@ async function fetchProductPage(options: {
   bestseller?: boolean;
   inStock?: boolean;
   priceDrop?: boolean;
+  excludedProductIds?: readonly string[];
   limit?: number;
   cursor?: string;
 } = {}): Promise<CatalogProductPage> {
@@ -225,6 +227,9 @@ async function fetchProductPage(options: {
         ...(options.bestseller !== undefined ? { bestseller: options.bestseller } : {}),
         ...(options.inStock !== undefined ? { in_stock: options.inStock } : {}),
         ...(options.priceDrop !== undefined ? { price_drop: options.priceDrop } : {}),
+        ...(options.excludedProductIds?.length
+          ? { exclude_product_id: [...options.excludedProductIds] }
+          : {}),
       },
     },
   });
@@ -257,11 +262,24 @@ export function getAllProducts(): Promise<Product[]> {
   return listProducts();
 }
 
-export async function getPriceDropProducts(limit: number): Promise<Product[]> {
+export async function getPriceDropProducts(
+  limit: number,
+  excludedProductIds: readonly string[] = [],
+): Promise<Product[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > PRODUCT_PAGE_SIZE) {
     throw new CatalogApiError('request_failed');
   }
-  return (await fetchProductPage({ priceDrop: true, sort: 'discount', limit })).products;
+  const exclusions = [...new Set(excludedProductIds.map((id) => id.trim()))];
+  if (exclusions.length > 100 || exclusions.some((id) => id.length === 0)) {
+    throw new CatalogApiError('request_failed');
+  }
+  return (await fetchProductPage({
+    priceDrop: true,
+    inStock: true,
+    sort: 'discount',
+    limit,
+    excludedProductIds: exclusions,
+  })).products;
 }
 
 export function searchProducts(query: string): Promise<Product[]> {

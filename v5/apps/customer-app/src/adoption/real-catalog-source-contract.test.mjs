@@ -49,7 +49,8 @@ test('category PLP delegates price-drop filtering and counts to the catalog serv
   assert.doesNotMatch(catalog, /getCategoryPriceDropCount/);
   assert.doesNotMatch(landing, /filter\(hasPriceDrop\)/);
   assert.match(catalog, /getPriceDropProducts/);
-  assert.match(cartClone, /getPriceDropProducts\(RECOMMENDATION_SLOTS\)/);
+  assert.match(cartClone, /getPriceDropProducts\(RECOMMENDATION_SLOTS, priceDropExclusions\)/);
+  assert.match(cartClone, /price-drop-recommendations', priceDropExclusions/);
   assert.doesNotMatch(cartClone, /hasPriceDrop/);
   assert.doesNotMatch(cartClone, /sortProducts/);
 });

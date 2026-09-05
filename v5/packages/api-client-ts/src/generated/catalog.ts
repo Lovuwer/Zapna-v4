@@ -132,6 +132,7 @@ export interface operations {
                 bestseller?: boolean;
                 in_stock?: boolean;
                 price_drop?: boolean;
+                exclude_product_id?: string[];
             };
             header: {
                 "X-Zapna-Store-ID": components["parameters"]["StoreId"];
