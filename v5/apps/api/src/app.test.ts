@@ -282,6 +282,37 @@ test("product detail is addressed by Product identity and scoped to the requeste
   });
 });
 
+test("product detail reads only the requested Product instead of loading the whole catalog", async () => {
+  const backingState = await createTestCustomerCatalogState();
+  const catalogState = {
+    ...backingState,
+    async readScope() {
+      throw new Error("whole-catalog read must not be used for Product detail");
+    },
+  };
+  const app = buildApp({ catalogState });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/catalog/products/product%3Acoca-cola-original",
+      headers: PILOT_SCOPE_HEADERS,
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().data.product.id, "product:coca-cola-original");
+    assert.deepEqual(
+      response.json().data.product.variants.map((variant: { id: string }) => variant.id),
+      [
+        "listing:coca-cola-original:250ml",
+        "listing:coca-cola-original:750ml",
+        "listing:coca-cola-original:2l",
+      ],
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 test("catalog pagination rejects an invalid cursor at the public HTTP seam", async () => {
   await withApp(async (app) => {
     const response = await app.inject({

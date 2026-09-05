@@ -54,6 +54,20 @@ test('category PLP delegates price-drop filtering and counts to the catalog serv
   assert.doesNotMatch(cartClone, /sortProducts/);
 });
 
+test('cart recommendation architecture has no captured-descriptor Product fallback', async () => {
+  const [cartClone, bridge] = await Promise.all([
+    readFile(join(appRoot, 'src', 'features', 'cart-clone', 'CartCloneRoute.tsx'), 'utf8'),
+    readFile(join(appRoot, 'src', 'features', 'cart-clone', 'bridge.ts'), 'utf8'),
+  ]);
+
+  assert.doesNotMatch(cartClone, /RECOMMENDATION_CATALOG\.set/);
+  assert.doesNotMatch(cartClone, /categoryId:\s*'cart-recommendations'/);
+  assert.doesNotMatch(cartClone, /recommendationVariantId/);
+  assert.match(cartClone, /if \(!tileProduct \|\| !tileVariant\) return;/);
+  assert.match(bridge, /if \(!s\.recommendationTiles\)/);
+  assert.match(bridge, /recShow\(forgetWidget, false\)/);
+  assert.match(bridge, /recShow\(dealsWidget, false\)/);
+});
 test('product cards, PDP, and add-stepper preserve the default Variant and exact cart identity', async () => {
   const [card, sheet, stepper, cart] = await Promise.all([
     readFile(join(appRoot, 'src', 'components', 'product', 'ProductCard.tsx'), 'utf8'),

@@ -314,47 +314,30 @@ export const isCartCloneProductLine = (line: CartLine): boolean =>
   line.productId.startsWith(CART_CLONE_PRODUCT_PREFIX);
 
 /**
- * Every cart line as a document line. Real lines carry the catalogue variant's own
- * `price`/`mrp` (a catalogue fact, never a computed amount — SYS-20); lines the document
- * itself contributed keep their captured catalogue entry.
+ * Every real cart line as a document line. Captured recommendation-only products are ignored;
+ * only catalogue-backed Products may be added to the cart.
  */
 export function cartCloneHydrationLines(
   lines: readonly CartLine[],
-  variants: ReadonlyMap<string, Variant>,
-  cloneCatalog: ReadonlyMap<string, { rootId: string; price: number; mrp: number }>
+  variants: ReadonlyMap<string, Variant>
 ): CartCloneHydrationLine[] {
-  return [
-    ...lines.flatMap((line) => {
-      const variant = variants.get(line.variantId);
-      if (isCartCloneProductLine(line) || !variant) return [];
-      const id = cartLineCloneId(line);
-      return [
-        {
-          id,
-          rootId: id,
-          name: line.name,
-          label: line.label || variant.label,
-          price: variant.price,
-          mrp: variant.mrp,
-          qty: line.qty,
-          image: CART_CLONE_LINE_ARTWORK,
-        },
-      ];
-    }),
-    ...lines.flatMap((line) =>
-      isCartCloneProductLine(line)
-        ? [
-            {
-              ...cloneCatalog.get(line.productId),
-              id: line.productId,
-              name: line.name,
-              label: line.label,
-              qty: line.qty,
-            },
-          ]
-        : []
-    ),
-  ];
+  return lines.flatMap((line) => {
+    const variant = variants.get(line.variantId);
+    if (isCartCloneProductLine(line) || !variant) return [];
+    const id = cartLineCloneId(line);
+    return [
+      {
+        id,
+        rootId: id,
+        name: line.name,
+        label: line.label || variant.label,
+        price: variant.price,
+        mrp: variant.mrp,
+        qty: line.qty,
+        image: CART_CLONE_LINE_ARTWORK,
+      },
+    ];
+  });
 }
 
 export function isAllowedCartCloneNavigation(url: string): boolean {
@@ -928,15 +911,22 @@ const CART_CLONE_IMAGE_PASS = `
  * lazy-load placeholders; a rail with no tiles at all hides its whole `cart-widget`. Hidden, not
  * removed — the next hydrate can light them again when the cart changes.
  *
- * Fail closed: with no `recommendationTiles` nothing here runs at all.
+ * Fail closed: until authoritative recommendation tiles exist, both captured widgets are hidden.
  */
 const CART_CLONE_RECOMMENDATION_PASS = `
-  if (s.recommendationTiles) {
-    var recShow = function (node, shown) {
-      if (!node) return;
-      if (shown) node.removeAttribute('data-zapna-recommendation-empty');
-      else node.setAttribute('data-zapna-recommendation-empty', 'true');
-    };
+  var recShow = function (node, shown) {
+    if (!node) return;
+    if (shown) node.removeAttribute('data-zapna-recommendation-empty');
+    else node.setAttribute('data-zapna-recommendation-empty', 'true');
+  };
+  var forgetRoot = document.getElementById('item-carousel_collection-ux4');
+  var dealsRoot = document.querySelector('[data-testid="claim-stealdeal-container"]');
+  var forgetWidget = forgetRoot && (forgetRoot.closest('[data-testid="cart-widget"]') || forgetRoot);
+  var dealsWidget = dealsRoot && (dealsRoot.closest('[data-testid="cart-widget"]') || dealsRoot);
+  if (!s.recommendationTiles) {
+    recShow(forgetWidget, false);
+    recShow(dealsWidget, false);
+  } else {
     var recSwap = function (card, from, to) {
       if (!from || from === to) return;
       var walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null);
@@ -1026,12 +1016,12 @@ const CART_CLONE_RECOMMENDATION_PASS = `
       });
     };
     recFill(
-      document.getElementById('item-carousel_collection-ux4'),
+      forgetRoot,
       '[role="list"] > [role="listitem"]',
       s.recommendationTiles.forget
     );
     recFill(
-      document.querySelector('[data-testid="claim-stealdeal-container"]'),
+      dealsRoot,
       '[data-testid="claim-stealdeal-item-container"]',
       s.recommendationTiles.deals
     );

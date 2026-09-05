@@ -14,9 +14,10 @@ test("Postgres customer catalog reads publication, products, and listings from o
   const token = `${process.pid}-${Date.now()}`;
   const storeId = `read-snapshot-store-${token}`;
   const outletId = `read-snapshot-outlet-${token}`;
+  const stateApplicationName = `zapna-t14-read-state-${token}`;
   const baseline = scopeRecord("publication-old", "Baseline Cola", 4000, "parse-old", "2026-08-30T00:01:00.000Z");
   const next = scopeRecord("publication-new", "New Cola", 4200, "parse-new", "2026-08-30T00:02:00.000Z");
-  const state = createPostgresCatalogState(TEST_DATABASE_URL);
+  const state = createPostgresCatalogState(withApplicationName(TEST_DATABASE_URL, stateApplicationName));
   await state.publishFirstScope(storeId, outletId, baseline);
 
   const locker = postgres(TEST_DATABASE_URL, {
@@ -78,7 +79,7 @@ test("Postgres customer catalog reads publication, products, and listings from o
     await waitForBlockedQuery(control, `zapna-t14-read-writer-${token}`, "LOCK TABLE zapna_v5_catalog_products");
 
     const readRun = state.readScope(storeId, outletId);
-    await waitForAnyBlockedProductRead(control);
+    await waitForBlockedApplication(control, stateApplicationName);
     releaseOuterLock();
 
     const [read] = await Promise.all([readRun, writerRun, lockerRun]);
@@ -101,6 +102,74 @@ test("Postgres customer catalog reads publication, products, and listings from o
       writer.end({ timeout: 5 }),
       control.end({ timeout: 5 }),
     ]);
+  }
+});
+
+test("Postgres Product lookup returns only the requested Product and preserves scope-not-found semantics", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  assert.ok(TEST_DATABASE_URL);
+  const token = `${process.pid}-${Date.now()}`;
+  const storeId = `product-lookup-store-${token}`;
+  const outletId = `product-lookup-outlet-${token}`;
+  const baseline = scopeRecord(
+    "product-lookup-publication",
+    "Lookup Cola",
+    4000,
+    "parse-product-lookup",
+    "2026-08-30T00:01:00.000Z",
+  );
+  const requested: CatalogProductRecord = {
+    id: "product:lookup-tea",
+    name: "Lookup Tea",
+    images: [],
+    categoryId: "tea-coffee",
+    etaMins: 0,
+    variants: [{
+      id: "listing:lookup-tea:250g",
+      label: "250 g",
+      price: 14000,
+      mrp: 15000,
+      displayPrice: "Rs 140",
+      displayOriginalPrice: "Rs 150",
+      displayDiscount: "7% OFF",
+      unitLabel: "250 g",
+      inStock: true,
+      packBaseQuantity: 250,
+      source: {
+        sourceProductIdentity: "LOOKUP-TEA",
+        itemCode: "LOOKUP-TEA",
+        barcode: null,
+        rawName: "Lookup Tea 250 g",
+        rawCategory: "TEA",
+        sellingPricePaise: 14000,
+        mrpPaise: 15000,
+        stockQuantity: 4,
+        onlineStockQuantity: 4,
+        available: true,
+      },
+    }],
+  };
+  const state = createPostgresCatalogState(TEST_DATABASE_URL);
+  try {
+    await state.publishFirstScope(storeId, outletId, {
+      ...baseline,
+      products: [...baseline.products, requested],
+      result: { summary: { total: 2, published: 2, unpublished: 0 }, rows: [] },
+    });
+
+    const found = await state.readProduct(storeId, outletId, requested.id);
+    assert.equal(found.scopeExists, true);
+    assert.equal(found.product?.id, requested.id);
+    assert.deepEqual(found.product?.variants.map((variant) => variant.id), ["listing:lookup-tea:250g"]);
+
+    const missingProduct = await state.readProduct(storeId, outletId, "product:not-here");
+    assert.deepEqual(missingProduct, { scopeExists: true, product: null });
+
+    const missingScope = await state.readProduct("store:not-here", outletId, requested.id);
+    assert.deepEqual(missingScope, { scopeExists: false, product: null });
+  } finally {
+    await state.close();
   }
 });
 
@@ -173,19 +242,25 @@ async function waitForBlockedQuery(
   throw new Error(`Timed out waiting for blocked query from ${applicationName}`);
 }
 
-async function waitForAnyBlockedProductRead(
+async function waitForBlockedApplication(
   control: ReturnType<typeof postgres>,
+  applicationName: string,
 ): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const rows = await control<Readonly<{ query: string; wait_event_type: string | null }>[]>`
-      SELECT query, wait_event_type
+    const rows = await control<Readonly<{ wait_event_type: string | null }>[]>`
+      SELECT wait_event_type
       FROM pg_stat_activity
-      WHERE state = 'active'
-        AND query LIKE '%SELECT product_id, presentation_json%'
-        AND query LIKE '%FROM zapna_v5_catalog_products%'
+      WHERE application_name = ${applicationName}
+        AND state = 'active'
     `;
     if (rows.some((row) => row.wait_event_type === "Lock")) return;
     await delay(10);
   }
-  throw new Error("Timed out waiting for the customer catalog product read to block");
+  throw new Error(`Timed out waiting for blocked catalog read from ${applicationName}`);
+}
+
+function withApplicationName(connectionString: string, applicationName: string): string {
+  const url = new URL(connectionString);
+  url.searchParams.set("application_name", applicationName);
+  return url.toString();
 }
