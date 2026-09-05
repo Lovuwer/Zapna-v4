@@ -12,6 +12,22 @@ _Avoid_: Marketplace seller, Zapna merchant
 The software orchestrator. Zapna does not become the seller of record merely because it presents a catalog or coordinates ordering.
 _Avoid_: Seller of record
 
+**Outlet address**:
+The human-readable structured postal address for one supermarket outlet. It may be suggested from a map/place provider and corrected by the Owner, but it is distinct from the outlet's confirmed geographic point.
+_Avoid_: Outlet pin, coordinates
+
+**Outlet pin**:
+The Owner-confirmed geographic point for one supermarket outlet. It is the centre used for delivery serviceability and the store pickup/navigation destination for Riders. The Owner's current device location is never assumed to be the Outlet pin.
+_Avoid_: Owner location, Google place result, typed latitude/longitude
+
+**Serviceability policy**:
+The Owner-controlled rule that combines the confirmed Outlet pin with a positive Delivery radius to decide whether a confirmed Customer delivery pin is eligible for new delivery admission. Changes apply to future admission; an already admitted Order keeps its frozen serviceability promise.
+_Avoid_: Visual map circle, current device location, route-optimization result
+
+**Delivery radius**:
+The maximum geographic distance from the confirmed Outlet pin within which a confirmed Customer delivery pin may be serviceable for new Orders.
+_Avoid_: Driving distance, polygon zone
+
 **Owner**:
 The supermarket actor who controls store configuration and workforce membership.
 _Avoid_: Platform admin
@@ -25,7 +41,7 @@ The supermarket worker who self-claims eligible orders and resolves each line as
 _Avoid_: Warehouse operator
 
 **Rider**:
-The supermarket worker who self-claims packed delivery tasks and records pickup, collection, delivery, or failure.
+The supermarket worker who self-claims one released Delivery Run and executes its ordered Delivery stops, recording pickup, COD collection, delivery, or failure for each stop.
 _Avoid_: Third-party logistics provider
 
 **Source SKU**:
@@ -97,12 +113,40 @@ A separate operator workflow for store-defined produce and fixed-pack items that
 _Avoid_: Separate produce inventory system
 
 **Order-bound stock commitment**:
-Stock deducted atomically when an order is created in Awaiting payment or COD/pay-at-pickup state and released only by a legal cancellation, payment expiry/failure, or verified recovery transition.
+Stock deducted atomically when an Order is created in Awaiting payment or COD/pay-at-pickup state. A legal pre-fulfilment cancellation/recovery may release it; successful fulfilment converts it into a Fulfilled stock movement rather than making the quantity sellable again.
 _Avoid_: Cart reservation
+
+**Fulfilled stock movement**:
+A Zapna-owned record that quantity physically left supermarket inventory through a fulfilled Order. It continues reducing Sellable stock after delivery until an explicit verified reconciliation establishes that the supermarket's source inventory now accounts for that movement.
+_Avoid_: Released commitment, inferred POS sale
+
+**Sellable stock**:
+The quantity Zapna may admit into new customer Orders after combining the supermarket's latest imported source stock with active Order-bound stock commitments, unreconciled Fulfilled stock movements, Stock discrepancies, and verified stock corrections. A recurring stock import never silently resurrects quantity already committed, fulfilled but unreconciled, or physically disproven.
+_Avoid_: Raw imported stock, cart stock
+
+**Stock discrepancy**:
+An operator-visible fact that physical picking disproved the currently sellable quantity for a Store Listing. An Unavailable picker decision may reduce the Order and COD amount, but the missing quantity is not returned to Sellable stock until a verified stock correction or later trusted source snapshot supports it.
+_Avoid_: Automatic restock
 
 **Delivery window**:
 An operator-configured scheduled-delivery interval with its own order-count capacity.
 _Avoid_: Instant-delivery promise
+
+**Delivery Run**:
+A supermarket delivery workload containing one or more packed Orders for the same Delivery window. Zapna proposes Delivery Runs, an Operator may review or rearrange them, the Operator releases them, and one Rider self-claims the whole run.
+_Avoid_: Individual rider order, route optimization result
+
+**Delivery stop**:
+One Order within a Delivery Run, with its own destination, COD obligation, delivery outcome, and failure state.
+_Avoid_: Delivery Run
+
+**Dispatch**:
+The supermarket operation of grouping packed Orders into Delivery Runs, reviewing readiness, releasing runs to Riders, and handling failed Delivery stops.
+_Avoid_: Third-party logistics marketplace
+
+**Ordering mode**:
+The supermarket's admission control for new Orders: Open admits eligible Orders, Busy protects the nearest/current Delivery window while later capacity may remain available, and Pause admits no new Orders while customers may continue browsing.
+_Avoid_: Store open hours
 
 **Pickup window**:
 An operator-configured store-pickup interval with capacity independent from delivery capacity.
