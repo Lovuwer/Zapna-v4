@@ -56,8 +56,8 @@ test("golden 40: sanitized real pilot export completes the first import into nat
   assert.equal(metadata.source_binding.detected_header_row_number, 1);
   assert.equal(metadata.source_binding.data_row_count, 6144);
   assert.equal(metadata.sanitization.fixture, "40-real-pilot-export.xlsx");
-  assert.equal(metadata.sanitization.sha256, "sha256:8b5554edf2c3e8b64ba5413cd129e357ae3b47628f3c541c200d5841da40da5c");
-  assert.equal(metadata.sanitization.size_bytes, 224634);
+  assert.equal(metadata.sanitization.sha256, "sha256:d03b698a4c2f31a9b7d25630596cd82cfabc8b3d205dfd3921c5f27cddf6d788");
+  assert.equal(metadata.sanitization.size_bytes, 224257);
   assert.equal(metadata.sanitization.sheet_name, "FRESH637");
   assert.equal(table.sourceType, "xlsx");
   assert.equal(table.sheetName, metadata.sanitization.sheet_name);

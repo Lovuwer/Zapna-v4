@@ -20,10 +20,10 @@
   },
   "sanitization": {
     "fixture": "40-real-pilot-export.xlsx",
-    "sha256": "sha256:8b5554edf2c3e8b64ba5413cd129e357ae3b47628f3c541c200d5841da40da5c",
-    "size_bytes": 224634,
+    "sha256": "sha256:d03b698a4c2f31a9b7d25630596cd82cfabc8b3d205dfd3921c5f27cddf6d788",
+    "size_bytes": 224257,
     "sheet_name": "FRESH637",
     "row_count": 6144,
-    "policy": "Preserve the detected pilot workbook sheet/table scale, header row, column order and commerce value shapes while replacing every source product fact with synthetic acceptance data."
+    "policy": "Preserve the detected pilot workbook sheet/table scale, header row, column order and commerce value shapes while replacing every source product fact with synthetic acceptance data and clearing package-level author/modifier metadata."
   }
 }
