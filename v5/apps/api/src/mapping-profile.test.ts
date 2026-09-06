@@ -317,6 +317,34 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
       ]
     );
 
+    const replayed = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
+      payload: {
+        proposalId: proposal.proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: decisions
+      }
+    });
+    assert.equal(replayed.statusCode, 200);
+    assert.equal(replayed.json().mappingProfileId, profile.mappingProfileId);
+
+    const changedReplay = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
+      payload: {
+        proposalId: proposal.proposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "ITEMCODE",
+        mappings: decisions.map((decision) => decision.sourceHeader === "RATE"
+          ? { ...decision, targetField: "mrp_paise" }
+          : decision)
+      }
+    });
+    assert.equal(changedReplay.statusCode, 409);
+    assert.equal(changedReplay.json().code, "mapping.confirmation_conflict");
+
     const readBack = await app.inject({
       method: "GET",
       url: `/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles/${profile.mappingProfileId}`

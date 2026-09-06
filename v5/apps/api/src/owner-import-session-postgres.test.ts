@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import postgres from "postgres";
 import {
   buildApp,
   createPostgresCatalogState,
+  type CatalogState,
   type SourceSkuPreviewBackend,
 } from "./app.js";
 
@@ -25,6 +27,10 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
     ["parse-first", { version: 1, rows: [["SKU-1", "Cola 750ml", "42", "14", "promo"]] }],
     ["parse-recurring", { version: 2, rows: [["SKU-1", "Cola 750ml", "43", "12", "changed note"]] }],
     ["parse-enrich-concurrent", { version: 3, rows: [["SKU-2", "Orange Soda 1L", "60", "9", ""]] }],
+    ["parse-attention", { version: 4, rows: [
+      ["SKU-A1", "ATTENTION Cola 750ml", "44", "8", ""],
+      ["SKU-A2", "ATTENTION Orange 1L", "61", "7", ""],
+    ] }],
   ]));
   const firstApp = buildTestApp(backend);
   let firstClosed = false;
@@ -136,6 +142,82 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
       await Promise.all([concurrentMappingA.close(), concurrentMappingB.close()]);
     }
 
+    const conflictingConfirmationProposal = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        parseRunId: "parse-mapping-confirm-conflict",
+        parseRunVersion: 10,
+        sheetName: "Alternate Confirm",
+        headerRowNumber: 1,
+        headers: ["ALTID", "ALTNAME", "ALTVALUE"],
+        rows: [["ALT-2", "Alternate product", "55"]],
+      },
+    });
+    assert.equal(conflictingConfirmationProposal.statusCode, 201, conflictingConfirmationProposal.body);
+    const conflictingConfirmationProposalId = conflictingConfirmationProposal.json().proposalId as string;
+
+    let concurrentProfileSaves = 0;
+    let releaseConcurrentProfileSaves!: () => void;
+    const concurrentProfileSavesMayContinue = new Promise<void>((resolve) => {
+      releaseConcurrentProfileSaves = resolve;
+    });
+    const mappingConfirmationState = (): CatalogState => {
+      const base = createPostgresCatalogState(TEST_DATABASE_URL);
+      return {
+        ...base,
+        async saveMappingProfile(record) {
+          if (record.proposalId === conflictingConfirmationProposalId) {
+            concurrentProfileSaves += 1;
+            if (concurrentProfileSaves === 2) releaseConcurrentProfileSaves();
+            await concurrentProfileSavesMayContinue;
+          }
+          return base.saveMappingProfile(record);
+        },
+      };
+    };
+    const conflictingConfirmationA = buildTestApp(backend, mappingConfirmationState());
+    const conflictingConfirmationB = buildTestApp(backend, mappingConfirmationState());
+    try {
+      const baseConfirmation = {
+        proposalId: conflictingConfirmationProposalId,
+        humanConfirmed: true,
+        sourceProductIdentity: "ALTID",
+      };
+      const [left, right] = await Promise.all([
+        conflictingConfirmationA.inject({
+          method: "POST",
+          url: `${operator}/mapping-profiles`,
+          payload: {
+            ...baseConfirmation,
+            mappings: [
+              { sourceHeader: "ALTID", targetField: "item_code" },
+              { sourceHeader: "ALTNAME", targetField: "display_name" },
+              { sourceHeader: "ALTVALUE", targetField: "selling_price_paise" },
+            ],
+          },
+        }),
+        conflictingConfirmationB.inject({
+          method: "POST",
+          url: `${operator}/mapping-profiles`,
+          payload: {
+            ...baseConfirmation,
+            mappings: [
+              { sourceHeader: "ALTID", targetField: "item_code" },
+              { sourceHeader: "ALTNAME", targetField: "display_name" },
+              { sourceHeader: "ALTVALUE", targetField: "mrp_paise" },
+            ],
+          },
+        }),
+      ]);
+      assert.deepEqual([left.statusCode, right.statusCode].sort(), [201, 409]);
+      const conflict = left.statusCode === 409 ? left : right;
+      assert.equal(conflict.json().code, "mapping.confirmation_conflict");
+    } finally {
+      await Promise.all([conflictingConfirmationA.close(), conflictingConfirmationB.close()]);
+    }
+
     const recurringSession = await secondApp.inject({
       method: "GET",
       url: `${operator}/owner-import-session?parseRunId=parse-recurring&parseRunVersion=2`,
@@ -153,8 +235,27 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
     const enrichmentProposalId = enrichmentProposal.json().proposalId as string;
     assert.equal(provider.enrichmentCalls, 1);
 
-    const concurrentEnrichmentA = buildTestApp(backend);
-    const concurrentEnrichmentB = buildTestApp(backend);
+    let concurrentEnrichmentSaves = 0;
+    let releaseConcurrentEnrichmentSaves!: () => void;
+    const concurrentEnrichmentSavesMayContinue = new Promise<void>((resolve) => {
+      releaseConcurrentEnrichmentSaves = resolve;
+    });
+    const enrichmentCreationState = (): CatalogState => {
+      const base = createPostgresCatalogState(TEST_DATABASE_URL);
+      return {
+        ...base,
+        async saveEnrichmentProposal(record) {
+          if (record.parseRunId === "parse-enrich-concurrent") {
+            concurrentEnrichmentSaves += 1;
+            if (concurrentEnrichmentSaves === 2) releaseConcurrentEnrichmentSaves();
+            await concurrentEnrichmentSavesMayContinue;
+          }
+          return base.saveEnrichmentProposal(record);
+        },
+      };
+    };
+    const concurrentEnrichmentA = buildTestApp(backend, enrichmentCreationState());
+    const concurrentEnrichmentB = buildTestApp(backend, enrichmentCreationState());
     try {
       const concurrentPayload = { mappingProfileId, parseRunId: "parse-enrich-concurrent", parseRunVersion: 3 };
       const [left, right] = await Promise.all([
@@ -166,6 +267,97 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
     } finally {
       await Promise.all([concurrentEnrichmentA.close(), concurrentEnrichmentB.close()]);
     }
+
+    const attentionMapping = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        parseRunId: "parse-attention",
+        parseRunVersion: 4,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: HEADERS,
+        rows: [["SKU-A1", "ATTENTION Cola 750ml", "44", "8", ""]],
+      },
+    });
+    assert.equal(attentionMapping.statusCode, 200, attentionMapping.body);
+    assert.equal(attentionMapping.json().reusedMappingProfile.mappingProfileId, mappingProfileId);
+
+    const attentionProposal = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: "parse-attention", parseRunVersion: 4 },
+    });
+    assert.equal(attentionProposal.statusCode, 201, attentionProposal.body);
+    const attentionProposalId = attentionProposal.json().proposalId as string;
+    assert.equal(attentionProposal.json().names.summary.attention, 2);
+
+    const initialAttentionAcceptance = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${attentionProposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(initialAttentionAcceptance.statusCode, 201, initialAttentionAcceptance.body);
+    assert.equal(initialAttentionAcceptance.json().accepted.publishableProducts, 0);
+    const initialAttentionReviewId = initialAttentionAcceptance.json().enrichmentReviewId as string;
+
+    let synchronizedReads = 0;
+    let releaseReads!: () => void;
+    const readsMayContinue = new Promise<void>((resolve) => { releaseReads = resolve; });
+    const synchronizedState = (): CatalogState => {
+      const base = createPostgresCatalogState(TEST_DATABASE_URL);
+      return {
+        ...base,
+        async readEnrichmentProposal(proposalId) {
+          const record = await base.readEnrichmentProposal(proposalId);
+          if (proposalId !== attentionProposalId || !record) return record;
+          synchronizedReads += 1;
+          if (synchronizedReads === 2) releaseReads();
+          await readsMayContinue;
+          return record;
+        },
+      };
+    };
+    const attentionAppA = buildTestApp(backend, synchronizedState());
+    const attentionAppB = buildTestApp(backend, synchronizedState());
+    try {
+      const [reviewA, reviewB] = await Promise.all([
+        attentionAppA.inject({
+          method: "POST",
+          url: `${operator}/catalog-enrichment-proposals/${attentionProposalId}/review-attention`,
+          payload: { kind: "name", sourceProductIdentity: "SKU-A1", decision: "keep_source" },
+        }),
+        attentionAppB.inject({
+          method: "POST",
+          url: `${operator}/catalog-enrichment-proposals/${attentionProposalId}/review-attention`,
+          payload: { kind: "name", sourceProductIdentity: "SKU-A2", decision: "keep_source" },
+        }),
+      ]);
+      assert.deepEqual([reviewA.statusCode, reviewB.statusCode], [200, 200]);
+      assert.ok([reviewA, reviewB].some((response) => response.json().names.summary.attention === 0));
+    } finally {
+      await Promise.all([attentionAppA.close(), attentionAppB.close()]);
+    }
+
+    const attentionAcceptance = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${attentionProposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(attentionAcceptance.statusCode, 201, attentionAcceptance.body);
+    assert.equal(attentionAcceptance.json().attention.names, 0);
+    assert.equal(attentionAcceptance.json().accepted.publishableProducts, 2);
+    assert.notEqual(attentionAcceptance.json().enrichmentReviewId, initialAttentionReviewId);
+
+    const attentionAcceptanceReplay = await secondApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${attentionProposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(attentionAcceptanceReplay.statusCode, 200, attentionAcceptanceReplay.body);
+    assert.equal(attentionAcceptanceReplay.json().enrichmentReviewId, attentionAcceptance.json().enrichmentReviewId);
+    assert.equal(attentionAcceptanceReplay.json().accepted.publishableProducts, 2);
 
     const crossScopeEnrichmentAcceptance = await secondApp.inject({
       method: "POST",
@@ -219,11 +411,433 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
   }
 });
 
-function buildTestApp(sourceSkuPreviewBackend: SourceSkuPreviewBackend) {
+test("an older enrichment acceptance cannot regain durable authority after a concurrent proposal revision", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const token = `${process.pid}-${Date.now()}-review-race`;
+  const scope = { storeId: `review-race-store-${token}`, outletId: `review-race-outlet-${token}` };
+  const operator = operatorScope(scope);
+  const backend = stagedBackend(scope, new Map([
+    ["parse-profile", { version: 1, rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]] }],
+    ["parse-review-race", { version: 2, rows: [["SKU-R1", "ATTENTION Cola 750ml", "44", "8", ""]] }],
+  ]));
+  const setupApp = buildTestApp(backend);
+  let delayedApp: ReturnType<typeof buildApp> | null = null;
+  let currentApp: ReturnType<typeof buildApp> | null = null;
+  let restartApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const mappingProposal = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        parseRunId: "parse-profile",
+        parseRunVersion: 1,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: HEADERS,
+        rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+      },
+    });
+    assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
+    const confirmed = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profiles`,
+      payload: confirmation(mappingProposal.json().proposalId as string),
+    });
+    assert.equal(confirmed.statusCode, 201, confirmed.body);
+    const mappingProfileId = confirmed.json().mappingProfileId as string;
+
+    const proposalResponse = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: "parse-review-race", parseRunVersion: 2 },
+    });
+    assert.equal(proposalResponse.statusCode, 201, proposalResponse.body);
+    const proposalId = proposalResponse.json().proposalId as string;
+
+    const firstAcceptance = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(firstAcceptance.statusCode, 201, firstAcceptance.body);
+    const firstReviewId = firstAcceptance.json().enrichmentReviewId as string;
+
+    let releaseDelayedAttach!: () => void;
+    let signalDelayedAttach!: () => void;
+    const delayedAttachMayContinue = new Promise<void>((resolve) => { releaseDelayedAttach = resolve; });
+    const delayedAttachStarted = new Promise<void>((resolve) => { signalDelayedAttach = resolve; });
+    const delayedBase = createPostgresCatalogState(TEST_DATABASE_URL);
+    const delayedState: CatalogState = {
+      ...delayedBase,
+      async attachEnrichmentReviewToOwnerImportSession(record, expectedProposal) {
+        if (record.proposalId === proposalId && record.proposalRevision === 1) {
+          signalDelayedAttach();
+          await delayedAttachMayContinue;
+        }
+        return delayedBase.attachEnrichmentReviewToOwnerImportSession(record, expectedProposal);
+      },
+    };
+    delayedApp = buildTestApp(backend, delayedState);
+    currentApp = buildTestApp(backend);
+
+    const delayedOldRetry = delayedApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    await delayedAttachStarted;
+
+    const revised = await currentApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/review-attention`,
+      payload: { kind: "name", sourceProductIdentity: "SKU-R1", decision: "keep_source" },
+    });
+    assert.equal(revised.statusCode, 200, revised.body);
+    releaseDelayedAttach();
+
+    const staleRetryResult = await delayedOldRetry;
+    assert.equal(staleRetryResult.statusCode, 409, staleRetryResult.body);
+    assert.equal(staleRetryResult.json().code, "catalog.enrichment_review_conflict");
+
+    await Promise.all([delayedApp.close(), currentApp.close()]);
+    delayedApp = null;
+    currentApp = null;
+
+    restartApp = buildTestApp(backend);
+    const resumedAfterRevision = await restartApp.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-review-race&parseRunVersion=2`,
+    });
+    assert.equal(resumedAfterRevision.statusCode, 200, resumedAfterRevision.body);
+    assert.equal(resumedAfterRevision.json().enrichmentProposal.proposalId, proposalId);
+    assert.equal(resumedAfterRevision.json().enrichmentReview, null);
+
+    const stalePublication = await restartApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-review-race",
+        parseRunVersion: 2,
+        enrichmentReviewId: firstReviewId,
+      },
+    });
+    assert.equal(stalePublication.statusCode, 404, stalePublication.body);
+    assert.equal(stalePublication.json().code, "catalog.enrichment_review_not_found");
+
+    const currentAcceptance = await restartApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(currentAcceptance.statusCode, 201, currentAcceptance.body);
+    const currentReviewId = currentAcceptance.json().enrichmentReviewId as string;
+    assert.notEqual(currentReviewId, firstReviewId);
+
+    await restartApp.close();
+    restartApp = buildTestApp(backend);
+    const resumedCurrent = await restartApp.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-review-race&parseRunVersion=2`,
+    });
+    assert.equal(resumedCurrent.statusCode, 200, resumedCurrent.body);
+    assert.equal(resumedCurrent.json().enrichmentReview.enrichmentReviewId, currentReviewId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (restartApp) await restartApp.close();
+    if (currentApp) await currentApp.close();
+    if (delayedApp) await delayedApp.close();
+    await setupApp.close();
+  }
+});
+
+test("publication cannot commit an accepted revision after attention review advances the proposal", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const token = `${process.pid}-${Date.now()}-publish-race`;
+  const scope = { storeId: `publish-race-store-${token}`, outletId: `publish-race-outlet-${token}` };
+  const operator = operatorScope(scope);
+  const backend = stagedBackend(scope, new Map([
+    ["parse-profile", { version: 1, rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]] }],
+    ["parse-publish-race", { version: 2, rows: [
+      ["SKU-R1", "Cola 750ml", "44", "8", ""],
+      ["SKU-R2", "ATTENTION Lime Soda 500ml", "45", "7", ""],
+    ] }],
+  ]));
+  let setupApp: ReturnType<typeof buildApp> | null = buildTestApp(backend);
+  let delayedApp: ReturnType<typeof buildApp> | null = null;
+  let reviewApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const mappingProposal = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        parseRunId: "parse-profile",
+        parseRunVersion: 1,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: HEADERS,
+        rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+      },
+    });
+    assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
+    const confirmed = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/mapping-profiles`,
+      payload: confirmation(mappingProposal.json().proposalId as string),
+    });
+    assert.equal(confirmed.statusCode, 201, confirmed.body);
+    const mappingProfileId = confirmed.json().mappingProfileId as string;
+
+    const proposalResponse = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: "parse-publish-race", parseRunVersion: 2 },
+    });
+    assert.equal(proposalResponse.statusCode, 201, proposalResponse.body);
+    const proposalId = proposalResponse.json().proposalId as string;
+    assert.equal(proposalResponse.json().names.summary.attention, 1);
+
+    const accepted = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(accepted.statusCode, 201, accepted.body);
+    assert.equal(accepted.json().accepted.publishableProducts, 1);
+    const enrichmentReviewId = accepted.json().enrichmentReviewId as string;
+
+    const preview = await setupApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publication-previews`,
+      payload: { mappingProfileId, parseRunId: "parse-publish-race", parseRunVersion: 2, enrichmentReviewId },
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const previewToken = preview.json().previewToken as string;
+
+    await setupApp.close();
+    setupApp = null;
+
+    let releasePublicationRead!: () => void;
+    let signalPublicationRead!: () => void;
+    const publicationReadMayContinue = new Promise<void>((resolve) => { releasePublicationRead = resolve; });
+    const publicationReadStarted = new Promise<void>((resolve) => { signalPublicationRead = resolve; });
+    let delayed = false;
+    const delayedBackend: SourceSkuPreviewBackend = {
+      ...backend,
+      async readParseRunSummary(input) {
+        if (input.parseRunId === "parse-publish-race" && !delayed) {
+          delayed = true;
+          signalPublicationRead();
+          await publicationReadMayContinue;
+        }
+        return backend.readParseRunSummary(input);
+      },
+    };
+    delayedApp = buildTestApp(delayedBackend);
+    reviewApp = buildTestApp(backend);
+
+    const stalePublication = delayedApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-publish-race",
+        parseRunVersion: 2,
+        enrichmentReviewId,
+        previewToken,
+      },
+    });
+    await publicationReadStarted;
+
+    const revised = await reviewApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/review-attention`,
+      payload: { kind: "name", sourceProductIdentity: "SKU-R2", decision: "keep_source" },
+    });
+    assert.equal(revised.statusCode, 200, revised.body);
+    assert.equal(revised.json().names.summary.attention, 0);
+    releasePublicationRead();
+
+    const stalePublicationResult = await stalePublication;
+    assert.equal(stalePublicationResult.statusCode, 409, stalePublicationResult.body);
+    assert.equal(stalePublicationResult.json().code, "catalog.enrichment_review_mismatch");
+
+    const state = createPostgresCatalogState(TEST_DATABASE_URL);
+    try {
+      assert.equal(await state.readScope(scope.storeId, scope.outletId), null, "stale accepted presentation must not commit a first catalog");
+    } finally {
+      await state.close();
+    }
+
+    const currentAcceptance = await reviewApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(currentAcceptance.statusCode, 201, currentAcceptance.body);
+    const currentReviewId = currentAcceptance.json().enrichmentReviewId as string;
+    const currentPreview = await reviewApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publication-previews`,
+      payload: { mappingProfileId, parseRunId: "parse-publish-race", parseRunVersion: 2, enrichmentReviewId: currentReviewId },
+    });
+    assert.equal(currentPreview.statusCode, 200, currentPreview.body);
+    const currentPublication = await reviewApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-publish-race",
+        parseRunVersion: 2,
+        enrichmentReviewId: currentReviewId,
+        previewToken: currentPreview.json().previewToken,
+      },
+    });
+    assert.equal(currentPublication.statusCode, 201, currentPublication.body);
+    assert.equal(currentPublication.json().summary.published, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (reviewApp) await reviewApp.close();
+    if (delayedApp) await delayedApp.close();
+    if (setupApp) await setupApp.close();
+  }
+});
+
+test("legacy revision-zero enrichment reviews resume as stale instead of stranding the owner session", {
+  skip: !TEST_DATABASE_URL,
+}, async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const token = `${process.pid}-${Date.now()}-legacy-review`;
+  const scope = { storeId: `legacy-review-store-${token}`, outletId: `legacy-review-outlet-${token}` };
+  const operator = operatorScope(scope);
+  const backend = stagedBackend(scope, new Map([
+    ["parse-profile", { version: 1, rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]] }],
+    ["parse-legacy-review", { version: 2, rows: [["SKU-L1", "Cola 750ml", "44", "8", ""]] }],
+  ]));
+  let app: ReturnType<typeof buildApp> | null = buildTestApp(backend);
+
+  try {
+    const mappingProposal = await app.inject({
+      method: "POST",
+      url: `${operator}/mapping-profile-proposals`,
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        parseRunId: "parse-profile",
+        parseRunVersion: 1,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: HEADERS,
+        rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+      },
+    });
+    assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
+    const confirmed = await app.inject({
+      method: "POST",
+      url: `${operator}/mapping-profiles`,
+      payload: confirmation(mappingProposal.json().proposalId as string),
+    });
+    assert.equal(confirmed.statusCode, 201, confirmed.body);
+    const mappingProfileId = confirmed.json().mappingProfileId as string;
+
+    const proposalResponse = await app.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: "parse-legacy-review", parseRunVersion: 2 },
+    });
+    assert.equal(proposalResponse.statusCode, 201, proposalResponse.body);
+    const proposalId = proposalResponse.json().proposalId as string;
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(accepted.statusCode, 201, accepted.body);
+    const legacyReviewId = accepted.json().enrichmentReviewId as string;
+
+    await app.close();
+    app = null;
+
+    const sql = postgres(TEST_DATABASE_URL!, { max: 1 });
+    try {
+      const changed = await sql`
+        UPDATE zapna_v5_enrichment_reviews
+        SET proposal_revision = 0
+        WHERE enrichment_review_id = ${legacyReviewId}
+        RETURNING enrichment_review_id
+      `;
+      assert.equal(changed.length, 1);
+    } finally {
+      await sql.end();
+    }
+
+    app = buildTestApp(backend);
+    const resumedLegacy = await app.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-legacy-review&parseRunVersion=2`,
+    });
+    assert.equal(resumedLegacy.statusCode, 200, resumedLegacy.body);
+    assert.equal(resumedLegacy.json().enrichmentProposal.proposalId, proposalId);
+    assert.equal(resumedLegacy.json().enrichmentReview, null, "a migrated revision-zero review is stale, not a broken owner session");
+
+    const stalePublication = await app.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-legacy-review",
+        parseRunVersion: 2,
+        enrichmentReviewId: legacyReviewId,
+      },
+    });
+    assert.equal(stalePublication.statusCode, 404, stalePublication.body);
+    assert.equal(stalePublication.json().code, "catalog.enrichment_review_not_found");
+
+    const currentAcceptance = await app.inject({
+      method: "POST",
+      url: `${operator}/catalog-enrichment-proposals/${proposalId}/accept-ready`,
+      payload: { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
+    });
+    assert.equal(currentAcceptance.statusCode, 201, currentAcceptance.body);
+    const currentReviewId = currentAcceptance.json().enrichmentReviewId as string;
+    assert.notEqual(currentReviewId, legacyReviewId);
+
+    await app.close();
+    app = buildTestApp(backend);
+    const resumedCurrent = await app.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-legacy-review&parseRunVersion=2`,
+    });
+    assert.equal(resumedCurrent.statusCode, 200, resumedCurrent.body);
+    assert.equal(resumedCurrent.json().enrichmentReview.enrichmentReviewId, currentReviewId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (app) await app.close();
+  }
+});
+
+function buildTestApp(sourceSkuPreviewBackend: SourceSkuPreviewBackend, catalogState: CatalogState = createPostgresCatalogState(TEST_DATABASE_URL)) {
   return buildApp({
     authorizeMappingProfile: async () => ({ ok: true }),
     sourceSkuPreviewBackend,
-    catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
+    catalogState,
   });
 }
 
@@ -308,7 +922,11 @@ function stubGemini(): {
         enrichmentCalls += 1;
         const products = userInput.products ?? [];
         return geminiResponse({
-          names: products.map((product) => ({ productRef: product.productRef, displayName: product.sourceName, confidence: 0.99 })),
+          names: products.map((product) => ({
+            productRef: product.productRef,
+            displayName: product.sourceName,
+            confidence: product.sourceName.startsWith("ATTENTION ") ? 0.5 : 0.99,
+          })),
           sourceCategories: [],
           individualCategories: products.map((product) => ({ productRef: product.productRef, categoryId: "cold-drinks-juices", confidence: 0.99 })),
           families: products.map((product) => ({

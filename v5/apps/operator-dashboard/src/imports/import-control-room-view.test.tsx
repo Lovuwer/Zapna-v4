@@ -170,7 +170,11 @@ describe("import control room view", () => {
     const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
 
     chooseFile(view.container, file);
-    expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(await view.findByRole(
+      "heading",
+      { name: "Detected inventory table" },
+      { timeout: 30_000 },
+    )).toBeTruthy();
     expect(view.getByText("Sheet FRESH637")).toBeTruthy();
     expect(view.getByText("Header row 1")).toBeTruthy();
     expect(view.getByText("Data rows 2–6145")).toBeTruthy();

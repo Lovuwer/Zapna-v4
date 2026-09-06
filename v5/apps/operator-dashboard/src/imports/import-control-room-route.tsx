@@ -126,6 +126,7 @@ function ConnectedImportControlRoom(props: {
   const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.catalogPublicationPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.parseRunId, props.parseRunVersion]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
+  const [resumeAttempt, setResumeAttempt] = useState(0);
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
   const [catalogEnrichmentState, setCatalogEnrichmentState] = useState<CatalogEnrichmentViewState>({});
   const [catalogPublicationState, setCatalogPublicationState] = useState<CatalogPublicationViewState>({});
@@ -218,7 +219,7 @@ function ConnectedImportControlRoom(props: {
       setSourceSkuPreviewState(preview.ok ? { data: preview.data } : { problem: preview.problem });
     })();
     return () => { active = false; };
-  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort]);
+  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
 
   function resetPublicationReview() {
     setCatalogPublicationState({});
@@ -449,7 +450,10 @@ function ConnectedImportControlRoom(props: {
   return <>
     <ImportControlRoomView
       model={model}
-      onIntent={(intent) => { void controller.dispatch(intent); }}
+      onIntent={(intent) => {
+        if (intent.type === "refresh") setResumeAttempt((attempt) => attempt + 1);
+        void controller.dispatch(intent);
+      }}
       mappingProfileReview={{
         state: mappingReviewState,
         onSample: rememberMappingSample,

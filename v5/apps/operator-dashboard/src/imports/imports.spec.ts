@@ -75,6 +75,33 @@ test("owner catalog setup resumes after browser refresh without remapping or rer
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeRefresh);
 });
 
+test("Refresh retries a transient durable owner-session read after browser reload", async ({ page }) => {
+  await installGolden40Boundary(page);
+  await driveToAcceptedCatalogReview(page);
+
+  let ownerSessionAttempts = 0;
+  let failNextOwnerSessionRead = true;
+  await page.route("**/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?*", async (route) => {
+    ownerSessionAttempts += 1;
+    if (failNextOwnerSessionRead) {
+      failNextOwnerSessionRead = false;
+      return fulfillJson(route, {
+        code: "catalog.persistence_unavailable",
+        title: "Saved catalog setup is temporarily unavailable.",
+      }, 503);
+    }
+    return route.fallback();
+  });
+
+  await page.reload();
+  await expect(page.getByText("Saved catalog setup is temporarily unavailable.")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh" }).click();
+
+  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
+  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  expect(ownerSessionAttempts).toBeGreaterThanOrEqual(2);
+});
+
 test("@a11y keeps the real Golden 40 review workspace keyboard reachable", async ({ page }) => {
   await installGolden40Boundary(page);
   await driveToPublicationPreview(page);

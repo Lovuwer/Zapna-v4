@@ -300,9 +300,6 @@ export function registerMappingProfileRoutes(
               parseRunId: parsed.parseRunId,
               parseRunVersion: parsed.parseRunVersion,
               mappingProposalId: winner.proposalId,
-              mappingProfileId: null,
-              enrichmentProposalId: null,
-              enrichmentReviewId: null,
             });
             return reply.code(200).send(winner.response);
           }
@@ -434,9 +431,6 @@ export function registerMappingProfileRoutes(
             parseRunId: parsed.parseRunId,
             parseRunVersion: parsed.parseRunVersion,
             mappingProposalId: proposalId,
-            mappingProfileId: null,
-            enrichmentProposalId: null,
-            enrichmentReviewId: null,
           });
         }
       } catch {
@@ -456,9 +450,6 @@ export function registerMappingProfileRoutes(
                 parseRunId: parsed.parseRunId,
                 parseRunVersion: parsed.parseRunVersion,
                 mappingProposalId: winner.proposalId,
-                mappingProfileId: null,
-                enrichmentProposalId: null,
-                enrichmentReviewId: null,
               });
               return reply.code(200).send(winner.response);
             } catch {
@@ -501,6 +492,14 @@ export function registerMappingProfileRoutes(
         });
       }
 
+      const parsed = parseConfirmationInput(request.body, proposal);
+      if (!parsed) {
+        return reply.code(400).send({
+          code: "mapping.invalid_confirmation",
+          title: "Review every source column and choose a stable product identifier before saving.",
+        });
+      }
+
       const existingProfile = await catalogState.readMappingProfileByProposal(
         request.params.storeId,
         request.params.outletId,
@@ -514,6 +513,12 @@ export function registerMappingProfileRoutes(
             title: "The saved mapping profile is not usable. Refresh before continuing.",
           });
         }
+        if (!confirmationMatchesProfile(parsed, existingRecord.profile)) {
+          return reply.code(409).send({
+            code: "mapping.confirmation_conflict",
+            title: "This mapping proposal was already confirmed with different choices. Refresh before continuing.",
+          });
+        }
         if (proposal.parseRunId !== null && proposal.parseRunVersion !== null) {
           await catalogState.updateOwnerImportSession({
             storeId: request.params.storeId,
@@ -525,14 +530,6 @@ export function registerMappingProfileRoutes(
           });
         }
         return reply.code(200).send(existingRecord.profile);
-      }
-
-      const parsed = parseConfirmationInput(request.body, proposal);
-      if (!parsed) {
-        return reply.code(400).send({
-          code: "mapping.invalid_confirmation",
-          title: "Review every source column and choose a stable product identifier before saving.",
-        });
       }
 
       const identityDecision = parsed.mappings.find(
@@ -585,6 +582,12 @@ export function registerMappingProfileRoutes(
             return reply.code(503).send({
               code: "mapping.persistence_unavailable",
               title: "The winning saved mapping profile is not usable. Refresh before continuing.",
+            });
+          }
+          if (!confirmationMatchesProfile(parsed, winnerRecord.profile)) {
+            return reply.code(409).send({
+              code: "mapping.confirmation_conflict",
+              title: "This mapping proposal was already confirmed with different choices. Refresh before continuing.",
             });
           }
           if (proposal.parseRunId !== null && proposal.parseRunVersion !== null) {
@@ -685,8 +688,8 @@ export function registerMappingProfileRoutes(
 
       const enrichment = await readCatalogEnrichmentSessionState(catalogState, session);
       if (
-        (session.enrichmentProposalId && !enrichment.proposal) ||
-        (session.enrichmentReviewId && !enrichment.review)
+        enrichment.proposalPointerBroken ||
+        enrichment.reviewPointerBroken
       ) {
         return reply.code(503).send({
           code: "catalog.owner_import_session_inconsistent",
@@ -882,6 +885,20 @@ function parseConfirmationInput(
     sourceProductIdentity: input.sourceProductIdentity,
     mappings,
   };
+}
+
+function confirmationMatchesProfile(
+  confirmation: ParsedConfirmationInput,
+  profile: ConfirmedMappingProfile,
+): boolean {
+  if (confirmation.sourceProductIdentity !== profile.sourceProductIdentity.sourceHeader) return false;
+  if (confirmation.mappings.length !== profile.mappings.length) return false;
+  return confirmation.mappings.every((mapping, index) => {
+    const persisted = profile.mappings[index];
+    return persisted?.sourceHeader === mapping.sourceHeader &&
+      persisted.targetField === mapping.targetField &&
+      persisted.ignored === mapping.ignored;
+  });
 }
 
 function normalizeHeader(header: string): string {

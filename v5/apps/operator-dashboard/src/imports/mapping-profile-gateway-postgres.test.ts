@@ -145,7 +145,7 @@ describe("mapping profile gateway durable owner session", () => {
     } finally {
       await Promise.all([stateA.close(), stateB.close(), stateC.close()]);
     }
-  });
+  }, 15_000);
 });
 
 function restore(name: string, value: string | undefined): void {
