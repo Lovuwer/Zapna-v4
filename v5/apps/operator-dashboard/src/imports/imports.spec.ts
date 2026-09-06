@@ -53,6 +53,55 @@ test("golden 40 completes the real first-import UX through publication", async (
   expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications");
 });
 
+test("owner catalog setup resumes after browser refresh without remapping or rerunning enrichment", async ({ page }) => {
+  const calls = await installGolden40Boundary(page);
+  await driveToAcceptedCatalogReview(page);
+
+  await expect(page).toHaveURL(new RegExp(`parse_run_id=${PARSE_RUN_ID}`));
+  await expect(page).toHaveURL(/parse_run_version=40/);
+  const mappingCallsBeforeRefresh = calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals").length;
+  const enrichmentCallsBeforeRefresh = calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals").length;
+
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
+  await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review import changes" })).toBeVisible();
+
+  expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals")).toHaveLength(mappingCallsBeforeRefresh);
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeRefresh);
+});
+
+test("Refresh retries a transient durable owner-session read after browser reload", async ({ page }) => {
+  await installGolden40Boundary(page);
+  await driveToAcceptedCatalogReview(page);
+
+  let ownerSessionAttempts = 0;
+  let failNextOwnerSessionRead = true;
+  await page.route("**/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?*", async (route) => {
+    ownerSessionAttempts += 1;
+    if (failNextOwnerSessionRead) {
+      failNextOwnerSessionRead = false;
+      return fulfillJson(route, {
+        code: "catalog.persistence_unavailable",
+        title: "Saved catalog setup is temporarily unavailable.",
+      }, 503);
+    }
+    return route.fallback();
+  });
+
+  await page.reload();
+  await expect(page.getByText("Saved catalog setup is temporarily unavailable.")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh" }).click();
+
+  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
+  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  expect(ownerSessionAttempts).toBeGreaterThanOrEqual(2);
+});
+
 test("@a11y keeps the real Golden 40 review workspace keyboard reachable", async ({ page }) => {
   await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
@@ -64,6 +113,15 @@ test("@a11y keeps the real Golden 40 review workspace keyboard reachable", async
 });
 
 async function driveToPublicationPreview(page: Page) {
+  await driveToAcceptedCatalogReview(page);
+  await page.getByRole("button", { name: "Review import changes" }).click();
+  await expect(page.getByRole("heading", { name: "Changes in this import" })).toBeVisible();
+  await expect(page.getByText("6144 new listings")).toBeVisible();
+  await expect(page.getByText(/Product 100482.*new listing at ₹42, stock 17, available/)).toBeVisible();
+  await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
+}
+
+async function driveToAcceptedCatalogReview(page: Page) {
   await page.goto("/operator/imports");
   await expect(page.getByRole("heading", { name: "Start with a supplier sheet" })).toBeVisible();
 
@@ -102,15 +160,14 @@ async function driveToPublicationPreview(page: Page) {
   await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: /Accept 6144 ready names, 6144 ready category decisions, and 4 confident families/ }).click();
-  await page.getByRole("button", { name: "Review import changes" }).click();
-  await expect(page.getByRole("heading", { name: "Changes in this import" })).toBeVisible();
-  await expect(page.getByText("6144 new listings")).toBeVisible();
-  await expect(page.getByText(/Product 100482.*new listing at ₹42, stock 17, available/)).toBeVisible();
-  await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
+  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
 }
 
 async function installGolden40Boundary(page: Page): Promise<string[]> {
   const calls: string[] = [];
+  let mappingConfirmed = false;
+  let enrichmentProposed = false;
+  let enrichmentAccepted = false;
   const table = await detectGolden40Table(pathToFileURL(FIXTURE));
   const headers = [...table.headers];
   const rows = table.rows.map((row) => [...row]);
@@ -196,6 +253,17 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
         row_count_staged: 6144,
       }, 201);
     }
+    if (url.pathname === `/v1/imports/parse-runs/${PARSE_RUN_ID}`) {
+      return fulfillApi(route, {
+        parse_run_id: PARSE_RUN_ID,
+        upload_id: UPLOAD_ID,
+        import_kind: "stock_sheet",
+        version: 40,
+        state: "staged",
+        row_count_staged: 6144,
+        created_at: "2026-09-05T12:40:00.000Z",
+      });
+    }
     throw new Error(`Unexpected API request ${request.method()} ${url.pathname}`);
   });
 
@@ -204,30 +272,49 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
     const url = new URL(request.url());
     calls.push(`${request.method()} ${url.pathname}`);
 
+    if (request.method() === "GET" && url.pathname.endsWith("/owner-import-session")) {
+      expect(url.searchParams.get("parseRunId")).toBe(PARSE_RUN_ID);
+      expect(url.searchParams.get("parseRunVersion")).toBe("40");
+      if (!mappingConfirmed) {
+        return fulfillJson(route, {
+          code: "catalog.owner_import_session_not_found",
+          title: "No saved catalog setup exists for this staged import yet.",
+        }, 404);
+      }
+      return fulfillJson(route, {
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: 40,
+        mappingProposal: null,
+        mappingProfile: confirmedMapping(),
+        enrichmentProposal: enrichmentProposed ? enrichmentProposal() : null,
+        enrichmentReview: enrichmentAccepted ? enrichmentAcceptance() : null,
+      });
+    }
     if (url.pathname.endsWith("/mapping-profile-proposals")) {
-      const body = request.postDataJSON() as { headers?: unknown; rows?: unknown };
+      const body = request.postDataJSON() as { headers?: unknown; rows?: unknown; parseRunId?: unknown; parseRunVersion?: unknown };
       expect(body.headers).toEqual(HEADERS);
       expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(100);
+      expect(body.parseRunId).toBe(PARSE_RUN_ID);
+      expect(body.parseRunVersion).toBe(40);
       return fulfillJson(route, mappingProposal(rows));
     }
     if (url.pathname.endsWith("/mapping-profiles")) {
       const body = request.postDataJSON() as { sourceProductIdentity?: string; mappings?: Array<{ sourceHeader: string; targetField: string | null }> };
       expect(body.sourceProductIdentity).toBe("Item Code");
       expect(body.mappings).toEqual(HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })));
+      mappingConfirmed = true;
       return fulfillJson(route, confirmedMapping(), 201);
     }
     if (url.pathname.endsWith("/source-sku-previews")) {
       return fulfillJson(route, sourceSkuPreview(rows));
     }
     if (url.pathname.endsWith("/catalog-enrichment-proposals")) {
+      enrichmentProposed = true;
       return fulfillJson(route, enrichmentProposal());
     }
     if (url.pathname.endsWith("/catalog-enrichment-proposals/enrichment-golden-40/accept-ready")) {
-      return fulfillJson(route, {
-        enrichmentReviewId: "review-golden-40",
-        accepted: { names: 6144, categories: 6144, families: 4, publishableProducts: 6144 },
-        attention: { names: 0, categories: 0, families: 0 },
-      }, 201);
+      enrichmentAccepted = true;
+      return fulfillJson(route, enrichmentAcceptance(), 201);
     }
     if (url.pathname.endsWith("/catalog-publication-previews")) {
       return fulfillJson(route, publicationPreview());
@@ -247,6 +334,14 @@ async function installGolden40Boundary(page: Page): Promise<string[]> {
   });
 
   return calls;
+}
+
+function enrichmentAcceptance() {
+  return {
+    enrichmentReviewId: "review-golden-40",
+    accepted: { names: 6144, categories: 6144, families: 4, publishableProducts: 6144 },
+    attention: { names: 0, categories: 0, families: 0 },
+  };
 }
 
 function mappingProposal(rows: string[][]) {

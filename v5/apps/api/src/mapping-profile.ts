@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { CatalogState } from "./catalog-state.js";
-import { registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
+import type { CatalogMappingProposalRecord, CatalogState } from "./catalog-state.js";
+import { readCatalogEnrichmentSessionState, registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
 import { registerCatalogImportReviewRoutes } from "./catalog-import-review.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
 import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
-import { sourceHeaderIdentity } from "./source-column-shape.js";
+import {
+  bindCurrentSourceColumns,
+  hasStrongCommerceTypeDrift,
+  hasStrongIdentityDrift,
+  sourceHeaderIdentity,
+} from "./source-column-shape.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
 
 const ALLOWED_TARGET_SCHEMA = [
@@ -31,6 +36,8 @@ type ValueShape = "empty" | "integer-like" | "decimal-like" | "barcode-like" | "
 
 type MappingProfileProposalRequest = Readonly<{
   aiSampleDisclosureAcknowledged?: unknown;
+  parseRunId?: unknown;
+  parseRunVersion?: unknown;
   sheetName?: unknown;
   headerRowNumber?: unknown;
   headers?: unknown;
@@ -51,6 +58,11 @@ type MappingProfileParams = Readonly<{
 
 type MappingProfileReadParams = MappingProfileParams & Readonly<{
   mappingProfileId: string;
+}>;
+
+type OwnerImportSessionQuery = Readonly<{
+  parseRunId?: string;
+  parseRunVersion?: string;
 }>;
 
 type ColumnEvidence = Readonly<{
@@ -85,8 +97,36 @@ type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
   outletId: string;
+  parseRunId: string | null;
+  parseRunVersion: number | null;
   sourceShape: SourceShape;
   headers: readonly string[];
+  response: MappingProfileProposalResponse;
+}>;
+
+type MappingProfileProposalResponse = Readonly<{
+  proposalId: string;
+  mappingRows: readonly Readonly<{
+    sourceHeader: string;
+    examples: readonly string[];
+    valueShape: ValueShape;
+    populatedCount: number;
+    uniqueCount: number;
+    suggestedField: MappingTargetField | null;
+    confidence: number;
+    explanation: string;
+    providerSuggestedField: MappingTargetField | null;
+    providerExplanation: string | null;
+    providerConfidence: number | null;
+    needsReview: boolean;
+    canIgnore: boolean;
+  }>[];
+  sourceProductIdentity: Readonly<{
+    recommendedSourceHeader: string | null;
+    recommendation: string;
+    explanation: string;
+    example: string;
+  }>;
 }>;
 
 type ConfirmedMapping = Readonly<{
@@ -115,6 +155,8 @@ type ProfileRecord = Readonly<{
 }>;
 
 type ParsedProposalInput = Readonly<{
+  parseRunId: string | null;
+  parseRunVersion: number | null;
   sheetName: string;
   headerRowNumber: number;
   headers: readonly string[];
@@ -170,20 +212,29 @@ export function registerMappingProfileRoutes(
   catalogState: CatalogState,
   gtinReferenceLookup?: GtinReferenceLookup,
 ): void {
-  const proposals = new Map<string, ProposalRecord>();
-  const profiles = new Map<string, ProfileRecord>();
-  const confirmedProposalIds = new Set<string>();
+  const readProfileRecord = async (mappingProfileId: string): Promise<ProfileRecord | null> => {
+    const persisted = await catalogState.readMappingProfile(mappingProfileId);
+    if (!persisted || !isConfirmedMappingProfile(persisted.profile)) return null;
+    return {
+      storeId: persisted.storeId,
+      outletId: persisted.outletId,
+      proposalId: persisted.proposalId,
+      profile: persisted.profile,
+    };
+  };
+  const getProfile = async ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
+    const record = await readProfileRecord(mappingProfileId);
+    if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
+    return record.profile;
+  };
+  const readProposalRecord = async (proposalId: string): Promise<ProposalRecord | null> => {
+    const persisted = await catalogState.readMappingProposal(proposalId);
+    return persisted ? proposalRecordFromCatalog(persisted) : null;
+  };
 
   app.post<{ Params: MappingProfileParams; Body: MappingProfileProposalRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profile-proposals",
     async (request, reply) => {
-      if (request.body?.aiSampleDisclosureAcknowledged !== true) {
-        return reply.code(400).send({
-          code: "mapping.ai_disclosure_required",
-          title: "Review the AI-assisted setup disclosure before continuing.",
-        });
-      }
-
       const parsed = parseProposalInput(request.body);
       if (!parsed) {
         return reply.code(400).send({
@@ -197,6 +248,88 @@ export function registerMappingProfileRoutes(
         return reply.code(422).send({
           code: "mapping.duplicate_normalized_header",
           title: `Two source columns normalize to the same name (${duplicate}). Choose distinct columns before continuing.`,
+        });
+      }
+
+      if (parsed.parseRunId !== null && parsed.parseRunVersion !== null) {
+        const existingSession = await catalogState.readOwnerImportSession(
+          request.params.storeId,
+          request.params.outletId,
+          parsed.parseRunId,
+          parsed.parseRunVersion,
+        );
+        if (existingSession?.mappingProfileId) {
+          const existingProfile = await readProfileRecord(existingSession.mappingProfileId);
+          if (
+            existingProfile &&
+            existingProfile.storeId === request.params.storeId &&
+            existingProfile.outletId === request.params.outletId &&
+            profileMatchesSample(existingProfile.profile, parsed)
+          ) {
+            return reply.code(200).send({ reusedMappingProfile: existingProfile.profile });
+          }
+        }
+        if (existingSession?.mappingProposalId) {
+          const existingProposal = await readProposalRecord(existingSession.mappingProposalId);
+          if (
+            existingProposal &&
+            existingProposal.storeId === request.params.storeId &&
+            existingProposal.outletId === request.params.outletId &&
+            proposalMatchesSample(existingProposal, parsed)
+          ) {
+            return reply.code(200).send(existingProposal.response);
+          }
+          return reply.code(409).send({
+            code: "mapping.parse_coordinates_changed",
+            title: "The staged import changed while mapping was being reviewed. Refresh before continuing.",
+          });
+        }
+
+        const persistedProposal = await catalogState.readMappingProposalByParseCoordinates(
+          request.params.storeId,
+          request.params.outletId,
+          parsed.parseRunId,
+          parsed.parseRunVersion,
+        );
+        if (persistedProposal) {
+          const winner = proposalRecordFromCatalog(persistedProposal);
+          if (winner && proposalMatchesSample(winner, parsed)) {
+            await catalogState.updateOwnerImportSession({
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: parsed.parseRunId,
+              parseRunVersion: parsed.parseRunVersion,
+              mappingProposalId: winner.proposalId,
+            });
+            return reply.code(200).send(winner.response);
+          }
+          return reply.code(409).send({
+            code: "mapping.parse_coordinates_changed",
+            title: "The staged import changed while mapping was being reviewed. Refresh before continuing.",
+          });
+        }
+      }
+
+      const reusableProfiles = await catalogState.readMappingProfiles(request.params.storeId, request.params.outletId);
+      for (const persisted of reusableProfiles) {
+        if (!isConfirmedMappingProfile(persisted.profile) || !profileMatchesSample(persisted.profile, parsed)) continue;
+        if (parsed.parseRunId !== null && parsed.parseRunVersion !== null) {
+          await catalogState.updateOwnerImportSession({
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: parsed.parseRunId,
+            parseRunVersion: parsed.parseRunVersion,
+            mappingProposalId: null,
+            mappingProfileId: persisted.mappingProfileId,
+          });
+        }
+        return reply.code(200).send({ reusedMappingProfile: persisted.profile });
+      }
+
+      if (request.body?.aiSampleDisclosureAcknowledged !== true) {
+        return reply.code(400).send({
+          code: "mapping.ai_disclosure_required",
+          title: "Review the AI-assisted setup disclosure before continuing.",
         });
       }
 
@@ -260,15 +393,7 @@ export function registerMappingProfileRoutes(
         headerRowNumber: parsed.headerRowNumber,
         headers: parsed.headers,
       };
-      proposals.set(proposalId, {
-        proposalId,
-        storeId: request.params.storeId,
-        outletId: request.params.outletId,
-        sourceShape,
-        headers: parsed.headers,
-      });
-
-      return reply.code(201).send({
+      const response: MappingProfileProposalResponse = {
         proposalId,
         mappingRows,
         sourceProductIdentity: {
@@ -279,7 +404,66 @@ export function registerMappingProfileRoutes(
             ? `If Coca-Cola has item code ${itemCodeEvidence.examples[0] ?? "100482"} every time your software exports it, choose Item Code.`
             : "Choose a column whose value stays the same for the same sellable product across exports.",
         },
-      });
+      };
+      const proposal: ProposalRecord = {
+        proposalId,
+        storeId: request.params.storeId,
+        outletId: request.params.outletId,
+        parseRunId: parsed.parseRunId,
+        parseRunVersion: parsed.parseRunVersion,
+        sourceShape,
+        headers: parsed.headers,
+        response,
+      };
+      try {
+        await catalogState.saveMappingProposal({
+          proposalId,
+          storeId: request.params.storeId,
+          outletId: request.params.outletId,
+          parseRunId: parsed.parseRunId,
+          parseRunVersion: parsed.parseRunVersion,
+          proposal,
+        });
+        if (parsed.parseRunId !== null && parsed.parseRunVersion !== null) {
+          await catalogState.updateOwnerImportSession({
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: parsed.parseRunId,
+            parseRunVersion: parsed.parseRunVersion,
+            mappingProposalId: proposalId,
+          });
+        }
+      } catch {
+        if (parsed.parseRunId !== null && parsed.parseRunVersion !== null) {
+          const persistedWinner = await catalogState.readMappingProposalByParseCoordinates(
+            request.params.storeId,
+            request.params.outletId,
+            parsed.parseRunId,
+            parsed.parseRunVersion,
+          );
+          const winner = persistedWinner ? proposalRecordFromCatalog(persistedWinner) : null;
+          if (winner && proposalMatchesSample(winner, parsed)) {
+            try {
+              await catalogState.updateOwnerImportSession({
+                storeId: request.params.storeId,
+                outletId: request.params.outletId,
+                parseRunId: parsed.parseRunId,
+                parseRunVersion: parsed.parseRunVersion,
+                mappingProposalId: winner.proposalId,
+              });
+              return reply.code(200).send(winner.response);
+            } catch {
+              // Keep the request failed until the durable session pointer can be repaired.
+            }
+          }
+        }
+        return reply.code(503).send({
+          code: "mapping.persistence_unavailable",
+          title: "The reviewed mapping could not be saved. Try again before confirming it.",
+        });
+      }
+
+      return reply.code(201).send(response);
     },
   );
 
@@ -300,18 +484,11 @@ export function registerMappingProfileRoutes(
         });
       }
 
-      const proposal = proposals.get(request.body.proposalId);
+      const proposal = await readProposalRecord(request.body.proposalId);
       if (!proposal || proposal.storeId !== request.params.storeId || proposal.outletId !== request.params.outletId) {
         return reply.code(404).send({
           code: "mapping.proposal_not_found",
           title: "The reviewed mapping proposal was not found for this store and outlet.",
-        });
-      }
-
-      if (confirmedProposalIds.has(proposal.proposalId)) {
-        return reply.code(409).send({
-          code: "mapping.proposal_already_confirmed",
-          title: "This reviewed mapping has already been saved.",
         });
       }
 
@@ -321,6 +498,38 @@ export function registerMappingProfileRoutes(
           code: "mapping.invalid_confirmation",
           title: "Review every source column and choose a stable product identifier before saving.",
         });
+      }
+
+      const existingProfile = await catalogState.readMappingProfileByProposal(
+        request.params.storeId,
+        request.params.outletId,
+        proposal.proposalId,
+      );
+      if (existingProfile) {
+        const existingRecord = await readProfileRecord(existingProfile.mappingProfileId);
+        if (!existingRecord) {
+          return reply.code(503).send({
+            code: "mapping.persistence_unavailable",
+            title: "The saved mapping profile is not usable. Refresh before continuing.",
+          });
+        }
+        if (!confirmationMatchesProfile(parsed, existingRecord.profile)) {
+          return reply.code(409).send({
+            code: "mapping.confirmation_conflict",
+            title: "This mapping proposal was already confirmed with different choices. Refresh before continuing.",
+          });
+        }
+        if (proposal.parseRunId !== null && proposal.parseRunVersion !== null) {
+          await catalogState.updateOwnerImportSession({
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: proposal.parseRunId,
+            parseRunVersion: proposal.parseRunVersion,
+            mappingProposalId: proposal.proposalId,
+            mappingProfileId: existingProfile.mappingProfileId,
+          });
+        }
+        return reply.code(200).send(existingRecord.profile);
       }
 
       const identityDecision = parsed.mappings.find(
@@ -362,13 +571,59 @@ export function registerMappingProfileRoutes(
           ...record,
         });
       } catch {
+        const winner = await catalogState.readMappingProfileByProposal(
+          request.params.storeId,
+          request.params.outletId,
+          proposal.proposalId,
+        );
+        if (winner) {
+          const winnerRecord = await readProfileRecord(winner.mappingProfileId);
+          if (!winnerRecord) {
+            return reply.code(503).send({
+              code: "mapping.persistence_unavailable",
+              title: "The winning saved mapping profile is not usable. Refresh before continuing.",
+            });
+          }
+          if (!confirmationMatchesProfile(parsed, winnerRecord.profile)) {
+            return reply.code(409).send({
+              code: "mapping.confirmation_conflict",
+              title: "This mapping proposal was already confirmed with different choices. Refresh before continuing.",
+            });
+          }
+          if (proposal.parseRunId !== null && proposal.parseRunVersion !== null) {
+            await catalogState.updateOwnerImportSession({
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: proposal.parseRunId,
+              parseRunVersion: proposal.parseRunVersion,
+              mappingProposalId: proposal.proposalId,
+              mappingProfileId: winner.mappingProfileId,
+            });
+          }
+          return reply.code(200).send(winnerRecord.profile);
+        }
         return reply.code(503).send({
           code: "mapping.persistence_unavailable",
           title: "The confirmed mapping could not be saved. No recurring sync was enabled.",
         });
       }
-      profiles.set(mappingProfileId, record);
-      confirmedProposalIds.add(proposal.proposalId);
+      if (proposal.parseRunId !== null && proposal.parseRunVersion !== null) {
+        try {
+          await catalogState.updateOwnerImportSession({
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: proposal.parseRunId,
+            parseRunVersion: proposal.parseRunVersion,
+            mappingProposalId: proposal.proposalId,
+            mappingProfileId,
+          });
+        } catch {
+          return reply.code(503).send({
+            code: "mapping.persistence_unavailable",
+            title: "The confirmed mapping was saved, but its import-session resume marker could not be updated. Retry the confirmation to repair it.",
+          });
+        }
+      }
 
       return reply.code(201).send(profile);
     },
@@ -388,25 +643,71 @@ export function registerMappingProfileRoutes(
     },
   );
 
-  const readProfileRecord = async (mappingProfileId: string): Promise<ProfileRecord | null> => {
-    const cached = profiles.get(mappingProfileId);
-    if (cached) return cached;
-    const persisted = await catalogState.readMappingProfile(mappingProfileId);
-    if (!persisted || !isConfirmedMappingProfile(persisted.profile)) return null;
-    const record: ProfileRecord = {
-      storeId: persisted.storeId,
-      outletId: persisted.outletId,
-      proposalId: persisted.proposalId,
-      profile: persisted.profile,
-    };
-    profiles.set(mappingProfileId, record);
-    return record;
-  };
-  const getProfile = async ({ mappingProfileId, storeId, outletId }: { mappingProfileId: string; storeId: string; outletId: string }) => {
-    const record = await readProfileRecord(mappingProfileId);
-    if (!record || record.storeId !== storeId || record.outletId !== outletId) return null;
-    return record.profile;
-  };
+  app.get<{ Params: MappingProfileParams; Querystring: OwnerImportSessionQuery }>(
+    "/api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session",
+    async (request, reply) => {
+      const parseRunId = typeof request.query.parseRunId === "string" ? request.query.parseRunId.trim() : "";
+      const parseRunVersion = typeof request.query.parseRunVersion === "string" && /^\d+$/.test(request.query.parseRunVersion)
+        ? Number(request.query.parseRunVersion)
+        : NaN;
+      if (!parseRunId || !Number.isSafeInteger(parseRunVersion) || parseRunVersion < 1) {
+        return reply.code(400).send({
+          code: "catalog.owner_import_session_coordinates_invalid",
+          title: "Choose a valid staged import before resuming catalog setup.",
+        });
+      }
+
+      const session = await catalogState.readOwnerImportSession(
+        request.params.storeId,
+        request.params.outletId,
+        parseRunId,
+        parseRunVersion,
+      );
+      if (!session) {
+        return reply.code(404).send({
+          code: "catalog.owner_import_session_not_found",
+          title: "No saved catalog setup exists for this staged import yet.",
+        });
+      }
+
+      const mappingProposal = session.mappingProposalId
+        ? await readProposalRecord(session.mappingProposalId)
+        : null;
+      const mappingProfile = session.mappingProfileId
+        ? await readProfileRecord(session.mappingProfileId)
+        : null;
+      if (
+        (session.mappingProposalId && (!mappingProposal || mappingProposal.storeId !== request.params.storeId || mappingProposal.outletId !== request.params.outletId)) ||
+        (session.mappingProfileId && (!mappingProfile || mappingProfile.storeId !== request.params.storeId || mappingProfile.outletId !== request.params.outletId))
+      ) {
+        return reply.code(503).send({
+          code: "catalog.owner_import_session_inconsistent",
+          title: "The saved catalog setup is incomplete. Refresh or retry the last completed step.",
+        });
+      }
+
+      const enrichment = await readCatalogEnrichmentSessionState(catalogState, session);
+      if (
+        enrichment.proposalPointerBroken ||
+        enrichment.reviewPointerBroken
+      ) {
+        return reply.code(503).send({
+          code: "catalog.owner_import_session_inconsistent",
+          title: "The saved catalog review is incomplete. Refresh or retry the last completed step.",
+        });
+      }
+
+      return reply.send({
+        parseRunId: session.parseRunId,
+        parseRunVersion: session.parseRunVersion,
+        mappingProposal: mappingProposal?.response ?? null,
+        mappingProfile: mappingProfile?.profile ?? null,
+        enrichmentProposal: enrichment.proposal,
+        enrichmentReview: enrichment.review,
+      });
+    },
+  );
+
   registerSourceSkuPreviewRoutes(app, getProfile);
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
@@ -431,6 +732,18 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
   if (!input.headers.every((header) => typeof header === "string" && header.trim().length > 0)) return null;
   if (!Array.isArray(input.rows) || input.rows.length === 0 || input.rows.length > MAX_MAPPING_SAMPLE_ROWS) return null;
 
+  const hasParseRunId = input.parseRunId !== undefined;
+  const hasParseRunVersion = input.parseRunVersion !== undefined;
+  if (hasParseRunId !== hasParseRunVersion) return null;
+  let parseRunId: string | null = null;
+  let parseRunVersion: number | null = null;
+  if (hasParseRunId && hasParseRunVersion) {
+    if (typeof input.parseRunId !== "string" || input.parseRunId.trim().length === 0) return null;
+    if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
+    parseRunId = input.parseRunId.trim();
+    parseRunVersion = input.parseRunVersion;
+  }
+
   const headers = input.headers.map((header) => String(header).trim());
   const rows: string[][] = [];
   for (const rawRow of input.rows) {
@@ -447,11 +760,93 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
   }
 
   return {
+    parseRunId,
+    parseRunVersion,
     sheetName: input.sheetName.trim(),
     headerRowNumber: input.headerRowNumber,
     headers,
     rows,
   };
+}
+
+function proposalRecordFromCatalog(record: CatalogMappingProposalRecord): ProposalRecord | null {
+  if (!isRecord(record.proposal) || !isProposalRecord(record.proposal)) return null;
+  if (
+    record.proposal.proposalId !== record.proposalId ||
+    record.proposal.storeId !== record.storeId ||
+    record.proposal.outletId !== record.outletId ||
+    record.proposal.parseRunId !== record.parseRunId ||
+    record.proposal.parseRunVersion !== record.parseRunVersion
+  ) return null;
+  return record.proposal;
+}
+
+function isProposalRecord(value: Record<string, unknown>): value is ProposalRecord {
+  if (typeof value.proposalId !== "string" || typeof value.storeId !== "string" || typeof value.outletId !== "string") return false;
+  const parseRunId = value.parseRunId;
+  const parseRunVersion = value.parseRunVersion;
+  if (!((parseRunId === null && parseRunVersion === null) ||
+    (typeof parseRunId === "string" && parseRunId.length > 0 && typeof parseRunVersion === "number" && Number.isSafeInteger(parseRunVersion) && parseRunVersion > 0))) return false;
+  if (!isSourceShape(value.sourceShape) || !Array.isArray(value.headers) || !value.headers.every((header) => typeof header === "string")) return false;
+  if (!isMappingProposalResponse(value.response) || value.response.proposalId !== value.proposalId) return false;
+  return sameHeaders(value.sourceShape.headers, value.headers);
+}
+
+function isSourceShape(value: unknown): value is SourceShape {
+  return isRecord(value) &&
+    typeof value.sheetName === "string" && value.sheetName.length > 0 &&
+    typeof value.headerRowNumber === "number" && Number.isSafeInteger(value.headerRowNumber) && value.headerRowNumber > 0 &&
+    Array.isArray(value.headers) && value.headers.length > 0 && value.headers.every((header) => typeof header === "string" && header.length > 0);
+}
+
+function isMappingProposalResponse(value: unknown): value is MappingProfileProposalResponse {
+  if (!isRecord(value) || typeof value.proposalId !== "string" || !Array.isArray(value.mappingRows) || !isRecord(value.sourceProductIdentity)) return false;
+  if (
+    !((value.sourceProductIdentity.recommendedSourceHeader === null) || typeof value.sourceProductIdentity.recommendedSourceHeader === "string") ||
+    typeof value.sourceProductIdentity.recommendation !== "string" ||
+    typeof value.sourceProductIdentity.explanation !== "string" ||
+    typeof value.sourceProductIdentity.example !== "string"
+  ) return false;
+  return value.mappingRows.every((row) => isRecord(row) &&
+    typeof row.sourceHeader === "string" &&
+    Array.isArray(row.examples) && row.examples.every((example) => typeof example === "string") &&
+    typeof row.valueShape === "string" &&
+    typeof row.populatedCount === "number" && Number.isSafeInteger(row.populatedCount) && row.populatedCount >= 0 &&
+    typeof row.uniqueCount === "number" && Number.isSafeInteger(row.uniqueCount) && row.uniqueCount >= 0 &&
+    (row.suggestedField === null || typeof row.suggestedField === "string") &&
+    typeof row.confidence === "number" && Number.isFinite(row.confidence) &&
+    typeof row.explanation === "string" &&
+    (row.providerSuggestedField === null || typeof row.providerSuggestedField === "string") &&
+    (row.providerExplanation === null || typeof row.providerExplanation === "string") &&
+    (row.providerConfidence === null || (typeof row.providerConfidence === "number" && Number.isFinite(row.providerConfidence))) &&
+    typeof row.needsReview === "boolean" &&
+    typeof row.canIgnore === "boolean");
+}
+
+function proposalMatchesSample(proposal: ProposalRecord, sample: ParsedProposalInput): boolean {
+  return proposal.sourceShape.sheetName === sample.sheetName &&
+    proposal.sourceShape.headerRowNumber === sample.headerRowNumber &&
+    sameHeaders(proposal.sourceShape.headers, sample.headers);
+}
+
+function sameHeaders(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((header, index) =>
+    sourceHeaderIdentity(header) === sourceHeaderIdentity(right[index] ?? ""));
+}
+
+function profileMatchesSample(profile: ConfirmedMappingProfile, sample: ParsedProposalInput): boolean {
+  if (profile.sourceShape.sheetName !== sample.sheetName || profile.sourceShape.headerRowNumber !== sample.headerRowNumber) return false;
+  const relevantSavedHeaders = [...new Set([
+    profile.sourceProductIdentity.sourceHeader,
+    ...profile.mappings.filter((mapping) => !mapping.ignored && mapping.targetField !== null).map((mapping) => mapping.sourceHeader),
+  ])];
+  const binding = bindCurrentSourceColumns(profile.sourceShape.headers, relevantSavedHeaders, sample.headers);
+  if (!binding.ok) return false;
+
+  const rows = sample.rows.map((row) => ({
+    values: binding.profileColumnIndexes.map((index) => index < 0 ? "" : row[index] ?? ""),
+  }));
+  return !hasStrongCommerceTypeDrift(profile, rows) && !hasStrongIdentityDrift(profile, rows);
 }
 
 function parseConfirmationInput(
@@ -490,6 +885,20 @@ function parseConfirmationInput(
     sourceProductIdentity: input.sourceProductIdentity,
     mappings,
   };
+}
+
+function confirmationMatchesProfile(
+  confirmation: ParsedConfirmationInput,
+  profile: ConfirmedMappingProfile,
+): boolean {
+  if (confirmation.sourceProductIdentity !== profile.sourceProductIdentity.sourceHeader) return false;
+  if (confirmation.mappings.length !== profile.mappings.length) return false;
+  return confirmation.mappings.every((mapping, index) => {
+    const persisted = profile.mappings[index];
+    return persisted?.sourceHeader === mapping.sourceHeader &&
+      persisted.targetField === mapping.targetField &&
+      persisted.ignored === mapping.ignored;
+  });
 }
 
 function normalizeHeader(header: string): string {

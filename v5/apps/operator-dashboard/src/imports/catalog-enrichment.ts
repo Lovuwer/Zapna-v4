@@ -211,7 +211,7 @@ export function createCatalogEnrichmentClient(options: Readonly<{
           parseRunId: input.parseRunId,
           parseRunVersion: input.parseRunVersion,
         },
-        parseProposal,
+        parseCatalogEnrichmentProposal,
         input.signal,
       );
       if (!result.ok) return result;
@@ -233,7 +233,7 @@ export function createCatalogEnrichmentClient(options: Readonly<{
       const result = await request(
         `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/review-attention`,
         input.review,
-        parseProposal,
+        parseCatalogEnrichmentProposal,
         input.signal,
       );
       if (!result.ok) return result;
@@ -249,13 +249,13 @@ export function createCatalogEnrichmentClient(options: Readonly<{
     }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentAcceptance>> => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals/${encodeURIComponent(input.proposalId)}/accept-ready`,
       { acceptReadyNames: true, acceptReadyCategories: true, acceptReadyFamilies: true },
-      parseAcceptance,
+      parseCatalogEnrichmentAcceptance,
       input.signal,
     ),
   };
 }
 
-function parseProposal(input: unknown): CatalogEnrichmentProposal | null {
+export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmentProposal | null {
   if (!isRecord(input) || typeof input.proposalId !== "string" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !Array.isArray(input.taxonomy) || !isRecord(input.names) || !isRecord(input.categories) || !isRecord(input.families) || !isRecord(input.references)) return null;
   const namesSummary = parseSummary(input.names.summary);
   const categorySummary = parseSummary(input.categories.summary);
@@ -341,7 +341,7 @@ function parseReferenceSummary(input: unknown): CatalogEnrichmentProposal["refer
   return { matching: input.matching, conflicts: input.conflicts };
 }
 
-function parseAcceptance(input: unknown): CatalogEnrichmentAcceptance | null {
+export function parseCatalogEnrichmentAcceptance(input: unknown): CatalogEnrichmentAcceptance | null {
   if (!isRecord(input) || typeof input.enrichmentReviewId !== "string" || !isRecord(input.accepted) || !isRecord(input.attention)) return null;
   if (!nonNegativeInteger(input.accepted.names) || !nonNegativeInteger(input.accepted.categories) || !nonNegativeInteger(input.accepted.families) || !nonNegativeInteger(input.accepted.publishableProducts) || !nonNegativeInteger(input.attention.names) || !nonNegativeInteger(input.attention.categories) || !nonNegativeInteger(input.attention.families)) return null;
   return {

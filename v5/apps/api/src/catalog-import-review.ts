@@ -153,7 +153,7 @@ export function registerCatalogImportReviewRoutes(
 
       let presentations: ReadonlyMap<string, PreviewPresentation>;
       if (parsed.enrichmentReviewId) {
-        const review = getEnrichmentReview({
+        const review = await getEnrichmentReview({
           enrichmentReviewId: parsed.enrichmentReviewId,
           storeId: request.params.storeId,
           outletId: request.params.outletId,

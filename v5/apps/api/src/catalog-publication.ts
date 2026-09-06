@@ -6,12 +6,13 @@ import type {
   CanonicalCatalogDecision,
   CanonicalProductPresentation,
   CanonicalVariantRecord,
+  CatalogEnrichmentPublicationGuard,
   CatalogProductRecord,
   CatalogPublicationIssue,
   CatalogPublicationResultRecord,
   CatalogState,
 } from "./catalog-state.js";
-import { CatalogImportReplayConflictError } from "./catalog-state.js";
+import { CatalogEnrichmentReviewChangedError, CatalogImportReplayConflictError } from "./catalog-state.js";
 import { catalogPreviewBindingToken } from "./catalog-preview-proof.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import type { OpenFoodFactsReferenceCandidate } from "./open-food-facts-reference.js";
@@ -187,8 +188,9 @@ export function registerCatalogPublicationRoutes(
       }
 
       let trustedPresentations: readonly TrustedPresentation[];
+      let enrichmentGuard: CatalogEnrichmentPublicationGuard | undefined;
       if (parsed.enrichmentReviewId) {
-        const review = getEnrichmentReview({
+        const review = await getEnrichmentReview({
           enrichmentReviewId: parsed.enrichmentReviewId,
           storeId: request.params.storeId,
           outletId: request.params.outletId,
@@ -209,6 +211,20 @@ export function registerCatalogPublicationRoutes(
             title: "The accepted names and categories belong to a different staged import. Review the current import again.",
           });
         }
+        const reviewRecord = await catalogState.readEnrichmentReview(parsed.enrichmentReviewId);
+        if (!reviewRecord ||
+          reviewRecord.storeId !== request.params.storeId ||
+          reviewRecord.outletId !== request.params.outletId) {
+          return reply.code(404).send({
+            code: "catalog.enrichment_review_not_found",
+            title: "The accepted catalog enrichment review was not found for this store and outlet.",
+          });
+        }
+        enrichmentGuard = {
+          enrichmentReviewId: reviewRecord.enrichmentReviewId,
+          proposalId: reviewRecord.proposalId,
+          proposalRevision: reviewRecord.proposalRevision,
+        };
         trustedPresentations = review.presentations.map((presentation) => ({
           sourceProductIdentity: presentation.sourceProductIdentity,
           categoryId: presentation.categoryId,
@@ -378,6 +394,7 @@ export function registerCatalogPublicationRoutes(
             existingScope.publicationKey,
             { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
             canonicalDecisions,
+            enrichmentGuard,
           );
           if (!persisted.replaced) {
             if (persisted.record.publicationKey === publicationKey) {
@@ -390,6 +407,12 @@ export function registerCatalogPublicationRoutes(
           }
           return reply.code(201).send(persisted.record.result);
         } catch (error) {
+          if (error instanceof CatalogEnrichmentReviewChangedError) {
+            return reply.code(409).send({
+              code: "catalog.enrichment_review_mismatch",
+              title: "The accepted names and categories changed while this publication was applying. Review the current import again.",
+            });
+          }
           if (error instanceof CatalogImportReplayConflictError) {
             return reply.code(409).send({
               code: "catalog.import_already_applied",
@@ -410,8 +433,15 @@ export function registerCatalogPublicationRoutes(
           request.params.outletId,
           { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
           canonicalDecisions,
+          enrichmentGuard,
         );
       } catch (error) {
+        if (error instanceof CatalogEnrichmentReviewChangedError) {
+          return reply.code(409).send({
+            code: "catalog.enrichment_review_mismatch",
+            title: "The accepted names and categories changed while this publication was applying. Review the current import again.",
+          });
+        }
         if (error instanceof CatalogImportReplayConflictError) {
           return reply.code(409).send({
             code: "catalog.import_already_applied",

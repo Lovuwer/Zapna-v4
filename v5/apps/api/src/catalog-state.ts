@@ -223,6 +223,65 @@ export type CatalogMappingProfileRecord = Readonly<{
   profile: unknown;
 }>;
 
+export type CatalogMappingProposalRecord = Readonly<{
+  proposalId: string;
+  storeId: string;
+  outletId: string;
+  parseRunId: string | null;
+  parseRunVersion: number | null;
+  proposal: unknown;
+}>;
+
+export type CatalogEnrichmentProposalRecord = Readonly<{
+  proposalId: string;
+  storeId: string;
+  outletId: string;
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  proposal: unknown;
+}>;
+
+export type CatalogEnrichmentReviewRecord = Readonly<{
+  enrichmentReviewId: string;
+  proposalId: string;
+  proposalRevision: number;
+  storeId: string;
+  outletId: string;
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  review: unknown;
+}>;
+
+export type CatalogOwnerImportSessionRecord = Readonly<{
+  storeId: string;
+  outletId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  mappingProposalId: string | null;
+  mappingProfileId: string | null;
+  enrichmentProposalId: string | null;
+  enrichmentReviewId: string | null;
+}>;
+
+export type CatalogOwnerImportSessionPatch = Readonly<{
+  storeId: string;
+  outletId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  mappingProposalId?: string | null;
+  mappingProfileId?: string | null;
+  enrichmentProposalId?: string | null;
+  enrichmentReviewId?: string | null;
+}>;
+
+export type CatalogEnrichmentPublicationGuard = Readonly<{
+  enrichmentReviewId: string;
+  proposalId: string;
+  proposalRevision: number;
+}>;
+
 export type CatalogImportRollbackResult = Readonly<{
   state: "rolled_back" | "already_rolled_back" | "not_found" | "conflict";
   importId: string;
@@ -236,11 +295,33 @@ export class CatalogImportReplayConflictError extends Error {
   }
 }
 
+export class CatalogEnrichmentReviewChangedError extends Error {
+  constructor() {
+    super("The accepted catalog enrichment review is no longer current for this proposal.");
+    this.name = "CatalogEnrichmentReviewChangedError";
+  }
+}
+
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
   readProduct(storeId: string, outletId: string, productId: string): Promise<CatalogProductLookupResult>;
+  readMappingProposal(proposalId: string): Promise<CatalogMappingProposalRecord | null>;
+  readMappingProposalByParseCoordinates(storeId: string, outletId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogMappingProposalRecord | null>;
+  saveMappingProposal(record: CatalogMappingProposalRecord): Promise<void>;
   readMappingProfile(mappingProfileId: string): Promise<CatalogMappingProfileRecord | null>;
+  readMappingProfileByProposal(storeId: string, outletId: string, proposalId: string): Promise<CatalogMappingProfileRecord | null>;
+  readMappingProfiles(storeId: string, outletId: string): Promise<readonly CatalogMappingProfileRecord[]>;
   saveMappingProfile(record: CatalogMappingProfileRecord): Promise<void>;
+  readOwnerImportSession(storeId: string, outletId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogOwnerImportSessionRecord | null>;
+  updateOwnerImportSession(patch: CatalogOwnerImportSessionPatch): Promise<CatalogOwnerImportSessionRecord>;
+  readEnrichmentProposal(proposalId: string): Promise<CatalogEnrichmentProposalRecord | null>;
+  readEnrichmentProposalByCoordinates(storeId: string, outletId: string, mappingProfileId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogEnrichmentProposalRecord | null>;
+  saveEnrichmentProposal(record: CatalogEnrichmentProposalRecord): Promise<void>;
+  compareAndSetEnrichmentProposal(record: CatalogEnrichmentProposalRecord, expectedProposal: unknown): Promise<boolean>;
+  readEnrichmentReview(enrichmentReviewId: string): Promise<CatalogEnrichmentReviewRecord | null>;
+  readEnrichmentReviewByProposal(storeId: string, outletId: string, proposalId: string, proposalRevision: number): Promise<CatalogEnrichmentReviewRecord | null>;
+  saveEnrichmentReview(record: CatalogEnrichmentReviewRecord): Promise<void>;
+  attachEnrichmentReviewToOwnerImportSession(record: CatalogEnrichmentReviewRecord, expectedProposal: unknown): Promise<boolean>;
   readCanonicalVariants(gtins: readonly string[]): Promise<ReadonlyMap<string, CanonicalVariantRecord>>;
   acceptOperatorProductImage?(
     storeId: string,
@@ -277,6 +358,7 @@ export type CatalogState = Readonly<{
     outletId: string,
     record: CatalogScopeRecord,
     canonicalDecisions?: readonly CanonicalCatalogDecision[],
+    enrichmentGuard?: CatalogEnrichmentPublicationGuard,
   ): Promise<Readonly<{ created: boolean; record: CatalogScopeRecord }>>;
   replaceScopeIfCurrent(
     storeId: string,
@@ -284,6 +366,7 @@ export type CatalogState = Readonly<{
     expectedPublicationKey: string,
     record: CatalogScopeRecord,
     canonicalDecisions?: readonly CanonicalCatalogDecision[],
+    enrichmentGuard?: CatalogEnrichmentPublicationGuard,
   ): Promise<Readonly<{ replaced: boolean; record: CatalogScopeRecord }>>;
   rollbackImport?(
     storeId: string,
@@ -314,6 +397,32 @@ function scopeKey(storeId: string, outletId: string): string {
 
 function historyKey(storeId: string, outletId: string, importId: string): string {
   return `${scopeKey(storeId, outletId)}${importId.length}:${importId}`;
+}
+
+function ownerSessionKey(storeId: string, outletId: string, parseRunId: string, parseRunVersion: number): string {
+  return `${scopeKey(storeId, outletId)}${parseRunId.length}:${parseRunId}:${parseRunVersion}`;
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function sameEnrichmentCoordinates(
+  left: Pick<CatalogEnrichmentProposalRecord, "storeId" | "outletId" | "mappingProfileId" | "parseRunId" | "parseRunVersion">,
+  right: Pick<CatalogEnrichmentProposalRecord, "storeId" | "outletId" | "mappingProfileId" | "parseRunId" | "parseRunVersion">,
+): boolean {
+  return left.storeId === right.storeId &&
+    left.outletId === right.outletId &&
+    left.mappingProfileId === right.mappingProfileId &&
+    left.parseRunId === right.parseRunId &&
+    left.parseRunVersion === right.parseRunVersion;
+}
+
+function enrichmentProposalReviewRevision(proposal: unknown): number | null {
+  if (typeof proposal !== "object" || proposal === null || Array.isArray(proposal)) return null;
+  const revision = (proposal as { reviewRevision?: unknown }).reviewRevision;
+  if (revision === undefined) return 1;
+  return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 1 ? revision : null;
 }
 
 function preserveOperatorImages(
@@ -359,7 +468,11 @@ function orderedCanonicalDecisions(
 export function createCatalogState(): CatalogState {
   const scopes = new Map<string, CatalogScopeRecord>();
   const importHistory = new Map<string, CatalogImportHistoryRecord>();
+  const mappingProposals = new Map<string, CatalogMappingProposalRecord>();
   const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
+  const ownerImportSessions = new Map<string, CatalogOwnerImportSessionRecord>();
+  const enrichmentProposals = new Map<string, CatalogEnrichmentProposalRecord>();
+  const enrichmentReviews = new Map<string, CatalogEnrichmentReviewRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
   const operatorImageAssets = new Map<string, OperatorProductImageAsset>();
   const operatorImageAcceptances = new Map<string, OperatorProductImageAcceptanceReceipt>();
@@ -449,13 +562,178 @@ export function createCatalogState(): CatalogState {
         product: product ? structuredClone(product) : null,
       };
     },
+    async readMappingProposal(proposalId) {
+      const record = mappingProposals.get(proposalId);
+      return record ? structuredClone(record) : null;
+    },
+    async readMappingProposalByParseCoordinates(storeId, outletId, parseRunId, parseRunVersion) {
+      for (const record of mappingProposals.values()) {
+        if (
+          record.storeId === storeId &&
+          record.outletId === outletId &&
+          record.parseRunId === parseRunId &&
+          record.parseRunVersion === parseRunVersion
+        ) return structuredClone(record);
+      }
+      return null;
+    },
+    async saveMappingProposal(record) {
+      if (mappingProposals.has(record.proposalId)) throw new Error("mapping proposal already exists");
+      if (record.parseRunId !== null && record.parseRunVersion !== null) {
+        for (const current of mappingProposals.values()) {
+          if (
+            current.storeId === record.storeId &&
+            current.outletId === record.outletId &&
+            current.parseRunId === record.parseRunId &&
+            current.parseRunVersion === record.parseRunVersion
+          ) throw new Error("mapping proposal already exists for parse coordinates");
+        }
+      }
+      mappingProposals.set(record.proposalId, structuredClone(record));
+    },
     async readMappingProfile(mappingProfileId) {
       const record = mappingProfiles.get(mappingProfileId);
       return record ? structuredClone(record) : null;
     },
+    async readMappingProfileByProposal(storeId, outletId, proposalId) {
+      for (const record of mappingProfiles.values()) {
+        if (record.storeId === storeId && record.outletId === outletId && record.proposalId === proposalId) {
+          return structuredClone(record);
+        }
+      }
+      return null;
+    },
+    async readMappingProfiles(storeId, outletId) {
+      return [...mappingProfiles.values()]
+        .filter((record) => record.storeId === storeId && record.outletId === outletId)
+        .map((record) => structuredClone(record));
+    },
     async saveMappingProfile(record) {
       if (mappingProfiles.has(record.mappingProfileId)) throw new Error("mapping profile already exists");
+      for (const current of mappingProfiles.values()) {
+        if (current.storeId === record.storeId && current.outletId === record.outletId && current.proposalId === record.proposalId) {
+          throw new Error("mapping proposal already confirmed");
+        }
+      }
       mappingProfiles.set(record.mappingProfileId, structuredClone(record));
+    },
+    async readOwnerImportSession(storeId, outletId, parseRunId, parseRunVersion) {
+      const record = ownerImportSessions.get(ownerSessionKey(storeId, outletId, parseRunId, parseRunVersion));
+      return record ? structuredClone(record) : null;
+    },
+    async updateOwnerImportSession(patch) {
+      const key = ownerSessionKey(patch.storeId, patch.outletId, patch.parseRunId, patch.parseRunVersion);
+      const current = ownerImportSessions.get(key) ?? {
+        storeId: patch.storeId,
+        outletId: patch.outletId,
+        parseRunId: patch.parseRunId,
+        parseRunVersion: patch.parseRunVersion,
+        mappingProposalId: null,
+        mappingProfileId: null,
+        enrichmentProposalId: null,
+        enrichmentReviewId: null,
+      };
+      const next: CatalogOwnerImportSessionRecord = {
+        ...current,
+        ...(hasOwn(patch, "mappingProposalId") ? { mappingProposalId: patch.mappingProposalId ?? null } : {}),
+        ...(hasOwn(patch, "mappingProfileId") ? { mappingProfileId: patch.mappingProfileId ?? null } : {}),
+        ...(hasOwn(patch, "enrichmentProposalId") ? { enrichmentProposalId: patch.enrichmentProposalId ?? null } : {}),
+        ...(hasOwn(patch, "enrichmentReviewId") ? { enrichmentReviewId: patch.enrichmentReviewId ?? null } : {}),
+      };
+      ownerImportSessions.set(key, structuredClone(next));
+      return structuredClone(next);
+    },
+    async readEnrichmentProposal(proposalId) {
+      const record = enrichmentProposals.get(proposalId);
+      return record ? structuredClone(record) : null;
+    },
+    async readEnrichmentProposalByCoordinates(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion) {
+      for (const record of enrichmentProposals.values()) {
+        if (
+          record.storeId === storeId &&
+          record.outletId === outletId &&
+          record.mappingProfileId === mappingProfileId &&
+          record.parseRunId === parseRunId &&
+          record.parseRunVersion === parseRunVersion
+        ) return structuredClone(record);
+      }
+      return null;
+    },
+    async saveEnrichmentProposal(record) {
+      const current = enrichmentProposals.get(record.proposalId);
+      if (current) throw new Error("enrichment proposal already exists");
+      for (const candidate of enrichmentProposals.values()) {
+        if (candidate.proposalId !== record.proposalId && sameEnrichmentCoordinates(candidate, record)) {
+          throw new Error("enrichment proposal already exists for parse coordinates");
+        }
+      }
+      enrichmentProposals.set(record.proposalId, structuredClone(record));
+    },
+    async compareAndSetEnrichmentProposal(record, expectedProposal) {
+      const current = enrichmentProposals.get(record.proposalId);
+      if (!current || !sameEnrichmentCoordinates(current, record)) return false;
+      if (JSON.stringify(current.proposal) !== JSON.stringify(expectedProposal)) return false;
+      enrichmentProposals.set(record.proposalId, structuredClone(record));
+      const sessionKey = ownerSessionKey(record.storeId, record.outletId, record.parseRunId, record.parseRunVersion);
+      const session = ownerImportSessions.get(sessionKey);
+      if (session?.enrichmentProposalId === record.proposalId && session.enrichmentReviewId !== null) {
+        ownerImportSessions.set(sessionKey, { ...structuredClone(session), enrichmentReviewId: null });
+      }
+      return true;
+    },
+    async readEnrichmentReview(enrichmentReviewId) {
+      const record = enrichmentReviews.get(enrichmentReviewId);
+      return record ? structuredClone(record) : null;
+    },
+    async readEnrichmentReviewByProposal(storeId, outletId, proposalId, proposalRevision) {
+      for (const record of enrichmentReviews.values()) {
+        if (
+          record.storeId === storeId &&
+          record.outletId === outletId &&
+          record.proposalId === proposalId &&
+          record.proposalRevision === proposalRevision
+        ) {
+          return structuredClone(record);
+        }
+      }
+      return null;
+    },
+    async saveEnrichmentReview(record) {
+      if (enrichmentReviews.has(record.enrichmentReviewId)) throw new Error("enrichment review already exists");
+      for (const current of enrichmentReviews.values()) {
+        if (
+          current.storeId === record.storeId &&
+          current.outletId === record.outletId &&
+          current.proposalId === record.proposalId &&
+          current.proposalRevision === record.proposalRevision
+        ) {
+          throw new Error("enrichment proposal revision already accepted");
+        }
+      }
+      enrichmentReviews.set(record.enrichmentReviewId, structuredClone(record));
+    },
+    async attachEnrichmentReviewToOwnerImportSession(record, expectedProposal) {
+      const proposal = enrichmentProposals.get(record.proposalId);
+      if (!proposal || !sameEnrichmentCoordinates(proposal, record)) return false;
+      if (JSON.stringify(proposal.proposal) !== JSON.stringify(expectedProposal)) return false;
+      const key = ownerSessionKey(record.storeId, record.outletId, record.parseRunId, record.parseRunVersion);
+      const current = ownerImportSessions.get(key) ?? {
+        storeId: record.storeId,
+        outletId: record.outletId,
+        parseRunId: record.parseRunId,
+        parseRunVersion: record.parseRunVersion,
+        mappingProposalId: null,
+        mappingProfileId: null,
+        enrichmentProposalId: null,
+        enrichmentReviewId: null,
+      };
+      ownerImportSessions.set(key, {
+        ...structuredClone(current),
+        mappingProfileId: record.mappingProfileId,
+        enrichmentProposalId: record.proposalId,
+        enrichmentReviewId: record.enrichmentReviewId,
+      });
+      return true;
     },
     async readCanonicalVariants(gtins) {
       const result = new Map<string, CanonicalVariantRecord>();
@@ -532,12 +810,27 @@ export function createCatalogState(): CatalogState {
         sha256: asset.original.sha256,
       };
     },
-    async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
+    async publishFirstScope(storeId, outletId, record, canonicalDecisions = [], enrichmentGuard) {
       const key = scopeKey(storeId, outletId);
       const existing = scopes.get(key);
       if (existing) return { created: false, record: cloneRecord(existing) };
       const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
       if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
+      if (enrichmentGuard) {
+        const review = enrichmentReviews.get(enrichmentGuard.enrichmentReviewId);
+        const proposal = enrichmentProposals.get(enrichmentGuard.proposalId);
+        if (
+          !review ||
+          !proposal ||
+          review.storeId !== storeId ||
+          review.outletId !== outletId ||
+          review.proposalId !== enrichmentGuard.proposalId ||
+          review.proposalRevision !== enrichmentGuard.proposalRevision ||
+          proposal.storeId !== storeId ||
+          proposal.outletId !== outletId ||
+          enrichmentProposalReviewRevision(proposal.proposal) !== enrichmentGuard.proposalRevision
+        ) throw new CatalogEnrichmentReviewChangedError();
+      }
 
       const stored = cloneRecord(record);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
@@ -551,7 +844,7 @@ export function createCatalogState(): CatalogState {
       });
       return { created: true, record: cloneRecord(stored) };
     },
-    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = [], enrichmentGuard) {
       const key = scopeKey(storeId, outletId);
       const current = scopes.get(key);
       if (!current) throw new Error("catalog scope does not exist");
@@ -560,6 +853,21 @@ export function createCatalogState(): CatalogState {
       }
       const previousImport = importHistory.get(historyKey(storeId, outletId, record.publicationKey));
       if (previousImport?.state === "applied") throw new CatalogImportReplayConflictError();
+      if (enrichmentGuard) {
+        const review = enrichmentReviews.get(enrichmentGuard.enrichmentReviewId);
+        const proposal = enrichmentProposals.get(enrichmentGuard.proposalId);
+        if (
+          !review ||
+          !proposal ||
+          review.storeId !== storeId ||
+          review.outletId !== outletId ||
+          review.proposalId !== enrichmentGuard.proposalId ||
+          review.proposalRevision !== enrichmentGuard.proposalRevision ||
+          proposal.storeId !== storeId ||
+          proposal.outletId !== outletId ||
+          enrichmentProposalReviewRevision(proposal.proposal) !== enrichmentGuard.proposalRevision
+        ) throw new CatalogEnrichmentReviewChangedError();
+      }
       const before = cloneRecord(current);
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       const stored = cloneRecord(preserveOperatorImages(current, record));
@@ -657,6 +965,29 @@ type OperatorProductImageAcceptanceRow = Readonly<{
   receipt_json: OperatorProductImageAcceptanceReceipt;
 }>;
 
+type OwnerImportSessionRow = Readonly<{
+  store_id: string;
+  outlet_id: string;
+  parse_run_id: string;
+  parse_run_version: number;
+  mapping_proposal_id: string | null;
+  mapping_profile_id: string | null;
+  enrichment_proposal_id: string | null;
+  enrichment_review_id: string | null;
+}>;
+
+type EnrichmentReviewRow = Readonly<{
+  enrichment_review_id: string;
+  proposal_id: string;
+  proposal_revision: number;
+  store_id: string;
+  outlet_id: string;
+  mapping_profile_id: string;
+  parse_run_id: string;
+  parse_run_version: number;
+  review_json: unknown;
+}>;
+
 function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
   return {
     canonicalVariantId: row.canonical_variant_id,
@@ -664,6 +995,33 @@ function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantReco
     verificationState: row.verification_state,
     product: row.public_product_json,
     variant: row.public_variant_json,
+  };
+}
+
+function ownerImportSessionFromRow(row: OwnerImportSessionRow): CatalogOwnerImportSessionRecord {
+  return {
+    storeId: row.store_id,
+    outletId: row.outlet_id,
+    parseRunId: row.parse_run_id,
+    parseRunVersion: row.parse_run_version,
+    mappingProposalId: row.mapping_proposal_id,
+    mappingProfileId: row.mapping_profile_id,
+    enrichmentProposalId: row.enrichment_proposal_id,
+    enrichmentReviewId: row.enrichment_review_id,
+  };
+}
+
+function enrichmentReviewFromRow(row: EnrichmentReviewRow): CatalogEnrichmentReviewRecord {
+  return {
+    enrichmentReviewId: row.enrichment_review_id,
+    proposalId: row.proposal_id,
+    proposalRevision: row.proposal_revision,
+    storeId: row.store_id,
+    outletId: row.outlet_id,
+    mappingProfileId: row.mapping_profile_id,
+    parseRunId: row.parse_run_id,
+    parseRunVersion: row.parse_run_version,
+    review: row.review_json,
   };
 }
 
@@ -727,6 +1085,96 @@ export function createPostgresCatalogState(
           created_at timestamptz NOT NULL DEFAULT now(),
           UNIQUE (store_id, outlet_id, proposal_id)
         )
+      `;
+      await tx`
+        CREATE INDEX IF NOT EXISTS zapna_v5_mapping_profiles_scope_lookup
+        ON zapna_v5_mapping_profiles (store_id, outlet_id, created_at DESC, mapping_profile_id)
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_mapping_proposals (
+          proposal_id text PRIMARY KEY,
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          parse_run_id text,
+          parse_run_version integer,
+          proposal_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          CHECK (
+            (parse_run_id IS NULL AND parse_run_version IS NULL)
+            OR (parse_run_id IS NOT NULL AND parse_run_version IS NOT NULL AND parse_run_version > 0)
+          )
+        )
+      `;
+      await tx`
+        CREATE UNIQUE INDEX IF NOT EXISTS zapna_v5_mapping_proposals_parse_coordinates
+        ON zapna_v5_mapping_proposals (store_id, outlet_id, parse_run_id, parse_run_version)
+        WHERE parse_run_id IS NOT NULL AND parse_run_version IS NOT NULL
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_owner_import_sessions (
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          parse_run_id text NOT NULL,
+          parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          mapping_proposal_id text,
+          mapping_profile_id text,
+          enrichment_proposal_id text,
+          enrichment_review_id text,
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (store_id, outlet_id, parse_run_id, parse_run_version)
+        )
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_proposals (
+          proposal_id text PRIMARY KEY,
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          mapping_profile_id text NOT NULL,
+          parse_run_id text NOT NULL,
+          parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          proposal_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `;
+      await tx`
+        CREATE UNIQUE INDEX IF NOT EXISTS zapna_v5_enrichment_proposals_parse_coordinates
+        ON zapna_v5_enrichment_proposals (store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version)
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_reviews (
+          enrichment_review_id text PRIMARY KEY,
+          proposal_id text NOT NULL,
+          proposal_revision integer NOT NULL,
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          mapping_profile_id text NOT NULL,
+          parse_run_id text NOT NULL,
+          parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          review_json jsonb NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        )
+      `;
+      await tx`
+        ALTER TABLE zapna_v5_enrichment_reviews
+        ADD COLUMN IF NOT EXISTS proposal_revision integer
+      `;
+      await tx`
+        UPDATE zapna_v5_enrichment_reviews
+        SET proposal_revision = 0
+        WHERE proposal_revision IS NULL
+      `;
+      await tx`
+        ALTER TABLE zapna_v5_enrichment_reviews
+        ALTER COLUMN proposal_revision SET NOT NULL
+      `;
+      await tx`
+        ALTER TABLE zapna_v5_enrichment_reviews
+        DROP CONSTRAINT IF EXISTS zapna_v5_enrichment_reviews_store_id_outlet_id_proposal_id_key
+      `;
+      await tx`
+        CREATE UNIQUE INDEX IF NOT EXISTS zapna_v5_enrichment_reviews_proposal_revision
+        ON zapna_v5_enrichment_reviews (store_id, outlet_id, proposal_id, proposal_revision)
       `;
       await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_canonical_variants (
@@ -922,6 +1370,74 @@ export function createPostgresCatalogState(
         },
       };
     },
+    async readMappingProposal(proposalId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        proposal_id: string;
+        store_id: string;
+        outlet_id: string;
+        parse_run_id: string | null;
+        parse_run_version: number | null;
+        proposal_json: unknown;
+      }>[]>`
+        SELECT proposal_id, store_id, outlet_id, parse_run_id, parse_run_version, proposal_json
+        FROM zapna_v5_mapping_proposals
+        WHERE proposal_id = ${proposalId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        proposalId: row.proposal_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        parseRunId: row.parse_run_id,
+        parseRunVersion: row.parse_run_version,
+        proposal: row.proposal_json,
+      } : null;
+    },
+    async readMappingProposalByParseCoordinates(storeId, outletId, parseRunId, parseRunVersion) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        proposal_id: string;
+        store_id: string;
+        outlet_id: string;
+        parse_run_id: string | null;
+        parse_run_version: number | null;
+        proposal_json: unknown;
+      }>[]>`
+        SELECT proposal_id, store_id, outlet_id, parse_run_id, parse_run_version, proposal_json
+        FROM zapna_v5_mapping_proposals
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND parse_run_id = ${parseRunId}
+          AND parse_run_version = ${parseRunVersion}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        proposalId: row.proposal_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        parseRunId: row.parse_run_id,
+        parseRunVersion: row.parse_run_version,
+        proposal: row.proposal_json,
+      } : null;
+    },
+    async saveMappingProposal(record) {
+      const db = await ensureSchema();
+      await db`
+        INSERT INTO zapna_v5_mapping_proposals (
+          proposal_id, store_id, outlet_id, parse_run_id, parse_run_version, proposal_json
+        ) VALUES (
+          ${record.proposalId},
+          ${record.storeId},
+          ${record.outletId},
+          ${record.parseRunId},
+          ${record.parseRunVersion},
+          ${db.json(record.proposal as never)}
+        )
+      `;
+    },
     async readMappingProfile(mappingProfileId) {
       const db = await ensureSchema();
       const rows = await db<Readonly<{
@@ -945,6 +1461,53 @@ export function createPostgresCatalogState(
         profile: row.profile_json,
       } : null;
     },
+    async readMappingProfileByProposal(storeId, outletId, proposalId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        mapping_profile_id: string;
+        store_id: string;
+        outlet_id: string;
+        proposal_id: string;
+        profile_json: unknown;
+      }>[]>`
+        SELECT mapping_profile_id, store_id, outlet_id, proposal_id, profile_json
+        FROM zapna_v5_mapping_profiles
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND proposal_id = ${proposalId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        mappingProfileId: row.mapping_profile_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        proposalId: row.proposal_id,
+        profile: row.profile_json,
+      } : null;
+    },
+    async readMappingProfiles(storeId, outletId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        mapping_profile_id: string;
+        store_id: string;
+        outlet_id: string;
+        proposal_id: string;
+        profile_json: unknown;
+      }>[]>`
+        SELECT mapping_profile_id, store_id, outlet_id, proposal_id, profile_json
+        FROM zapna_v5_mapping_profiles
+        WHERE store_id = ${storeId} AND outlet_id = ${outletId}
+        ORDER BY created_at DESC, mapping_profile_id ASC
+      `;
+      return rows.map((row) => ({
+        mappingProfileId: row.mapping_profile_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        proposalId: row.proposal_id,
+        profile: row.profile_json,
+      }));
+    },
     async saveMappingProfile(record) {
       const db = await ensureSchema();
       await db`
@@ -958,6 +1521,333 @@ export function createPostgresCatalogState(
           ${db.json(record.profile as never)}
         )
       `;
+    },
+    async readOwnerImportSession(storeId, outletId, parseRunId, parseRunVersion) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        store_id: string;
+        outlet_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        mapping_proposal_id: string | null;
+        mapping_profile_id: string | null;
+        enrichment_proposal_id: string | null;
+        enrichment_review_id: string | null;
+      }>[]>`
+        SELECT
+          store_id,
+          outlet_id,
+          parse_run_id,
+          parse_run_version,
+          mapping_proposal_id,
+          mapping_profile_id,
+          enrichment_proposal_id,
+          enrichment_review_id
+        FROM zapna_v5_owner_import_sessions
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND parse_run_id = ${parseRunId}
+          AND parse_run_version = ${parseRunVersion}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? ownerImportSessionFromRow(row) : null;
+    },
+    async updateOwnerImportSession(patch) {
+      const db = await ensureSchema();
+      const mappingProposalProvided = hasOwn(patch, "mappingProposalId");
+      const mappingProfileProvided = hasOwn(patch, "mappingProfileId");
+      const enrichmentProposalProvided = hasOwn(patch, "enrichmentProposalId");
+      const enrichmentReviewProvided = hasOwn(patch, "enrichmentReviewId");
+      const rows = await db<Readonly<{
+        store_id: string;
+        outlet_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        mapping_proposal_id: string | null;
+        mapping_profile_id: string | null;
+        enrichment_proposal_id: string | null;
+        enrichment_review_id: string | null;
+      }>[]>`
+        INSERT INTO zapna_v5_owner_import_sessions (
+          store_id,
+          outlet_id,
+          parse_run_id,
+          parse_run_version,
+          mapping_proposal_id,
+          mapping_profile_id,
+          enrichment_proposal_id,
+          enrichment_review_id
+        ) VALUES (
+          ${patch.storeId},
+          ${patch.outletId},
+          ${patch.parseRunId},
+          ${patch.parseRunVersion},
+          ${patch.mappingProposalId ?? null},
+          ${patch.mappingProfileId ?? null},
+          ${patch.enrichmentProposalId ?? null},
+          ${patch.enrichmentReviewId ?? null}
+        )
+        ON CONFLICT (store_id, outlet_id, parse_run_id, parse_run_version)
+        DO UPDATE SET
+          mapping_proposal_id = CASE
+            WHEN ${mappingProposalProvided} THEN EXCLUDED.mapping_proposal_id
+            ELSE zapna_v5_owner_import_sessions.mapping_proposal_id
+          END,
+          mapping_profile_id = CASE
+            WHEN ${mappingProfileProvided} THEN EXCLUDED.mapping_profile_id
+            ELSE zapna_v5_owner_import_sessions.mapping_profile_id
+          END,
+          enrichment_proposal_id = CASE
+            WHEN ${enrichmentProposalProvided} THEN EXCLUDED.enrichment_proposal_id
+            ELSE zapna_v5_owner_import_sessions.enrichment_proposal_id
+          END,
+          enrichment_review_id = CASE
+            WHEN ${enrichmentReviewProvided} THEN EXCLUDED.enrichment_review_id
+            ELSE zapna_v5_owner_import_sessions.enrichment_review_id
+          END,
+          updated_at = now()
+        RETURNING
+          store_id,
+          outlet_id,
+          parse_run_id,
+          parse_run_version,
+          mapping_proposal_id,
+          mapping_profile_id,
+          enrichment_proposal_id,
+          enrichment_review_id
+      `;
+      const row = rows[0];
+      if (!row) throw new Error("owner import session could not be updated");
+      return ownerImportSessionFromRow(row);
+    },
+    async readEnrichmentProposal(proposalId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        proposal_id: string;
+        store_id: string;
+        outlet_id: string;
+        mapping_profile_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        proposal_json: unknown;
+      }>[]>`
+        SELECT proposal_id, store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, proposal_json
+        FROM zapna_v5_enrichment_proposals
+        WHERE proposal_id = ${proposalId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        proposalId: row.proposal_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        mappingProfileId: row.mapping_profile_id,
+        parseRunId: row.parse_run_id,
+        parseRunVersion: row.parse_run_version,
+        proposal: row.proposal_json,
+      } : null;
+    },
+    async readEnrichmentProposalByCoordinates(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        proposal_id: string;
+        store_id: string;
+        outlet_id: string;
+        mapping_profile_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        proposal_json: unknown;
+      }>[]>`
+        SELECT proposal_id, store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, proposal_json
+        FROM zapna_v5_enrichment_proposals
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND mapping_profile_id = ${mappingProfileId}
+          AND parse_run_id = ${parseRunId}
+          AND parse_run_version = ${parseRunVersion}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? {
+        proposalId: row.proposal_id,
+        storeId: row.store_id,
+        outletId: row.outlet_id,
+        mappingProfileId: row.mapping_profile_id,
+        parseRunId: row.parse_run_id,
+        parseRunVersion: row.parse_run_version,
+        proposal: row.proposal_json,
+      } : null;
+    },
+    async saveEnrichmentProposal(record) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{ proposal_id: string }>[]>`
+        INSERT INTO zapna_v5_enrichment_proposals (
+          proposal_id,
+          store_id,
+          outlet_id,
+          mapping_profile_id,
+          parse_run_id,
+          parse_run_version,
+          proposal_json
+        ) VALUES (
+          ${record.proposalId},
+          ${record.storeId},
+          ${record.outletId},
+          ${record.mappingProfileId},
+          ${record.parseRunId},
+          ${record.parseRunVersion},
+          ${db.json(record.proposal as never)}
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING proposal_id
+      `;
+      if (rows.length !== 1) throw new Error("enrichment proposal already exists");
+    },
+    async compareAndSetEnrichmentProposal(record, expectedProposal) {
+      const db = await ensureSchema();
+      return db.begin(async (tx) => {
+        const rows = await tx<Readonly<{ proposal_id: string }>[]>`
+          UPDATE zapna_v5_enrichment_proposals
+          SET proposal_json = ${tx.json(record.proposal as never)}, updated_at = now()
+          WHERE proposal_id = ${record.proposalId}
+            AND store_id = ${record.storeId}
+            AND outlet_id = ${record.outletId}
+            AND mapping_profile_id = ${record.mappingProfileId}
+            AND parse_run_id = ${record.parseRunId}
+            AND parse_run_version = ${record.parseRunVersion}
+            AND proposal_json = ${tx.json(expectedProposal as never)}
+          RETURNING proposal_id
+        `;
+        if (rows.length !== 1) return false;
+        await tx`
+          UPDATE zapna_v5_owner_import_sessions
+          SET enrichment_review_id = NULL, updated_at = now()
+          WHERE store_id = ${record.storeId}
+            AND outlet_id = ${record.outletId}
+            AND parse_run_id = ${record.parseRunId}
+            AND parse_run_version = ${record.parseRunVersion}
+            AND enrichment_proposal_id = ${record.proposalId}
+        `;
+        return true;
+      });
+    },
+    async readEnrichmentReview(enrichmentReviewId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        enrichment_review_id: string;
+        proposal_id: string;
+        proposal_revision: number;
+        store_id: string;
+        outlet_id: string;
+        mapping_profile_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        review_json: unknown;
+      }>[]>`
+        SELECT enrichment_review_id, proposal_id, proposal_revision, store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, review_json
+        FROM zapna_v5_enrichment_reviews
+        WHERE enrichment_review_id = ${enrichmentReviewId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? enrichmentReviewFromRow(row) : null;
+    },
+    async readEnrichmentReviewByProposal(storeId, outletId, proposalId, proposalRevision) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{
+        enrichment_review_id: string;
+        proposal_id: string;
+        proposal_revision: number;
+        store_id: string;
+        outlet_id: string;
+        mapping_profile_id: string;
+        parse_run_id: string;
+        parse_run_version: number;
+        review_json: unknown;
+      }>[]>`
+        SELECT enrichment_review_id, proposal_id, proposal_revision, store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, review_json
+        FROM zapna_v5_enrichment_reviews
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND proposal_id = ${proposalId}
+          AND proposal_revision = ${proposalRevision}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      return row ? enrichmentReviewFromRow(row) : null;
+    },
+    async saveEnrichmentReview(record) {
+      const db = await ensureSchema();
+      await db`
+        INSERT INTO zapna_v5_enrichment_reviews (
+          enrichment_review_id,
+          proposal_id,
+          proposal_revision,
+          store_id,
+          outlet_id,
+          mapping_profile_id,
+          parse_run_id,
+          parse_run_version,
+          review_json
+        ) VALUES (
+          ${record.enrichmentReviewId},
+          ${record.proposalId},
+          ${record.proposalRevision},
+          ${record.storeId},
+          ${record.outletId},
+          ${record.mappingProfileId},
+          ${record.parseRunId},
+          ${record.parseRunVersion},
+          ${db.json(record.review as never)}
+        )
+      `;
+    },
+    async attachEnrichmentReviewToOwnerImportSession(record, expectedProposal) {
+      const db = await ensureSchema();
+      return db.begin(async (tx) => {
+        const current = await tx<Readonly<{ proposal_id: string }>[]>`
+          SELECT proposal_id
+          FROM zapna_v5_enrichment_proposals
+          WHERE proposal_id = ${record.proposalId}
+            AND store_id = ${record.storeId}
+            AND outlet_id = ${record.outletId}
+            AND mapping_profile_id = ${record.mappingProfileId}
+            AND parse_run_id = ${record.parseRunId}
+            AND parse_run_version = ${record.parseRunVersion}
+            AND proposal_json = ${tx.json(expectedProposal as never)}
+          FOR UPDATE
+        `;
+        if (current.length !== 1) return false;
+        await tx`
+          INSERT INTO zapna_v5_owner_import_sessions (
+            store_id,
+            outlet_id,
+            parse_run_id,
+            parse_run_version,
+            mapping_proposal_id,
+            mapping_profile_id,
+            enrichment_proposal_id,
+            enrichment_review_id
+          ) VALUES (
+            ${record.storeId},
+            ${record.outletId},
+            ${record.parseRunId},
+            ${record.parseRunVersion},
+            NULL,
+            ${record.mappingProfileId},
+            ${record.proposalId},
+            ${record.enrichmentReviewId}
+          )
+          ON CONFLICT (store_id, outlet_id, parse_run_id, parse_run_version)
+          DO UPDATE SET
+            mapping_profile_id = EXCLUDED.mapping_profile_id,
+            enrichment_proposal_id = EXCLUDED.enrichment_proposal_id,
+            enrichment_review_id = EXCLUDED.enrichment_review_id,
+            updated_at = now()
+        `;
+        return true;
+      });
     },
     async readCanonicalVariants(gtins) {
       const uniqueGtins = [...new Set(gtins)];
@@ -1176,9 +2066,27 @@ export function createPostgresCatalogState(
         sha256: row.original_sha256,
       } : null;
     },
-    async publishFirstScope(storeId, outletId, record, canonicalDecisions = []) {
+    async publishFirstScope(storeId, outletId, record, canonicalDecisions = [], enrichmentGuard) {
       const db = await ensureSchema();
       const created = await db.begin(async (tx) => {
+        if (enrichmentGuard) {
+          const currentReview = await tx<Readonly<{ proposal_id: string }>[]>`
+            SELECT proposal.proposal_id
+            FROM zapna_v5_enrichment_proposals AS proposal
+            JOIN zapna_v5_enrichment_reviews AS review
+              ON review.proposal_id = proposal.proposal_id
+            WHERE proposal.proposal_id = ${enrichmentGuard.proposalId}
+              AND proposal.store_id = ${storeId}
+              AND proposal.outlet_id = ${outletId}
+              AND review.enrichment_review_id = ${enrichmentGuard.enrichmentReviewId}
+              AND review.store_id = ${storeId}
+              AND review.outlet_id = ${outletId}
+              AND review.proposal_revision = ${enrichmentGuard.proposalRevision}
+              AND COALESCE((proposal.proposal_json ->> 'reviewRevision')::integer, 1) = ${enrichmentGuard.proposalRevision}
+            FOR UPDATE OF proposal
+          `;
+          if (currentReview.length !== 1) throw new CatalogEnrichmentReviewChangedError();
+        }
         const inserted = await tx<Readonly<{ publication_key: string }>[]>`
           INSERT INTO zapna_v5_catalog_publications (
             store_id,
@@ -1355,7 +2263,7 @@ export function createPostgresCatalogState(
 
       return { created: true, record: cloneRecord(record) };
     },
-    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = []) {
+    async replaceScopeIfCurrent(storeId, outletId, expectedPublicationKey, record, canonicalDecisions = [], enrichmentGuard) {
       const db = await ensureSchema();
       const before = await readScopeWith(db, storeId, outletId);
       if (!before) throw new Error("catalog scope does not exist");
@@ -1365,6 +2273,24 @@ export function createPostgresCatalogState(
       const stored = preserveOperatorImages(before, record);
 
       const replaced = await db.begin(async (tx) => {
+        if (enrichmentGuard) {
+          const currentReview = await tx<Readonly<{ proposal_id: string }>[]>`
+            SELECT proposal.proposal_id
+            FROM zapna_v5_enrichment_proposals AS proposal
+            JOIN zapna_v5_enrichment_reviews AS review
+              ON review.proposal_id = proposal.proposal_id
+            WHERE proposal.proposal_id = ${enrichmentGuard.proposalId}
+              AND proposal.store_id = ${storeId}
+              AND proposal.outlet_id = ${outletId}
+              AND review.enrichment_review_id = ${enrichmentGuard.enrichmentReviewId}
+              AND review.store_id = ${storeId}
+              AND review.outlet_id = ${outletId}
+              AND review.proposal_revision = ${enrichmentGuard.proposalRevision}
+              AND COALESCE((proposal.proposal_json ->> 'reviewRevision')::integer, 1) = ${enrichmentGuard.proposalRevision}
+            FOR UPDATE OF proposal
+          `;
+          if (currentReview.length !== 1) throw new CatalogEnrichmentReviewChangedError();
+        }
         const updated = await tx<Readonly<{ publication_key: string }>[]>`
           UPDATE zapna_v5_catalog_publications
           SET publication_key = ${stored.publicationKey},

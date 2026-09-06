@@ -39,4 +39,45 @@ describe("mapping profile review client", () => {
     );
     expect(requestedHeaders.get("x-device-binding-proof")).toBe("binding-proof-123");
   });
+
+  it("reads durable owner-import setup by staged parse coordinates", async () => {
+    let requestedUrl = "";
+    let requestedMethod = "";
+    const client = createMappingProfileReviewClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "binding-proof-123",
+      fetch: async (input, init) => {
+        requestedUrl = String(input);
+        requestedMethod = String(init?.method);
+        return new Response(JSON.stringify({
+          parseRunId: "parse-7",
+          parseRunVersion: 7,
+          mappingProposal: null,
+          mappingProfile: {
+            mappingProfileId: "profile-7",
+            profileVersion: 1,
+            confirmationState: "human_confirmed",
+            sourceShape: { sheetName: "Stock", headerRowNumber: 1, headers: ["ITEMCODE", "ITEMNAME"] },
+            sourceProductIdentity: { sourceHeader: "ITEMCODE", mappedFact: "item_code" },
+            mappings: [
+              { sourceHeader: "ITEMCODE", targetField: "item_code", ignored: false },
+              { sourceHeader: "ITEMNAME", targetField: "display_name", ignored: false },
+            ],
+          },
+          enrichmentProposal: null,
+          enrichmentReview: null,
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+
+    const result = await client.resume({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      parseRunId: "parse-7",
+      parseRunVersion: 7,
+    });
+
+    expect(result).toMatchObject({ ok: true, data: { mappingProfile: { mappingProfileId: "profile-7" } } });
+    expect(requestedMethod).toBe("GET");
+    expect(requestedUrl).toBe("/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?parseRunId=parse-7&parseRunVersion=7");
+  });
 });
