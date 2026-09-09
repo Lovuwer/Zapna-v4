@@ -8,6 +8,24 @@ It is a UX/product contract. It does **not** replace the business-authority rule
 
 The implementation target is the real Zapna Operator web product, not a fixture-only demo. A throwaway prototype may be used to validate layout, but production implementation must reconnect to the real generated clients, persisted server state, and existing capability boundaries.
 
+## Current Pilot Implementation Slice
+
+The current implementation milestone intentionally proves **one thing only**: an Owner of an already-created pilot supermarket can use the production Operator experience to turn a real supermarket inventory export into a real published customer catalog.
+
+For this milestone, the Owner starts from an already-provisioned pilot store/outlet, signs in through the existing protected Operator runtime, and completes this narrow path:
+
+`sign in -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
+
+This slice does **not** require productionizing the rest of the prototype before the catalog proof can pass. Store creation, public self-service signup, location/serviceability setup, fulfilment configuration, pickup admission, Razorpay Route, printer transport, team provisioning, new-order notification delivery/preferences, account-menu work, recurring inventory, and broader Operator-workspace behavior are deferred unless a separate issue explicitly brings them into scope.
+
+Where deferred prototype options remain visible in the production shell, they must be clearly unavailable or non-actionable. They must not simulate successful backend mutations, persist fake state, or block the catalog publication proof. In particular, prototype-only Razorpay state must not gate publication for this milestone, and pickup must not be presented as an admitted production fulfilment mode unless a real server-owned pickup contract exists.
+
+The prototype remains the executable UX reference for visual hierarchy, copy, interaction patterns, and the intended future product. It is **not** a mandate to build every demonstrated backend now. Production work should deepen or compose the existing Operator modules and generated-client interfaces at their current seams rather than create parallel catalog/import authority or speculative backend abstractions.
+
+Passing this milestone proves the first real catalog-publication vertical slice. It does **not** by itself claim that every later recurring-inventory or Phase 2 gate is complete; those remain governed by their own issues and the V5-002 acceptance documents.
+
+The full V5-003 product contract below remains the intended direction. This section only narrows the **current implementation milestone**; it does not delete or redefine future product decisions.
+
 ## Problem Statement
 
 The current Operator dashboard exposes too much backend lifecycle and acceptance-test vocabulary directly to supermarket staff. Import setup is split across multiple stitched-together flows, technical evidence occupies primary screen space, the operator is asked to reason about system concepts such as mapping runs and apply phases, long-running work lacks useful persisted progress, and catalog review still resembles a diagnostic console rather than an exception-oriented business workflow.
