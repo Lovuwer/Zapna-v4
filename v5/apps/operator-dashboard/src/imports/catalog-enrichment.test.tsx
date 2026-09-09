@@ -83,6 +83,34 @@ const proposal: CatalogEnrichmentProposal = {
 };
 
 describe("catalog enrichment review", () => {
+  it("shows durable product preparation progress and retries failed work", () => {
+    const onReview = vi.fn();
+    const { container } = render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        progress: {
+          totalProducts: 6_000,
+          completedProducts: 5_800,
+          failedProducts: 100,
+          totalBatches: 60,
+          completedBatches: 58,
+          failedBatches: 1,
+          remainingBatches: 2,
+        },
+        problem: { code: "catalog.enrichment_provider_invalid_response", title: "One preparation batch needs retry.", retryable: true },
+      }}
+      onReview={onReview}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(container.textContent).toContain("5,800 of 6,000 products prepared");
+    expect(container.textContent).toContain("58 of 60 batches complete");
+    expect(container.textContent).toContain("1 failed batch");
+    fireEvent.click(screen.getByRole("button", { name: /retry failed preparation/i }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
   it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
     const onAcceptReady = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);

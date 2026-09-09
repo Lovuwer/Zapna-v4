@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type {
   CanonicalVariantRecord,
+  CatalogEnrichmentBatchRecord,
   CatalogEnrichmentProposalRecord,
   CatalogEnrichmentReviewRecord,
   CatalogOwnerImportSessionRecord,
@@ -276,6 +277,25 @@ const STAGED_PAGE_SIZE = 100;
 const MAX_ROWS = 50_000;
 const MAX_PAGES = Math.ceil(MAX_ROWS / STAGED_PAGE_SIZE) + 1;
 const READY_CONFIDENCE = 0.8;
+const ENRICHMENT_BATCH_SIZE = 100;
+const ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES = 16 * 1024;
+const ENRICHMENT_BATCH_CONCURRENCY = 3;
+const ENRICHMENT_LOCK_RETRY_AFTER_MS = 100;
+
+type EnrichmentBatchPayload = Readonly<{
+  provider: ProviderResult;
+  fallbackIndividual: readonly ProviderIndividualCategory[];
+}>;
+
+export type EnrichmentProgress = Readonly<{
+  totalProducts: number;
+  completedProducts: number;
+  failedProducts: number;
+  totalBatches: number;
+  completedBatches: number;
+  failedBatches: number;
+  remainingBatches: number;
+}>;
 
 export function registerCatalogEnrichmentRoutes(
   app: FastifyInstance,
@@ -298,6 +318,21 @@ export function registerCatalogEnrichmentRoutes(
   });
   const persistProposal = async (record: ProposalRecord): Promise<void> => {
     await catalogState.saveEnrichmentProposal(toCatalogEnrichmentProposalRecord(record));
+  };
+  const proposalWithProgress = async (record: ProposalRecord) => {
+    const batches = await catalogState.readEnrichmentBatches(
+      record.storeId,
+      record.outletId,
+      record.mappingProfileId,
+      record.parseRunId,
+      record.parseRunVersion,
+    );
+    return {
+      ...proposalResponse(record),
+      progress: batches.length > 0
+        ? enrichmentProgress(record.products.length, enrichmentBatches(record.products).length, batches)
+        : completedLegacyProgress(record.products),
+    };
   };
 
   app.post<{ Params: Params; Body: ProposalRequest }>(
@@ -339,7 +374,7 @@ export function registerCatalogEnrichmentRoutes(
           existingProposal.parseRunId === coordinates.parseRunId &&
           existingProposal.parseRunVersion === coordinates.parseRunVersion
         ) {
-          return reply.code(200).send(proposalResponse(existingProposal));
+          return reply.code(200).send(await proposalWithProgress(existingProposal));
         }
       }
 
@@ -362,7 +397,7 @@ export function registerCatalogEnrichmentRoutes(
               mappingProfileId: coordinates.mappingProfileId,
               enrichmentProposalId: winner.proposalId,
             });
-            return reply.code(200).send(proposalResponse(winner));
+            return reply.code(200).send(await proposalWithProgress(winner));
           } catch {
             return reply.code(503).send({
               code: "catalog.persistence_unavailable",
@@ -425,7 +460,7 @@ export function registerCatalogEnrichmentRoutes(
               mappingProfileId: coordinates.mappingProfileId,
               enrichmentProposalId: winner.proposalId,
             });
-            return reply.code(200).send(proposalResponse(winner));
+            return reply.code(200).send(await proposalWithProgress(winner));
           } catch {
             // Keep the request failed until the durable session pointer can be repaired.
           }
@@ -438,21 +473,117 @@ export function registerCatalogEnrichmentRoutes(
       const products = enrichment.products;
 
       let provider: ProviderResult;
+      let fallbackIndividual: readonly ProviderIndividualCategory[] = [];
       if (products.length === 0) {
         provider = { names: [], sourceCategories: [], individualCategories: [], families: [] };
       } else {
+        const plannedBatches = enrichmentBatches(products);
+        let preparation: Readonly<{
+          persistedBatches: readonly CatalogEnrichmentBatchRecord[];
+          outcomes: readonly Awaited<ReturnType<typeof runEnrichmentBatch>>[];
+        }>;
         try {
-          provider = await reviewWithGemini(products);
-        } catch (error) {
-          const problem = providerProblem(error);
-          return reply.code(problem.statusCode).send({ code: problem.code, title: problem.title });
+          const locked = await catalogState.tryWithEnrichmentPreparationLock(
+            request.params.storeId,
+            request.params.outletId,
+            coordinates.mappingProfileId,
+            coordinates.parseRunId,
+            coordinates.parseRunVersion,
+            async () => {
+              let persistedBatches = await catalogState.readEnrichmentBatches(
+                request.params.storeId,
+                request.params.outletId,
+                coordinates.mappingProfileId,
+                coordinates.parseRunId,
+                coordinates.parseRunVersion,
+              );
+              assertBatchPlanMatches(plannedBatches, persistedBatches);
+
+              const completedIndexes = new Set(
+                persistedBatches.filter((batch) => batch.state === "completed").map((batch) => batch.batchIndex),
+              );
+              const waveIndexes = plannedBatches
+                .map((_, batchIndex) => batchIndex)
+                .filter((batchIndex) => !completedIndexes.has(batchIndex))
+                .slice(0, ENRICHMENT_BATCH_CONCURRENCY);
+              const outcomes = await Promise.all(waveIndexes.map((batchIndex) => runEnrichmentBatch({
+                catalogState,
+                storeId: request.params.storeId,
+                outletId: request.params.outletId,
+                ...coordinates,
+                batchIndex,
+                totalProducts: products.length,
+                totalBatches: plannedBatches.length,
+                products: plannedBatches[batchIndex]!,
+              })));
+
+              persistedBatches = await catalogState.readEnrichmentBatches(
+                request.params.storeId,
+                request.params.outletId,
+                coordinates.mappingProfileId,
+                coordinates.parseRunId,
+                coordinates.parseRunVersion,
+              );
+              assertBatchPlanMatches(plannedBatches, persistedBatches);
+              return { persistedBatches, outcomes };
+            },
+          );
+          if (!locked.acquired) {
+            const persistedBatches = await catalogState.readEnrichmentBatches(
+              request.params.storeId,
+              request.params.outletId,
+              coordinates.mappingProfileId,
+              coordinates.parseRunId,
+              coordinates.parseRunVersion,
+            );
+            assertBatchPlanMatches(plannedBatches, persistedBatches);
+            return reply.code(202).send({
+              state: "processing",
+              ...coordinates,
+              progress: enrichmentProgress(products.length, plannedBatches.length, persistedBatches),
+              retryAfterMs: ENRICHMENT_LOCK_RETRY_AFTER_MS,
+            });
+          }
+          preparation = locked.value;
+        } catch {
+          return reply.code(503).send({
+            code: "catalog.persistence_unavailable",
+            title: "Saved catalog preparation progress could not be resumed safely.",
+          });
+        }
+        const persistedBatches = preparation.persistedBatches;
+        const progress = enrichmentProgress(products.length, plannedBatches.length, persistedBatches);
+        const failed = preparation.outcomes.find((outcome) => !outcome.ok);
+        if (failed && !failed.ok) {
+          return reply.code(failed.problem.statusCode).send({
+            code: failed.problem.code,
+            title: failed.problem.title,
+            progress,
+          });
+        }
+        if (progress.remainingBatches > 0) {
+          return reply.code(202).send({
+            state: "processing",
+            ...coordinates,
+            progress,
+          });
+        }
+
+        try {
+          const payloads = persistedBatches.map((record, batchIndex) =>
+            parseEnrichmentBatchPayload(record, plannedBatches[batchIndex]!));
+          provider = aggregateProviderResults(payloads.map((payload) => payload.provider));
+          fallbackIndividual = payloads.flatMap((payload) => payload.fallbackIndividual);
+        } catch {
+          return reply.code(503).send({
+            code: "catalog.persistence_unavailable",
+            title: "Saved catalog preparation results could not be validated.",
+          });
         }
       }
 
       const nameByRef = new Map(provider.names.map((proposal) => [proposal.productRef, proposal]));
-      const sourceCategoryByValue = new Map(
-        provider.sourceCategories.map((proposal) => [proposal.sourceCategory, proposal]),
-      );
+      const sourceCategoryByValue = reconcileSourceCategoryResults(provider.sourceCategories);
       const initialIndividualByRef = new Map(
         provider.individualCategories.map((proposal) => [proposal.productRef, proposal]),
       );
@@ -505,16 +636,6 @@ export function registerCatalogEnrichmentRoutes(
         (product) => product.sourceCategory !== null && insufficientSourceCategories.has(product.sourceCategory),
       );
 
-      let fallbackIndividual: readonly ProviderIndividualCategory[] = [];
-      if (fallbackProducts.length > 0) {
-        try {
-          fallbackIndividual = await reviewInsufficientCategoriesWithGemini(fallbackProducts);
-        } catch (error) {
-          const problem = providerProblem(error);
-          return reply.code(problem.statusCode).send({ code: problem.code, title: problem.title });
-        }
-      }
-
       const individualByRef = new Map<string, ProviderIndividualCategory>([
         ...initialIndividualByRef,
         ...fallbackIndividual.map((proposal) => [proposal.productRef, proposal] as const),
@@ -524,7 +645,16 @@ export function registerCatalogEnrichmentRoutes(
       );
       const individualCategories: IndividualCategoryProposal[] = individualProducts.map((product) => {
         const proposal = individualByRef.get(product.productRef);
-        if (!proposal) throw new Error("catalog enrichment lost an individual category decision");
+        if (!proposal) {
+          return {
+            sourceProductIdentity: product.sourceProductIdentity,
+            sourceName: product.sourceName,
+            categoryId: null,
+            confidence: 0,
+            status: "attention" as const,
+            reason: "The source category was inconsistent across preparation batches and needs review.",
+          };
+        }
         const validTaxonomy = proposal.categoryId !== null && hasPhase1TaxonomyCategory(proposal.categoryId);
         const ready = proposal.confidence >= READY_CONFIDENCE && validTaxonomy;
         return {
@@ -586,7 +716,10 @@ export function registerCatalogEnrichmentRoutes(
             : {}),
         };
       });
-      const families = mergeLockedAndProposedFamilies(enrichment.lockedFamilies, proposedFamilies);
+      const families = mergeLockedAndProposedFamilies(
+        enrichment.lockedFamilies,
+        reconcileProposedFamiliesAcrossBatches(proposedFamilies),
+      );
 
       const proposalId = randomUUID();
       const record: ProposalRecord = {
@@ -633,7 +766,7 @@ export function registerCatalogEnrichmentRoutes(
               mappingProfileId: coordinates.mappingProfileId,
               enrichmentProposalId: winner.proposalId,
             });
-            return reply.code(200).send(proposalResponse(winner));
+            return reply.code(200).send(await proposalWithProgress(winner));
           } catch {
             // Keep the request failed until the durable session pointer can be repaired.
           }
@@ -644,7 +777,7 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
-      return reply.code(201).send(proposalResponse(record));
+      return reply.code(201).send(await proposalWithProgress(record));
     },
   );
 
@@ -1094,8 +1227,10 @@ export async function readCatalogEnrichmentSessionState(
 ): Promise<Readonly<{
   proposal: ReturnType<typeof proposalResponse> | null;
   review: ReturnType<typeof acceptanceResponse> | null;
+  progress: EnrichmentProgress | null;
   proposalPointerBroken: boolean;
   reviewPointerBroken: boolean;
+  progressStateBroken: boolean;
 }>> {
   let proposal: ProposalRecord | null = null;
   let proposalPointerBroken = false;
@@ -1126,11 +1261,41 @@ export async function readCatalogEnrichmentSessionState(
     // Resume the current proposal with no accepted review so the operator can re-accept it.
   }
 
+  let progress: EnrichmentProgress | null = null;
+  let progressStateBroken = false;
+  if (session.mappingProfileId) {
+    const batches = await catalogState.readEnrichmentBatches(
+      session.storeId,
+      session.outletId,
+      session.mappingProfileId,
+      session.parseRunId,
+      session.parseRunVersion,
+    );
+    if (batches.length > 0) {
+      const first = batches[0]!;
+      if (batches.some((batch) =>
+        batch.totalProducts !== first.totalProducts ||
+        batch.totalBatches !== first.totalBatches ||
+        batch.batchIndex >= first.totalBatches)) {
+        progressStateBroken = true;
+      } else {
+        progress = enrichmentProgress(first.totalProducts, first.totalBatches, batches);
+      }
+    } else if (proposal) {
+      progress = completedLegacyProgress(proposal.products);
+    }
+  }
+
   return {
-    proposal: proposal ? proposalResponse(proposal) : null,
+    proposal: proposal ? {
+      ...proposalResponse(proposal),
+      ...(progress ? { progress } : {}),
+    } : null,
     review: proposal && review ? acceptanceResponse(proposal, review) : null,
+    progress,
     proposalPointerBroken,
     reviewPointerBroken,
+    progressStateBroken,
   };
 }
 
@@ -1852,32 +2017,263 @@ function relevantSourceHeaders(profile: CatalogEnrichmentMappingProfile): readon
   ])];
 }
 
+function enrichmentBatches(products: readonly ProductEvidence[]): readonly (readonly ProductEvidence[])[] {
+  const batches: ProductEvidence[][] = [];
+  let current: ProductEvidence[] = [];
+  let currentBytes = 0;
+  for (const product of products) {
+    const inputBytes = Buffer.byteLength(JSON.stringify(providerProductInput(product)), "utf8") + 1;
+    if (
+      current.length > 0 &&
+      (current.length >= ENRICHMENT_BATCH_SIZE || currentBytes + inputBytes > ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES)
+    ) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(product);
+    currentBytes += inputBytes;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+function expectedBatchProducts(products: readonly ProductEvidence[]) {
+  return products.map((product) => ({
+    productRef: product.productRef,
+    sourceProductIdentity: product.sourceProductIdentity,
+  }));
+}
+
+function assertBatchPlanMatches(
+  planned: readonly (readonly ProductEvidence[])[],
+  persisted: readonly CatalogEnrichmentBatchRecord[],
+): void {
+  for (const record of persisted) {
+    const batch = planned[record.batchIndex];
+    if (!batch || JSON.stringify(record.expectedProducts) !== JSON.stringify(expectedBatchProducts(batch))) {
+      throw new Error("saved enrichment batch does not match current staged products");
+    }
+  }
+}
+
+function enrichmentProgress(
+  totalProducts: number,
+  totalBatches: number,
+  batches: readonly CatalogEnrichmentBatchRecord[],
+): EnrichmentProgress {
+  const completed = batches.filter((batch) => batch.state === "completed");
+  const failed = batches.filter((batch) => batch.state === "failed");
+  return {
+    totalProducts,
+    completedProducts: completed.reduce((sum, batch) => sum + batch.expectedProducts.length, 0),
+    failedProducts: failed.reduce((sum, batch) => sum + batch.expectedProducts.length, 0),
+    totalBatches,
+    completedBatches: completed.length,
+    failedBatches: failed.length,
+    remainingBatches: Math.max(0, totalBatches - completed.length),
+  };
+}
+
+function completedLegacyProgress(products: readonly ProductEvidence[]): EnrichmentProgress {
+  const totalProducts = products.length;
+  const totalBatches = enrichmentBatches(products).length;
+  return {
+    totalProducts,
+    completedProducts: totalProducts,
+    failedProducts: 0,
+    totalBatches,
+    completedBatches: totalBatches,
+    failedBatches: 0,
+    remainingBatches: 0,
+  };
+}
+
+function insufficientSourceCategoryValues(sourceCategories: readonly ProviderSourceCategory[]): ReadonlySet<string> {
+  return new Set(sourceCategories
+    .filter((proposal) => proposal.confidence < READY_CONFIDENCE || proposal.categoryId === null || !hasPhase1TaxonomyCategory(proposal.categoryId))
+    .map((proposal) => proposal.sourceCategory));
+}
+
+async function runEnrichmentBatch(input: Readonly<{
+  catalogState: CatalogState;
+  storeId: string;
+  outletId: string;
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  batchIndex: number;
+  totalProducts: number;
+  totalBatches: number;
+  products: readonly ProductEvidence[];
+}>): Promise<Readonly<{ ok: true }> | Readonly<{
+  ok: false;
+  problem: Readonly<{ statusCode: 502 | 503; code: string; title: string }>;
+}>> {
+  const baseRecord = {
+    batchId: randomUUID(),
+    storeId: input.storeId,
+    outletId: input.outletId,
+    mappingProfileId: input.mappingProfileId,
+    parseRunId: input.parseRunId,
+    parseRunVersion: input.parseRunVersion,
+    batchIndex: input.batchIndex,
+    totalProducts: input.totalProducts,
+    totalBatches: input.totalBatches,
+    expectedProducts: expectedBatchProducts(input.products),
+    attemptCount: 1,
+  } as const;
+  try {
+    const provider = await reviewWithGemini(input.products);
+    const insufficient = insufficientSourceCategoryValues(provider.sourceCategories);
+    const fallbackProducts = input.products.filter((product) =>
+      product.sourceCategory !== null && insufficient.has(product.sourceCategory));
+    const fallbackIndividual = fallbackProducts.length > 0
+      ? await reviewInsufficientCategoriesWithGemini(fallbackProducts)
+      : [];
+    const payload: EnrichmentBatchPayload = { provider, fallbackIndividual };
+    await input.catalogState.saveEnrichmentBatch({
+      ...baseRecord,
+      state: "completed",
+      result: payload,
+      errorCode: null,
+    });
+    return { ok: true };
+  } catch (error) {
+    const problem = providerProblem(error);
+    try {
+      await input.catalogState.saveEnrichmentBatch({
+        ...baseRecord,
+        state: "failed",
+        result: null,
+        errorCode: problem.code,
+      });
+    } catch {
+      return {
+        ok: false,
+        problem: {
+          statusCode: 503,
+          code: "catalog.persistence_unavailable",
+          title: "The failed catalog preparation batch could not be recorded safely.",
+        },
+      };
+    }
+    return { ok: false, problem };
+  }
+}
+
+function parseEnrichmentBatchPayload(
+  record: CatalogEnrichmentBatchRecord,
+  products: readonly ProductEvidence[],
+): EnrichmentBatchPayload {
+  if (record.state !== "completed" || !isRecord(record.result) || !("provider" in record.result) || !Array.isArray(record.result.fallbackIndividual)) {
+    throw new Error("enrichment batch is not complete");
+  }
+  const sourceCategories = [...new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []))].sort();
+  const provider = parseProviderResult(record.result.provider, products, sourceCategories);
+  const insufficient = insufficientSourceCategoryValues(provider.sourceCategories);
+  const fallbackProducts = products.filter((product) =>
+    product.sourceCategory !== null && insufficient.has(product.sourceCategory));
+  const fallbackIndividual = fallbackProducts.length > 0
+    ? parseIndividualCategoryResult({ individualCategories: record.result.fallbackIndividual }, fallbackProducts)
+    : (() => {
+        if (record.result.fallbackIndividual.length !== 0) throw new Error("unexpected persisted fallback categories");
+        return [] as readonly ProviderIndividualCategory[];
+      })();
+  return { provider, fallbackIndividual };
+}
+
+function aggregateProviderResults(results: readonly ProviderResult[]): ProviderResult {
+  return {
+    names: results.flatMap((result) => result.names),
+    sourceCategories: results.flatMap((result) => result.sourceCategories),
+    individualCategories: results.flatMap((result) => result.individualCategories),
+    families: results.flatMap((result) => result.families),
+  };
+}
+
+function reconcileSourceCategoryResults(
+  proposals: readonly ProviderSourceCategory[],
+): ReadonlyMap<string, ProviderSourceCategory> {
+  const grouped = new Map<string, ProviderSourceCategory[]>();
+  for (const proposal of proposals) {
+    const values = grouped.get(proposal.sourceCategory) ?? [];
+    values.push(proposal);
+    grouped.set(proposal.sourceCategory, values);
+  }
+  return new Map([...grouped.entries()].map(([sourceCategory, values]) => {
+    const categoryIds = new Set(values.map((value) => value.categoryId));
+    if (categoryIds.size !== 1) {
+      return [sourceCategory, { sourceCategory, categoryId: null, confidence: 0 }] as const;
+    }
+    return [sourceCategory, {
+      sourceCategory,
+      categoryId: values[0]!.categoryId,
+      confidence: Math.min(...values.map((value) => value.confidence)),
+    }] as const;
+  }));
+}
+
+function reconcileProposedFamiliesAcrossBatches(families: readonly FamilyProposal[]): readonly FamilyProposal[] {
+  const reconciled: FamilyProposal[] = [];
+  for (const family of families) {
+    const matchingIndexes = reconciled.flatMap((candidate, index) => {
+      const sourceNames = [...candidate.members, ...family.members].map((member) => member.sourceName);
+      const compatible = candidate.canAcceptProposal && family.canAcceptProposal &&
+        familySourceNamesHaveCompatiblePacks(sourceNames) && familyIdentitiesAreObvious(sourceNames);
+      return compatible ? [index] : [];
+    });
+    if (matchingIndexes.length !== 1) {
+      reconciled.push(family);
+      continue;
+    }
+    const index = matchingIndexes[0]!;
+    const current = reconciled[index]!;
+    const confidence = Math.min(current.confidence, family.confidence);
+    reconciled[index] = {
+      ...current,
+      confidence,
+      status: confidence >= READY_CONFIDENCE ? "ready" : "attention",
+      members: [...current.members, ...family.members],
+      ...(confidence >= READY_CONFIDENCE
+        ? { reason: undefined }
+        : { reason: "This proposed Product family is not confident enough for bulk acceptance." }),
+    };
+  }
+  return reconciled;
+}
+
 async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<ProviderResult> {
   const sourceCategories = [...new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []))].sort();
   const providerInput = {
-    products: products.map((product) => ({
-      productRef: product.productRef,
-      sourceName: product.sourceName,
-      ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
-      ...(product.referenceCandidate
-        ? {
-            referenceCandidate: {
-              source: product.referenceCandidate.provenance.source,
-              ...(product.referenceCandidate.name ? { name: product.referenceCandidate.name } : {}),
-              ...(product.referenceCandidate.brand ? { brand: product.referenceCandidate.brand } : {}),
-              ...(product.referenceCandidate.quantity ? { quantity: product.referenceCandidate.quantity } : {}),
-            },
-          }
-        : {}),
-    })),
+    products: products.map(providerProductInput),
     sourceCategories,
     allowedTaxonomy: taxonomyProviderInput(),
   };
   const parsed = await geminiJson(
     "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. A product may also include a referenceCandidate from Open Food Facts; the server has already semantically validated that candidate against trusted store evidence, so it may assist display name, brand/pack understanding, and category classification, but it is supporting evidence rather than canonical authority. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Also organize every supplied product into exactly one customer Product family: only different pack size/count/quantity of substantially the same consumer product may share a family; flavor, formulation, or materially different products must remain separate. For each family return a customer family displayName and one pack/count variantLabel per member. Use lower confidence for ambiguous grouping. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], individualCategories [{productRef,categoryId,confidence}] for every product without a source category, and families [{displayName,confidence,members:[{productRef,variantLabel}]}] covering every supplied product exactly once.",
     providerInput,
+    enrichmentProviderResponseSchema(products, sourceCategories),
   );
   return parseProviderResult(parsed, products, sourceCategories);
+}
+
+function providerProductInput(product: ProductEvidence) {
+  return {
+    productRef: product.productRef,
+    sourceName: product.sourceName,
+    ...(product.sourceCategory ? { sourceCategory: product.sourceCategory } : {}),
+    ...(product.referenceCandidate
+      ? {
+          referenceCandidate: {
+            source: product.referenceCandidate.provenance.source,
+            ...(product.referenceCandidate.name ? { name: product.referenceCandidate.name } : {}),
+            ...(product.referenceCandidate.brand ? { brand: product.referenceCandidate.brand } : {}),
+            ...(product.referenceCandidate.quantity ? { quantity: product.referenceCandidate.quantity } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 async function reviewInsufficientCategoriesWithGemini(
@@ -1893,11 +2289,16 @@ async function reviewInsufficientCategoriesWithGemini(
       })),
       allowedTaxonomy: taxonomyProviderInput(),
     },
+    individualCategoryProviderResponseSchema(products),
   );
   return parseIndividualCategoryResult(parsed, products);
 }
 
-async function geminiJson(systemInstruction: string, providerInput: Readonly<Record<string, unknown>>): Promise<unknown> {
+async function geminiJson(
+  systemInstruction: string,
+  providerInput: Readonly<Record<string, unknown>>,
+  responseSchema: Readonly<Record<string, unknown>>,
+): Promise<unknown> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
   if (!apiKey || !model) {
@@ -1914,7 +2315,7 @@ async function geminiJson(systemInstruction: string, providerInput: Readonly<Rec
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify(providerInput) }] }],
-        generationConfig: { responseMimeType: "application/json" },
+        generationConfig: { responseMimeType: "application/json", responseSchema },
       }),
     },
   );
@@ -1939,12 +2340,138 @@ function taxonomyProviderInput() {
   }));
 }
 
+function taxonomyCategoryIdSchema() {
+  return {
+    type: "STRING",
+    enum: PHASE1_TAXONOMY.map((category) => category.categoryId),
+    nullable: true,
+  };
+}
+
+function enrichmentProviderResponseSchema(
+  products: readonly ProductEvidence[],
+  sourceCategories: readonly string[],
+): Readonly<Record<string, unknown>> {
+  const productRefs = products.map((product) => product.productRef);
+  const productsWithoutSourceCategory = products
+    .filter((product) => product.sourceCategory === null)
+    .map((product) => product.productRef);
+  return {
+    type: "OBJECT",
+    required: ["names", "sourceCategories", "individualCategories", "families"],
+    properties: {
+      names: {
+        type: "ARRAY",
+        minItems: productRefs.length,
+        maxItems: productRefs.length,
+        items: {
+          type: "OBJECT",
+          required: ["productRef", "displayName", "confidence"],
+          properties: {
+            productRef: { type: "STRING", enum: productRefs },
+            displayName: { type: "STRING" },
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+          },
+        },
+      },
+      sourceCategories: {
+        type: "ARRAY",
+        minItems: sourceCategories.length,
+        maxItems: sourceCategories.length,
+        items: {
+          type: "OBJECT",
+          required: ["sourceCategory", "categoryId", "confidence"],
+          properties: {
+            sourceCategory: {
+              type: "STRING",
+              ...(sourceCategories.length > 0 ? { enum: sourceCategories } : {}),
+            },
+            categoryId: taxonomyCategoryIdSchema(),
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+          },
+        },
+      },
+      individualCategories: {
+        type: "ARRAY",
+        minItems: productsWithoutSourceCategory.length,
+        maxItems: productsWithoutSourceCategory.length,
+        items: {
+          type: "OBJECT",
+          required: ["productRef", "categoryId", "confidence"],
+          properties: {
+            productRef: {
+              type: "STRING",
+              ...(productsWithoutSourceCategory.length > 0 ? { enum: productsWithoutSourceCategory } : {}),
+            },
+            categoryId: taxonomyCategoryIdSchema(),
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+          },
+        },
+      },
+      families: {
+        type: "ARRAY",
+        minItems: 1,
+        maxItems: productRefs.length,
+        items: {
+          type: "OBJECT",
+          required: ["displayName", "confidence", "members"],
+          properties: {
+            displayName: { type: "STRING" },
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+            members: {
+              type: "ARRAY",
+              minItems: 1,
+              maxItems: productRefs.length,
+              items: {
+                type: "OBJECT",
+                required: ["productRef", "variantLabel"],
+                properties: {
+                  productRef: { type: "STRING", enum: productRefs },
+                  variantLabel: { type: "STRING" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+function individualCategoryProviderResponseSchema(
+  products: readonly ProductEvidence[],
+): Readonly<Record<string, unknown>> {
+  const productRefs = products.map((product) => product.productRef);
+  return {
+    type: "OBJECT",
+    required: ["individualCategories"],
+    properties: {
+      individualCategories: {
+        type: "ARRAY",
+        minItems: productRefs.length,
+        maxItems: productRefs.length,
+        items: {
+          type: "OBJECT",
+          required: ["productRef", "categoryId", "confidence"],
+          properties: {
+            productRef: { type: "STRING", enum: productRefs },
+            categoryId: taxonomyCategoryIdSchema(),
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+          },
+        },
+      },
+    },
+  };
+}
+
 function parseProviderResult(
   parsed: unknown,
   products: readonly ProductEvidence[],
   sourceCategories: readonly string[],
 ): ProviderResult {
-  if (!isRecord(parsed) || !Array.isArray(parsed.names) || !Array.isArray(parsed.sourceCategories) || !Array.isArray(parsed.individualCategories) || !Array.isArray(parsed.families)) {
+  if (!isRecord(parsed) ||
+    Object.keys(parsed).sort().join("\u0000") !== ["names", "sourceCategories", "individualCategories", "families"].sort().join("\u0000") ||
+    !Array.isArray(parsed.names) || !Array.isArray(parsed.sourceCategories) || !Array.isArray(parsed.individualCategories) || !Array.isArray(parsed.families)) {
     throw invalidProviderResponse();
   }
 
@@ -1954,7 +2481,9 @@ function parseProviderResult(
   const seenNames = new Set<string>();
   const names: ProviderName[] = [];
   for (const value of parsed.names) {
-    if (!isRecord(value) || typeof value.productRef !== "string" || !productRefs.has(value.productRef) || seenNames.has(value.productRef) ||
+    if (!isRecord(value) ||
+      Object.keys(value).sort().join("\u0000") !== ["productRef", "displayName", "confidence"].sort().join("\u0000") ||
+      typeof value.productRef !== "string" || !productRefs.has(value.productRef) || seenNames.has(value.productRef) ||
       typeof value.displayName !== "string" || !value.displayName.trim() || value.displayName.trim().length > 240 || !validConfidence(value.confidence)) {
       throw invalidProviderResponse();
     }
@@ -1966,7 +2495,9 @@ function parseProviderResult(
   const seenSourceCategories = new Set<string>();
   const mappedSourceCategories: ProviderSourceCategory[] = [];
   for (const value of parsed.sourceCategories) {
-    if (!isRecord(value) || typeof value.sourceCategory !== "string" || !categoryValues.has(value.sourceCategory) || seenSourceCategories.has(value.sourceCategory) ||
+    if (!isRecord(value) ||
+      Object.keys(value).sort().join("\u0000") !== ["sourceCategory", "categoryId", "confidence"].sort().join("\u0000") ||
+      typeof value.sourceCategory !== "string" || !categoryValues.has(value.sourceCategory) || seenSourceCategories.has(value.sourceCategory) ||
       !nullableCategoryId(value.categoryId) || !validConfidence(value.confidence)) {
       throw invalidProviderResponse();
     }
@@ -1983,13 +2514,17 @@ function parseProviderResult(
   const seenFamilyRefs = new Set<string>();
   const families: ProviderFamily[] = [];
   for (const value of parsed.families) {
-    if (!isRecord(value) || typeof value.displayName !== "string" || !value.displayName.trim() ||
+    if (!isRecord(value) ||
+      Object.keys(value).sort().join("\u0000") !== ["displayName", "confidence", "members"].sort().join("\u0000") ||
+      typeof value.displayName !== "string" || !value.displayName.trim() ||
       value.displayName.trim().length > 240 || !validConfidence(value.confidence) || !Array.isArray(value.members) || value.members.length === 0) {
       throw invalidProviderResponse();
     }
     const members: Array<{ productRef: string; variantLabel: string }> = [];
     for (const member of value.members) {
-      if (!isRecord(member) || typeof member.productRef !== "string" || !productRefs.has(member.productRef) ||
+      if (!isRecord(member) ||
+        Object.keys(member).sort().join("\u0000") !== ["productRef", "variantLabel"].sort().join("\u0000") ||
+        typeof member.productRef !== "string" || !productRefs.has(member.productRef) ||
         seenFamilyRefs.has(member.productRef) || typeof member.variantLabel !== "string" || !member.variantLabel.trim() || member.variantLabel.trim().length > 120) {
         throw invalidProviderResponse();
       }
@@ -2006,7 +2541,10 @@ function parseIndividualCategoryResult(
   parsed: unknown,
   products: readonly ProductEvidence[],
 ): readonly ProviderIndividualCategory[] {
-  if (!isRecord(parsed) || !Array.isArray(parsed.individualCategories)) throw invalidProviderResponse();
+  if (!isRecord(parsed) ||
+    Object.keys(parsed).length !== 1 ||
+    !("individualCategories" in parsed) ||
+    !Array.isArray(parsed.individualCategories)) throw invalidProviderResponse();
   return parseIndividualCategoryValues(
     parsed.individualCategories,
     new Set(products.map((product) => product.productRef)),
@@ -2020,7 +2558,9 @@ function parseIndividualCategoryValues(
   const seen = new Set<string>();
   const result: ProviderIndividualCategory[] = [];
   for (const value of values) {
-    if (!isRecord(value) || typeof value.productRef !== "string" || !expectedRefs.has(value.productRef) || seen.has(value.productRef) ||
+    if (!isRecord(value) ||
+      Object.keys(value).sort().join("\u0000") !== ["productRef", "categoryId", "confidence"].sort().join("\u0000") ||
+      typeof value.productRef !== "string" || !expectedRefs.has(value.productRef) || seen.has(value.productRef) ||
       !nullableCategoryId(value.categoryId) || !validConfidence(value.confidence)) {
       throw invalidProviderResponse();
     }
@@ -2036,7 +2576,7 @@ function parseIndividualCategoryValues(
 }
 
 function nullableCategoryId(value: unknown): boolean {
-  return value === null || (typeof value === "string" && value.trim().length > 0);
+  return value === null || (typeof value === "string" && hasPhase1TaxonomyCategory(value));
 }
 
 function validConfidence(value: unknown): value is number {
@@ -2246,25 +2786,36 @@ function mergeLockedAndProposedFamilies(
   lockedFamilies: readonly FamilyProposal[],
   proposedFamilies: readonly FamilyProposal[],
 ): readonly FamilyProposal[] {
-  const remainingLocked = new Map(lockedFamilies.map((family) => [family.familyRef, family]));
-  const merged: FamilyProposal[] = [];
+  const lockedByRef = new Map(lockedFamilies.map((family) => [family.familyRef, family]));
+  const mergedLocked = new Map<string, FamilyProposal>();
+  const unmatched: FamilyProposal[] = [];
   for (const proposed of proposedFamilies) {
-    const matches = [...remainingLocked.values()].filter((locked) => familyCanAttachToLocked(proposed, locked));
+    const matches = [...lockedByRef.values()].filter((locked) =>
+      familyCanAttachToLocked(proposed, mergedLocked.get(locked.familyRef) ?? locked));
     if (matches.length !== 1) {
-      merged.push(proposed);
+      unmatched.push(proposed);
       continue;
     }
     const locked = matches[0]!;
-    remainingLocked.delete(locked.familyRef);
-    merged.push({
-      ...proposed,
+    const current = mergedLocked.get(locked.familyRef) ?? locked;
+    const confidence = Math.min(current.confidence, proposed.confidence);
+    const ready = current.status === "ready" && proposed.status === "ready" && confidence >= READY_CONFIDENCE;
+    mergedLocked.set(locked.familyRef, {
+      ...current,
       familyRef: locked.familyRef,
       displayName: locked.displayName,
       canonicalProductId: locked.canonicalProductId,
-      members: [...locked.members, ...proposed.members],
+      confidence,
+      status: ready ? "ready" : "attention",
+      canAcceptProposal: current.canAcceptProposal && proposed.canAcceptProposal,
+      members: [...current.members, ...proposed.members],
+      ...(ready ? { reason: undefined } : { reason: proposed.reason ?? current.reason }),
     });
   }
-  return [...merged, ...remainingLocked.values()];
+  return [
+    ...unmatched,
+    ...lockedFamilies.map((locked) => mergedLocked.get(locked.familyRef) ?? locked),
+  ];
 }
 
 function familyCanAttachToLocked(proposed: FamilyProposal, locked: FamilyProposal): boolean {
