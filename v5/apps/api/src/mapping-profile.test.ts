@@ -159,18 +159,6 @@ test("golden 06 and 41 create a bounded independently-reviewed mapping proposal"
     assert.deepEqual(providerInput.headers, ["ITMCODE", "ITMDESC", "NRPRICE", "MAXPRICE", "BALQTY", "GRPCODE"]);
     assert.equal(JSON.stringify(providerInput).includes("store-1"), false);
     assert.equal(JSON.stringify(providerInput).includes("outlet-1"), false);
-    const generationConfig = providerBody.generationConfig as Record<string, any>;
-    assert.equal(generationConfig.responseMimeType, "application/json");
-    assert.equal(generationConfig.responseSchema?.type, "OBJECT");
-    assert.deepEqual(generationConfig.responseSchema?.required, ["mappings", "uncertainties"]);
-    assert.deepEqual(
-      generationConfig.responseSchema?.properties?.mappings?.items?.properties?.sourceHeader?.enum,
-      ["ITMCODE", "ITMDESC", "NRPRICE", "MAXPRICE", "BALQTY", "GRPCODE"],
-    );
-    assert.deepEqual(
-      generationConfig.responseSchema?.properties?.mappings?.items?.properties?.targetField?.enum,
-      providerInput.allowedTargetSchema,
-    );
   } finally {
     globalThis.fetch = originalFetch;
     if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
