@@ -137,6 +137,146 @@ describe("catalog enrichment client", () => {
       retryable: false,
     });
   });
+
+  it("continues server-owned preparation through durable progress responses", async () => {
+    const progress = (completedProducts: number, completedBatches: number) => ({
+      totalProducts: 201,
+      completedProducts,
+      failedProducts: 0,
+      totalBatches: 3,
+      completedBatches,
+      failedBatches: 0,
+      remainingBatches: 3 - completedBatches,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: "processing",
+        mappingProfileId: "profile-1",
+        parseRunId: "parse-1",
+        parseRunVersion: 7,
+        progress: progress(100, 1),
+      }), { status: 202, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: "processing",
+        mappingProfileId: "profile-1",
+        parseRunId: "parse-1",
+        parseRunVersion: 7,
+        progress: progress(200, 2),
+      }), { status: 202, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ...proposalPayload(),
+        progress: progress(201, 3),
+      }), { status: 201, headers: { "content-type": "application/json" } }));
+    const onProgress = vi.fn();
+    const client = createCatalogEnrichmentClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "proof-1",
+      fetch,
+    });
+
+    const result = await client.propose({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-1",
+      parseRunVersion: 7,
+      onProgress,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(onProgress.mock.calls.map(([value]) => value.completedProducts)).toEqual([100, 200, 201]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { mappingProfileId: "profile-1", parseRunId: "parse-1", parseRunVersion: 7 },
+      { mappingProfileId: "profile-1", parseRunId: "parse-1", parseRunVersion: 7 },
+      { mappingProfileId: "profile-1", parseRunId: "parse-1", parseRunVersion: 7 },
+    ]);
+  });
+
+  it("waits through unchanged durable progress while another request owns preparation", async () => {
+    const progress = {
+      totalProducts: 201,
+      completedProducts: 100,
+      failedProducts: 0,
+      totalBatches: 3,
+      completedBatches: 1,
+      failedBatches: 0,
+      remainingBatches: 2,
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: "processing",
+        mappingProfileId: "profile-1",
+        parseRunId: "parse-1",
+        parseRunVersion: 7,
+        progress,
+        retryAfterMs: 1,
+      }), { status: 202, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        state: "processing",
+        mappingProfileId: "profile-1",
+        parseRunId: "parse-1",
+        parseRunVersion: 7,
+        progress,
+        retryAfterMs: 1,
+      }), { status: 202, headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ...proposalPayload(),
+        progress: {
+          ...progress,
+          completedProducts: 201,
+          completedBatches: 3,
+          remainingBatches: 0,
+        },
+      }), { status: 201, headers: { "content-type": "application/json" } }));
+    const onProgress = vi.fn();
+    const client = createCatalogEnrichmentClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "proof-1",
+      fetch,
+    });
+
+    const result = await client.propose({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-1",
+      parseRunVersion: 7,
+      onProgress,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(onProgress.mock.calls.map(([value]) => value.completedProducts)).toEqual([100, 100, 201]);
+  });
+
+  it("accepts completed zero-work progress when every staged product already has trusted presentation", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({
+      ...proposalPayload(),
+      progress: {
+        totalProducts: 0,
+        completedProducts: 0,
+        failedProducts: 0,
+        totalBatches: 0,
+        completedBatches: 0,
+        failedBatches: 0,
+        remainingBatches: 0,
+      },
+    }), { status: 201, headers: { "content-type": "application/json" } }));
+    const client = createCatalogEnrichmentClient({
+      authMode: "cookie",
+      deviceBindingProof: async () => "proof-1",
+      fetch,
+    });
+
+    const result = await client.propose({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      mappingProfileId: "profile-1",
+      parseRunId: "parse-1",
+      parseRunVersion: 7,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.progress?.totalProducts).toBe(0);
+  });
 });
 
 function proposalPayload() {
