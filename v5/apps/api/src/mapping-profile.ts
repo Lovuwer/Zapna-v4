@@ -689,7 +689,8 @@ export function registerMappingProfileRoutes(
       const enrichment = await readCatalogEnrichmentSessionState(catalogState, session);
       if (
         enrichment.proposalPointerBroken ||
-        enrichment.reviewPointerBroken
+        enrichment.reviewPointerBroken ||
+        enrichment.progressStateBroken
       ) {
         return reply.code(503).send({
           code: "catalog.owner_import_session_inconsistent",
@@ -704,6 +705,7 @@ export function registerMappingProfileRoutes(
         mappingProfile: mappingProfile?.profile ?? null,
         enrichmentProposal: enrichment.proposal,
         enrichmentReview: enrichment.review,
+        enrichmentProgress: enrichment.progress,
       });
     },
   );
@@ -1049,6 +1051,7 @@ async function reviewWithGemini(providerInput: Readonly<Record<string, unknown>>
         }],
         generationConfig: {
           responseMimeType: "application/json",
+          responseSchema: mappingProviderResponseSchema(providerInput),
         },
       }),
     },
@@ -1094,7 +1097,13 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
       "AI-assisted mapping review returned invalid JSON.",
     );
   }
-  if (!isRecord(parsed) || !Array.isArray(parsed.mappings)) {
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).sort().join("\u0000") !== ["mappings", "uncertainties"].sort().join("\u0000") ||
+    !Array.isArray(parsed.mappings) ||
+    !Array.isArray(parsed.uncertainties) ||
+    !parsed.uncertainties.every((value) => typeof value === "string")
+  ) {
     throw new MappingProviderError(
       502,
       "mapping.provider_invalid_response",
@@ -1111,6 +1120,7 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
 
   for (const rawMapping of parsed.mappings) {
     if (!isRecord(rawMapping) ||
+      Object.keys(rawMapping).sort().join("\u0000") !== ["sourceHeader", "targetField", "confidence", "explanation"].sort().join("\u0000") ||
       typeof rawMapping.sourceHeader !== "string" ||
       !headers.has(rawMapping.sourceHeader) ||
       seen.has(rawMapping.sourceHeader) ||
@@ -1145,6 +1155,37 @@ function parseProviderMappings(text: string, providerInput: Readonly<Record<stri
     );
   }
   return result;
+}
+
+function mappingProviderResponseSchema(providerInput: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  const headers = Array.isArray(providerInput.headers)
+    ? providerInput.headers.filter((value): value is string => typeof value === "string")
+    : [];
+  return {
+    type: "OBJECT",
+    required: ["mappings", "uncertainties"],
+    properties: {
+      mappings: {
+        type: "ARRAY",
+        minItems: headers.length,
+        maxItems: headers.length,
+        items: {
+          type: "OBJECT",
+          required: ["sourceHeader", "targetField", "confidence", "explanation"],
+          properties: {
+            sourceHeader: { type: "STRING", enum: headers },
+            targetField: { type: "STRING", enum: ALLOWED_TARGET_SCHEMA, nullable: true },
+            confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+            explanation: { type: "STRING" },
+          },
+        },
+      },
+      uncertainties: {
+        type: "ARRAY",
+        items: { type: "STRING" },
+      },
+    },
+  };
 }
 
 function providerProblem(error: unknown): Readonly<{ statusCode: 502 | 503; code: string; title: string }> {
