@@ -1,0 +1,24 @@
+{
+  "name": "zapna-operator-throwaway-prototype",
+  "private": true,
+  "scripts": {
+    "dev": "npm run ui:guard && next dev -p 4317",
+    "build": "npm run ui:guard && next build",
+    "typecheck": "npm run ui:guard && tsc --noEmit",
+    "ui:guard": "node scripts/ui-guard.mjs",
+    "ui:list": "node scripts/ui-list.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.8.0",
+    "lucide-react": "^0.468.0",
+    "motion": "^13.2.0",
+    "next": "15.5.21",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.21",
+    "@types/react": "19.1.17",
+    "typescript": "5.8.3"
+  }
+}

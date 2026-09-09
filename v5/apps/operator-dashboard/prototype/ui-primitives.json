@@ -1,0 +1,122 @@
+[
+  {
+    "name": "Button",
+    "module": "components/ui.tsx",
+    "useFor": "Primary and secondary product actions"
+  },
+  {
+    "name": "Icon",
+    "module": "components/ui.tsx",
+    "useFor": "All interface icons; canonical Lucide-backed icon mapping so feature code never invents SVG icon sets"
+  },
+  {
+    "name": "ChoiceCard",
+    "module": "components/ui.tsx",
+    "useFor": "Mutually exclusive visual choices such as Delivery, Pickup or Both"
+  },
+  {
+    "name": "CheckboxField",
+    "module": "components/ui.tsx",
+    "useFor": "Standalone checkbox acknowledgements and confirmations"
+  },
+  {
+    "name": "ToggleSwitch",
+    "module": "components/ui.tsx",
+    "useFor": "Boolean policy/settings choices with a clear on/off state"
+  },
+  {
+    "name": "HelpTooltip",
+    "module": "components/ui.tsx",
+    "useFor": "Short contextual explanations for unfamiliar settings; keyboard, hover and touch accessible"
+  },
+  {
+    "name": "ConditionalReveal",
+    "module": "components/ui.tsx",
+    "useFor": "Controlled dependent fields that enter/exit after another choice changes"
+  },
+  {
+    "name": "SetupStepTransition",
+    "module": "components/ui.tsx",
+    "useFor": "All onboarding screen-to-screen content transitions while the shell and progress rail stay fixed"
+  },
+  {
+    "name": "AnimatedTabs",
+    "module": "components/ui.tsx",
+    "useFor": "Tabs, segmented choices and two-state view switches"
+  },
+  {
+    "name": "AnimatedSelect",
+    "module": "components/ui.tsx",
+    "useFor": "All select/dropdown surfaces, including compact, dark and prototype variants"
+  },
+  {
+    "name": "StoreModeControl",
+    "module": "components/ui.tsx",
+    "useFor": "Global Open, Busy and Paused store ordering mode with consequence copy and undo"
+  },
+  {
+    "name": "OrderNotification",
+    "module": "components/ui.tsx",
+    "useFor": "Global new-order alerts with acceptance state, view action, dismissal and reduced-motion support"
+  },
+  {
+    "name": "TimeSelect",
+    "module": "components/ui.tsx",
+    "useFor": "All store, delivery and pickup time-of-day selection; never expose browser-native time picker chrome"
+  },
+  {
+    "name": "MotionSlider",
+    "module": "components/ui.tsx",
+    "useFor": "All draggable numeric ranges"
+  },
+  {
+    "name": "FileUpload",
+    "module": "components/ui.tsx",
+    "useFor": "All file and product-photo selection surfaces, including dropzone and inline variants"
+  },
+  {
+    "name": "PreviewFrame",
+    "module": "components/ui.tsx",
+    "useFor": "Customer-store previews inside desktop/browser and phone frames"
+  },
+  {
+    "name": "Disclosure",
+    "module": "components/ui.tsx",
+    "useFor": "Expandable secondary, technical and prototype content"
+  },
+  {
+    "name": "Skeleton",
+    "module": "components/ui.tsx",
+    "useFor": "Known-anatomy loading states only"
+  },
+  {
+    "name": "Field",
+    "module": "components/ui.tsx",
+    "useFor": "Form field label, control and hint layout"
+  },
+  {
+    "name": "Heading",
+    "module": "components/ui.tsx",
+    "useFor": "Page/task heading and supporting copy"
+  },
+  {
+    "name": "Badge",
+    "module": "components/ui.tsx",
+    "useFor": "Compact state labels"
+  },
+  {
+    "name": "Notice",
+    "module": "components/ui.tsx",
+    "useFor": "Inline neutral, positive and warning state communication"
+  },
+  {
+    "name": "ViewportFitShell",
+    "module": "app/page.tsx + app/style.css",
+    "useFor": "Every onboarding/setup task; owns viewport density, setup chrome and laptop/tablet fit"
+  },
+  {
+    "name": "SetupProgressRail",
+    "module": "components/ui.tsx",
+    "useFor": "All onboarding setup progress presentation; vertical on desktop/tablet and compact horizontal on mobile"
+  }
+]
