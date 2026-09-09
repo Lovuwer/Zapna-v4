@@ -1,7 +1,6 @@
 import type { OperatorAuthMode } from "../config/operator-runtime-config";
 import {
   parseCatalogEnrichmentAcceptance,
-  parseCatalogEnrichmentProgress,
   parseCatalogEnrichmentProposal,
 } from "./catalog-enrichment";
 import {
@@ -143,15 +142,11 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
   const mappingProfile = input.mappingProfile === null ? null : parseConfirmedMappingProfile(input.mappingProfile);
   const enrichmentProposal = input.enrichmentProposal === null ? null : parseCatalogEnrichmentProposal(input.enrichmentProposal);
   const enrichmentReview = input.enrichmentReview === null ? null : parseCatalogEnrichmentAcceptance(input.enrichmentReview);
-  const enrichmentProgress = input.enrichmentProgress === null || input.enrichmentProgress === undefined
-    ? null
-    : parseCatalogEnrichmentProgress(input.enrichmentProgress);
   if (
     (input.mappingProposal !== null && !mappingProposal) ||
     (input.mappingProfile !== null && !mappingProfile) ||
     (input.enrichmentProposal !== null && !enrichmentProposal) ||
-    (input.enrichmentReview !== null && !enrichmentReview) ||
-    (input.enrichmentProgress !== null && input.enrichmentProgress !== undefined && !enrichmentProgress)
+    (input.enrichmentReview !== null && !enrichmentReview)
   ) return null;
   return {
     parseRunId: input.parseRunId,
@@ -160,7 +155,6 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
     mappingProfile,
     enrichmentProposal,
     enrichmentReview,
-    enrichmentProgress,
   };
 }
 

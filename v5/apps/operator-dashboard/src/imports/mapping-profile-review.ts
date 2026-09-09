@@ -1,4 +1,4 @@
-import type { CatalogEnrichmentAcceptance, CatalogEnrichmentProgress, CatalogEnrichmentProposal } from "./catalog-enrichment";
+import type { CatalogEnrichmentAcceptance, CatalogEnrichmentProposal } from "./catalog-enrichment";
 
 export const MAPPING_TARGET_FIELDS = [
   "display_name",
@@ -94,7 +94,6 @@ export type OwnerImportSessionState = Readonly<{
   mappingProfile: HumanConfirmedMappingProfile | null;
   enrichmentProposal: CatalogEnrichmentProposal | null;
   enrichmentReview: CatalogEnrichmentAcceptance | null;
-  enrichmentProgress: CatalogEnrichmentProgress | null;
 }>;
 
 export type MappingProfileReviewPort = Readonly<{

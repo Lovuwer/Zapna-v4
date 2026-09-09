@@ -1148,78 +1148,6 @@ test("a later abbreviated Maggi pack can join the confirmed Noodles Product fami
   }
 });
 
-test("separate enrichment batches can both attach safe new packs to the same Verified Product family", async () => {
-  const provider = stubMappingGemini((products) => products.map((product) => ({
-    displayName: product.sourceName.replace(/\s+\d+(?:\.\d+)?\s*(?:g|kg)$/i, ""),
-    confidence: 0.99,
-    members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
-  })));
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = provider.fetch;
-  const catalogState = createCatalogState();
-  const fillerRows = Array.from({ length: 99 }, (_, index) => [
-    `B-FILLER-${index + 1}`,
-    "",
-    `UNRELATED FILLER ${index + 1} 100G`,
-    "Grocery",
-    "20",
-    "18",
-    "4",
-  ] as const);
-  const backend = stagedBackend(new Map([
-    ["store-a/outlet-a", stagedScope("parse-maggi-multi-batch-a", [
-      ["A-70", TRUSTWORTHY_GTIN, "MAGGI MASALA NOODLES 70G", "Grocery", "15", "14", "9"],
-    ])],
-    ["store-b/outlet-b", stagedScope("parse-maggi-multi-batch-b", [
-      ["B-70", TRUSTWORTHY_GTIN, "MAGGI MASALA 70G", "Grocery", "16", "15", "5"],
-      ["B-140", "", "MAGGI MASALA 140G", "Grocery", "30", "28", "4"],
-      ...fillerRows,
-      ["B-210", "", "MAGGI MASALA NOODLES 210G", "Grocery", "42", "40", "3"],
-    ])],
-  ]));
-  const app = buildApp({
-    authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: backend,
-    catalogState,
-  });
-
-  try {
-    const profileA = await createConfirmedProfile(app, "store-a", "outlet-a");
-    const reviewA = await createAcceptedEnrichmentReview(app, "store-a", "outlet-a", profileA, "parse-maggi-multi-batch-a");
-    const publishA = await publish(app, "store-a", "outlet-a", {
-      mappingProfileId: profileA,
-      parseRunId: "parse-maggi-multi-batch-a",
-      enrichmentReviewId: reviewA,
-    });
-    assert.equal(publishA.statusCode, 201, publishA.body);
-
-    const profileB = await createConfirmedProfile(app, "store-b", "outlet-b");
-    const proposalB = await app.inject({
-      method: "POST",
-      url: "/api/v1/stores/store-b/outlets/outlet-b/operator/catalog-enrichment-proposals",
-      payload: { mappingProfileId: profileB, parseRunId: "parse-maggi-multi-batch-b", parseRunVersion: 1 },
-    });
-    assert.equal(proposalB.statusCode, 201, proposalB.body);
-    assert.ok(proposalB.json().progress.totalBatches >= 2, "the two new Maggi packs must cross an enrichment batch boundary");
-
-    const allFamilies = [...proposalB.json().families.examples, ...proposalB.json().families.attention];
-    const lockedFamily = allFamilies.find((family: { members: Array<{ sourceProductIdentity: string }> }) =>
-      family.members.some((member) => member.sourceProductIdentity === "B-70"));
-    assert.ok(lockedFamily);
-    assert.deepEqual(
-      lockedFamily.members
-        .map((member: { sourceProductIdentity: string }) => member.sourceProductIdentity)
-        .filter((identity: string) => identity.startsWith("B-") && !identity.startsWith("B-FILLER"))
-        .sort(),
-      ["B-140", "B-210", "B-70"],
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    provider.restoreEnvironment();
-    await app.close();
-  }
-});
-
 test("a locked Product family does not absorb a different consumer flavor that only shares brand and product type", async () => {
   let familyPlannerCalls = 0;
   const provider = stubMappingGemini((products) => {
@@ -1618,15 +1546,11 @@ function stagedBackend(scopes: ReadonlyMap<string, ScopeRows>): SourceSkuPreview
       const scope = resolveScope(storeId, outletId);
       assert.equal(parseRunId, scope.parseRunId);
       assert.equal(pageSize, 100);
-      const offset = cursor === undefined ? 0 : Number(cursor);
-      assert.ok(Number.isSafeInteger(offset) && offset >= 0);
-      const end = Math.min(offset + pageSize, scope.normalizedRows.length);
+      assert.equal(cursor, undefined);
       return {
         ok: true,
         data: {
-          items: scope.normalizedRows.slice(offset, end).map((values, pageIndex) => {
-            const index = offset + pageIndex;
-            return {
+          items: scope.normalizedRows.map((values, index) => ({
             stagedRowId: `${storeId}-row-${index + 1}`,
             sourceSheetName: "Stock",
             sourceColumns: HEADERS,
@@ -1639,9 +1563,7 @@ function stagedBackend(scopes: ReadonlyMap<string, ScopeRows>): SourceSkuPreview
               scope.rawRows[index]!.map((value, columnIndex) => [`column:${columnIndex + 1}`, value]),
             ),
             issueCodes: [],
-            };
-          }),
-          ...(end < scope.normalizedRows.length ? { nextCursor: String(end) } : {}),
+          })),
         },
       };
     },

@@ -21,7 +21,6 @@ export function CatalogEnrichmentPanel({
   onReviewAttention(review: CatalogEnrichmentAttentionReview): void;
 }>) {
   const proposal = state.proposal;
-  const progress = state.progress ?? proposal?.progress;
   const readyNames = proposal?.names.summary.ready ?? 0;
   const readyCategories = proposal?.categories.summary.ready ?? 0;
   const readyFamilies = proposal?.families.summary.confidentFamilies ?? 0;
@@ -31,15 +30,10 @@ export function CatalogEnrichmentPanel({
       <p className="section-label">Customer presentation</p>
       <h2 id="catalog-enrichment-title">Organize names, categories and Product families</h2>
       <p className="muted-copy">Gemini reviews only trusted product names, source categories and pack-family evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay server-owned and are not part of this review.</p>
-      {progress ? <div className="workspace-grid" aria-live="polite" aria-label="Catalog preparation progress">
-        <div><p><strong>{progress.completedProducts.toLocaleString()}</strong> of <strong>{progress.totalProducts.toLocaleString()}</strong> products prepared</p></div>
-        <div><p><strong>{progress.completedBatches}</strong> of <strong>{progress.totalBatches}</strong> batches complete</p></div>
-        {progress.failedBatches > 0 ? <div><p><strong>{progress.failedBatches}</strong> failed batch{progress.failedBatches === 1 ? "" : "es"}</p></div> : null}
-      </div> : null}
       {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
       <div className="action-row">
         <button type="button" className="action-button" disabled={!enabled || state.busy} onClick={onReview}>
-          {state.busy ? "Preparing products…" : state.problem && progress?.failedBatches ? "Retry failed preparation" : progress ? "Continue preparation" : "Review catalog organization"}
+          {state.busy ? "Reviewing…" : "Review catalog organization"}
         </button>
       </div>
     </section>;
@@ -55,7 +49,6 @@ export function CatalogEnrichmentPanel({
     <p className="section-label">Customer presentation</p>
     <h2 id="catalog-enrichment-title">Review names, categories and Product families</h2>
     <p className="muted-copy">Ready proposals can be accepted together. Uncertain names, categories and Product families stay out of bulk acceptance and remain visible for individual review.</p>
-    {progress ? <p className="muted-copy" aria-live="polite">Prepared {progress.completedProducts.toLocaleString()} of {progress.totalProducts.toLocaleString()} products in {progress.completedBatches} of {progress.totalBatches} batches.</p> : null}
 
     <div className="workspace-grid">
       <div><p className="section-label">Names</p><p><strong>{proposal.names.summary.ready}</strong> ready · <strong>{proposal.names.summary.attention}</strong> attention</p></div>

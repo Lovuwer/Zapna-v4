@@ -200,7 +200,6 @@ function ConnectedImportControlRoom(props: {
       setCatalogEnrichmentState({
         ...(restored.enrichmentProposal ? { proposal: restored.enrichmentProposal } : {}),
         ...(restored.enrichmentReview ? { accepted: restored.enrichmentReview } : {}),
-        ...(restored.enrichmentProgress ? { progress: restored.enrichmentProgress } : {}),
       });
       resetPublicationReview();
 
@@ -218,40 +217,9 @@ function ConnectedImportControlRoom(props: {
       });
       if (!active || lifecycle.signal.aborted) return;
       setSourceSkuPreviewState(preview.ok ? { data: preview.data } : { problem: preview.problem });
-      if (
-        preview.ok &&
-        !restored.enrichmentProposal &&
-        restored.enrichmentProgress &&
-        restored.enrichmentProgress.failedBatches === 0
-      ) {
-        setCatalogEnrichmentState({ progress: restored.enrichmentProgress, busy: true });
-        const continued = await props.catalogEnrichmentPort.propose({
-          scope: props.scope,
-          mappingProfileId: restored.mappingProfile.mappingProfileId,
-          parseRunId: restored.parseRunId,
-          parseRunVersion: restored.parseRunVersion,
-          onProgress: (progress) => {
-            if (!active || lifecycle.signal.aborted) return;
-            setCatalogEnrichmentState({ progress, busy: true });
-          },
-          signal: lifecycle.signal,
-        });
-        if (!active || lifecycle.signal.aborted) return;
-        if (!continued.ok) {
-          setCatalogEnrichmentState({
-            progress: continued.problem.progress ?? restored.enrichmentProgress,
-            problem: continued.problem,
-          });
-        } else {
-          setCatalogEnrichmentState({
-            proposal: continued.data,
-            ...(continued.data.progress ? { progress: continued.data.progress } : {}),
-          });
-        }
-      }
     })();
     return () => { active = false; };
-  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.catalogEnrichmentPort, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
+  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
 
   function resetPublicationReview() {
     setCatalogPublicationState({});
@@ -358,10 +326,6 @@ function ConnectedImportControlRoom(props: {
       mappingProfileId: profile.mappingProfileId,
       parseRunId: model.parseRunId,
       parseRunVersion: model.parseRunVersion,
-      onProgress: (progress) => {
-        if (lifecycle.signal.aborted) return;
-        setCatalogEnrichmentState((current) => ({ ...current, busy: true, problem: undefined, progress }));
-      },
       signal: lifecycle.signal,
     });
     if (lifecycle.signal.aborted) return;
@@ -372,16 +336,10 @@ function ConnectedImportControlRoom(props: {
         setCatalogEnrichmentState({});
         return;
       }
-      setCatalogEnrichmentState({
-        problem: result.problem,
-        ...(result.problem.progress ? { progress: result.problem.progress } : {}),
-      });
+      setCatalogEnrichmentState({ problem: result.problem });
       return;
     }
-    setCatalogEnrichmentState({
-      proposal: result.data,
-      ...(result.data.progress ? { progress: result.data.progress } : {}),
-    });
+    setCatalogEnrichmentState({ proposal: result.data });
   }
 
   async function acceptCatalogEnrichment() {
