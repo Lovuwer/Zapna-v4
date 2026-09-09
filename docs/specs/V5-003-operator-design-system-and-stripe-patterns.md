@@ -8,6 +8,14 @@ It defines how Zapna should express that product contract: visual hierarchy, com
 
 This is not permission to copy Stripe branding. The target is Stripe-level restraint, consistency, hierarchy and state communication using Zapna's existing brand system.
 
+## Current Pilot Scope
+
+The current production milestone is the narrow catalog-publication proof defined in the companion V5-003 UX specification: an Owner of an existing pilot store uploads a real inventory export, prepares/reviews it, previews the actual customer projection, publishes the Ready subset, and verifies those exact products in the real Customer app.
+
+This design-system contract still describes the broader intended Operator product, but agents must not interpret the existence of a prototype screen, primitive, navigation item, or state as a requirement to productionize its backend in this milestone. Unsupported future areas may remain visibly present as clearly unavailable affordances; they must not fake successful state or block the working catalog path.
+
+For the implemented catalog slice, reuse/deepen the existing production Operator modules and generated-client seams. Do not create a second import/catalog state machine merely to mirror prototype component structure.
+
 ## External Pattern Reference
 
 Use the following Stripe Apps design-pattern families as explicit UX references.

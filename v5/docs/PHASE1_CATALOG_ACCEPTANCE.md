@@ -2,6 +2,8 @@
 
 This document is the binding completion gate for the v5 catalog tracer bullet. Phase 1 is not complete because a parser succeeds, a mapping screen exists, rows are present in Postgres, or the Regression Corpus is green. It is complete only when the real Owner Run succeeds and the applicable supporting gates below remain satisfied.
 
+The current V5-003 pilot milestone is intentionally narrower than this full completion contract: it first proves the real **first catalog publication** path for an already-created pilot supermarket. Passing that milestone does not by itself mark every recurring-snapshot gate below complete; recurring inventory remains a later slice until its dedicated issue is reactivated.
+
 ## Acceptance authority
 
 The **Owner Run** is the primary Phase 1 acceptance authority. A human supermarket operator uses an owner-supplied CSV/XLSX through the real Operator UI, real v5 API and Postgres state, the configured real Gemini provider where AI is required, the real publication path, and the real Customer app.

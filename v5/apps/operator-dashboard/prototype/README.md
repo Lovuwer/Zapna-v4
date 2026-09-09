@@ -4,6 +4,14 @@ Throwaway interactive prototype for the V5-003 Operator onboarding and commerce 
 
 This prototype intentionally uses local seeded state. It does **not** call the real OTP, Gemini, Google Places, catalog, order, Picker, Rider, or Postgres services, and it must not be promoted directly to production code.
 
+## Current production milestone
+
+The next production slice deliberately proves only the real catalog path for an already-created pilot supermarket:
+
+`sign in -> inventory upload -> table/source identity -> exception-first mapping -> durable preparation -> Ready / Needs attention / Excluded -> customer preview -> publish Ready -> verify in the real Customer app`
+
+Do not treat every simulated screen in this prototype as current implementation scope. Pickup, Razorpay Route, printer transport, team provisioning, notification delivery/preferences, account-menu work, recurring inventory, store creation/configuration, and the broader workspace remain future work unless a separate issue explicitly enables them. If a deferred option is shown in the production shell, it must be clearly unavailable and must not fake a successful backend mutation or block the catalog proof.
+
 ## Run
 
 From this directory:
