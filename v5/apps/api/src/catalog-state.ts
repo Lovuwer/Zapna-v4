@@ -242,6 +242,26 @@ export type CatalogEnrichmentProposalRecord = Readonly<{
   proposal: unknown;
 }>;
 
+export type CatalogEnrichmentBatchRecord = Readonly<{
+  batchId: string;
+  storeId: string;
+  outletId: string;
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  batchIndex: number;
+  totalProducts: number;
+  totalBatches: number;
+  expectedProducts: readonly Readonly<{
+    productRef: string;
+    sourceProductIdentity: string;
+  }>[];
+  state: "completed" | "failed";
+  result: unknown | null;
+  errorCode: string | null;
+  attemptCount: number;
+}>;
+
 export type CatalogEnrichmentReviewRecord = Readonly<{
   enrichmentReviewId: string;
   proposalId: string;
@@ -318,6 +338,16 @@ export type CatalogState = Readonly<{
   readEnrichmentProposalByCoordinates(storeId: string, outletId: string, mappingProfileId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogEnrichmentProposalRecord | null>;
   saveEnrichmentProposal(record: CatalogEnrichmentProposalRecord): Promise<void>;
   compareAndSetEnrichmentProposal(record: CatalogEnrichmentProposalRecord, expectedProposal: unknown): Promise<boolean>;
+  readEnrichmentBatches(storeId: string, outletId: string, mappingProfileId: string, parseRunId: string, parseRunVersion: number): Promise<readonly CatalogEnrichmentBatchRecord[]>;
+  tryWithEnrichmentPreparationLock<T>(
+    storeId: string,
+    outletId: string,
+    mappingProfileId: string,
+    parseRunId: string,
+    parseRunVersion: number,
+    work: () => Promise<T>,
+  ): Promise<Readonly<{ acquired: true; value: T }> | Readonly<{ acquired: false }>>;
+  saveEnrichmentBatch(record: CatalogEnrichmentBatchRecord): Promise<CatalogEnrichmentBatchRecord>;
   readEnrichmentReview(enrichmentReviewId: string): Promise<CatalogEnrichmentReviewRecord | null>;
   readEnrichmentReviewByProposal(storeId: string, outletId: string, proposalId: string, proposalRevision: number): Promise<CatalogEnrichmentReviewRecord | null>;
   saveEnrichmentReview(record: CatalogEnrichmentReviewRecord): Promise<void>;
@@ -403,6 +433,16 @@ function ownerSessionKey(storeId: string, outletId: string, parseRunId: string, 
   return `${scopeKey(storeId, outletId)}${parseRunId.length}:${parseRunId}:${parseRunVersion}`;
 }
 
+function enrichmentPreparationLockKey(
+  storeId: string,
+  outletId: string,
+  mappingProfileId: string,
+  parseRunId: string,
+  parseRunVersion: number,
+): string {
+  return `${scopeKey(storeId, outletId)}${mappingProfileId.length}:${mappingProfileId}${parseRunId.length}:${parseRunId}:${parseRunVersion}`;
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -472,6 +512,8 @@ export function createCatalogState(): CatalogState {
   const mappingProfiles = new Map<string, CatalogMappingProfileRecord>();
   const ownerImportSessions = new Map<string, CatalogOwnerImportSessionRecord>();
   const enrichmentProposals = new Map<string, CatalogEnrichmentProposalRecord>();
+  const enrichmentBatches = new Map<string, CatalogEnrichmentBatchRecord>();
+  const enrichmentPreparationLocks = new Set<string>();
   const enrichmentReviews = new Map<string, CatalogEnrichmentReviewRecord>();
   const canonicalVariants = new Map<string, CanonicalVariantRecord>();
   const operatorImageAssets = new Map<string, OperatorProductImageAsset>();
@@ -680,6 +722,47 @@ export function createCatalogState(): CatalogState {
         ownerImportSessions.set(sessionKey, { ...structuredClone(session), enrichmentReviewId: null });
       }
       return true;
+    },
+    async readEnrichmentBatches(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion) {
+      return [...enrichmentBatches.values()]
+        .filter((record) =>
+          record.storeId === storeId &&
+          record.outletId === outletId &&
+          record.mappingProfileId === mappingProfileId &&
+          record.parseRunId === parseRunId &&
+          record.parseRunVersion === parseRunVersion)
+        .sort((left, right) => left.batchIndex - right.batchIndex)
+        .map((record) => structuredClone(record));
+    },
+    async tryWithEnrichmentPreparationLock(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion, work) {
+      const key = enrichmentPreparationLockKey(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion);
+      if (enrichmentPreparationLocks.has(key)) return { acquired: false };
+      enrichmentPreparationLocks.add(key);
+      try {
+        return { acquired: true, value: await work() };
+      } finally {
+        enrichmentPreparationLocks.delete(key);
+      }
+    },
+    async saveEnrichmentBatch(record) {
+      const coordinateKey = `${scopeKey(record.storeId, record.outletId)}:${record.mappingProfileId}:${record.parseRunId}:${record.parseRunVersion}:${record.batchIndex}`;
+      const current = enrichmentBatches.get(coordinateKey);
+      if (current) {
+        if (
+          current.totalProducts !== record.totalProducts ||
+          current.totalBatches !== record.totalBatches ||
+          JSON.stringify(current.expectedProducts) !== JSON.stringify(record.expectedProducts)
+        ) {
+          throw new Error("enrichment batch products changed for parse coordinates");
+        }
+        if (current.state === "completed") return structuredClone(current);
+        const next = structuredClone({ ...record, batchId: current.batchId, attemptCount: current.attemptCount + 1 });
+        enrichmentBatches.set(coordinateKey, next);
+        return structuredClone(next);
+      }
+      const next = structuredClone({ ...record, attemptCount: Math.max(1, record.attemptCount) });
+      enrichmentBatches.set(coordinateKey, next);
+      return structuredClone(next);
     },
     async readEnrichmentReview(enrichmentReviewId) {
       const record = enrichmentReviews.get(enrichmentReviewId);
@@ -988,6 +1071,23 @@ type EnrichmentReviewRow = Readonly<{
   review_json: unknown;
 }>;
 
+type EnrichmentBatchRow = Readonly<{
+  batch_id: string;
+  store_id: string;
+  outlet_id: string;
+  mapping_profile_id: string;
+  parse_run_id: string;
+  parse_run_version: number;
+  batch_index: number;
+  total_products: number;
+  total_batches: number;
+  expected_products_json: CatalogEnrichmentBatchRecord["expectedProducts"];
+  state: CatalogEnrichmentBatchRecord["state"];
+  result_json: unknown | null;
+  error_code: string | null;
+  attempt_count: number;
+}>;
+
 function canonicalVariantFromRow(row: CanonicalVariantRow): CanonicalVariantRecord {
   return {
     canonicalVariantId: row.canonical_variant_id,
@@ -1025,6 +1125,25 @@ function enrichmentReviewFromRow(row: EnrichmentReviewRow): CatalogEnrichmentRev
   };
 }
 
+function enrichmentBatchFromRow(row: EnrichmentBatchRow): CatalogEnrichmentBatchRecord {
+  return {
+    batchId: row.batch_id,
+    storeId: row.store_id,
+    outletId: row.outlet_id,
+    mappingProfileId: row.mapping_profile_id,
+    parseRunId: row.parse_run_id,
+    parseRunVersion: row.parse_run_version,
+    batchIndex: row.batch_index,
+    totalProducts: row.total_products,
+    totalBatches: row.total_batches,
+    expectedProducts: row.expected_products_json,
+    state: row.state,
+    result: row.result_json,
+    errorCode: row.error_code,
+    attemptCount: row.attempt_count,
+  };
+}
+
 function jsonValue(value: unknown): any {
   return JSON.parse(JSON.stringify(value));
 }
@@ -1033,6 +1152,7 @@ export function createPostgresCatalogState(
   connectionString = process.env.ZAPNA_V5_DATABASE_URL ?? process.env.DATABASE_URL,
 ): CatalogState {
   let sql: SqlClient | null = null;
+  let lockSql: SqlClient | null = null;
   let schemaReady: Promise<void> | null = null;
 
   const client = (): SqlClient => {
@@ -1041,6 +1161,17 @@ export function createPostgresCatalogState(
     }
     sql ??= postgres(connectionString, { max: 5 });
     return sql;
+  };
+
+  const lockClient = (): SqlClient => {
+    if (!connectionString?.trim()) {
+      throw new Error("ZAPNA_V5_DATABASE_URL or DATABASE_URL is required for durable v5 catalog persistence");
+    }
+    // Preparation locks can span provider calls. Keep them off the catalog query
+    // pool so several distinct imports cannot reserve every query connection and
+    // then deadlock while their protected work re-enters catalog persistence.
+    lockSql ??= postgres(connectionString, { max: 5 });
+    return lockSql;
   };
 
   const ensureSchema = async (): Promise<SqlClient> => {
@@ -1140,6 +1271,31 @@ export function createPostgresCatalogState(
       await tx`
         CREATE UNIQUE INDEX IF NOT EXISTS zapna_v5_enrichment_proposals_parse_coordinates
         ON zapna_v5_enrichment_proposals (store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version)
+      `;
+      await tx`
+        CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_batches (
+          batch_id text PRIMARY KEY,
+          store_id text NOT NULL,
+          outlet_id text NOT NULL,
+          mapping_profile_id text NOT NULL,
+          parse_run_id text NOT NULL,
+          parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          batch_index integer NOT NULL CHECK (batch_index >= 0),
+          total_products integer NOT NULL CHECK (total_products > 0),
+          total_batches integer NOT NULL CHECK (total_batches > 0),
+          expected_products_json jsonb NOT NULL,
+          state text NOT NULL CHECK (state IN ('completed', 'failed')),
+          result_json jsonb,
+          error_code text,
+          attempt_count integer NOT NULL CHECK (attempt_count > 0),
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, batch_index)
+        )
+      `;
+      await tx`
+        CREATE INDEX IF NOT EXISTS zapna_v5_enrichment_batches_progress_lookup
+        ON zapna_v5_enrichment_batches (store_id, outlet_id, mapping_profile_id, parse_run_id, parse_run_version, batch_index)
       `;
       await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_reviews (
@@ -1730,6 +1886,173 @@ export function createPostgresCatalogState(
             AND enrichment_proposal_id = ${record.proposalId}
         `;
         return true;
+      });
+    },
+    async readEnrichmentBatches(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion) {
+      const db = await ensureSchema();
+      const rows = await db<EnrichmentBatchRow[]>`
+        SELECT
+          batch_id,
+          store_id,
+          outlet_id,
+          mapping_profile_id,
+          parse_run_id,
+          parse_run_version,
+          batch_index,
+          total_products,
+          total_batches,
+          expected_products_json,
+          state,
+          result_json,
+          error_code,
+          attempt_count
+        FROM zapna_v5_enrichment_batches
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND mapping_profile_id = ${mappingProfileId}
+          AND parse_run_id = ${parseRunId}
+          AND parse_run_version = ${parseRunVersion}
+        ORDER BY batch_index ASC
+      `;
+      return rows.map(enrichmentBatchFromRow);
+    },
+    async tryWithEnrichmentPreparationLock(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion, work) {
+      await ensureSchema();
+      const reserved = await lockClient().reserve();
+      const lockKey = enrichmentPreparationLockKey(storeId, outletId, mappingProfileId, parseRunId, parseRunVersion);
+      let acquired = false;
+      try {
+        const rows = await reserved<Readonly<{ acquired: boolean }>[]>`
+          SELECT pg_try_advisory_lock(hashtextextended(${lockKey}, 0)) AS acquired
+        `;
+        acquired = rows[0]?.acquired === true;
+        if (!acquired) return { acquired: false };
+        return { acquired: true, value: await work() };
+      } finally {
+        if (acquired) {
+          await reserved`SELECT pg_advisory_unlock(hashtextextended(${lockKey}, 0))`;
+        }
+        reserved.release();
+      }
+    },
+    async saveEnrichmentBatch(record) {
+      const db = await ensureSchema();
+      return db.begin(async (tx) => {
+        const existing = await tx<EnrichmentBatchRow[]>`
+          SELECT
+            batch_id,
+            store_id,
+            outlet_id,
+            mapping_profile_id,
+            parse_run_id,
+            parse_run_version,
+            batch_index,
+            total_products,
+            total_batches,
+            expected_products_json,
+            state,
+            result_json,
+            error_code,
+            attempt_count
+          FROM zapna_v5_enrichment_batches
+          WHERE store_id = ${record.storeId}
+            AND outlet_id = ${record.outletId}
+            AND mapping_profile_id = ${record.mappingProfileId}
+            AND parse_run_id = ${record.parseRunId}
+            AND parse_run_version = ${record.parseRunVersion}
+            AND batch_index = ${record.batchIndex}
+          FOR UPDATE
+        `;
+        const current = existing[0];
+        if (current) {
+          if (
+            current.total_products !== record.totalProducts ||
+            current.total_batches !== record.totalBatches ||
+            JSON.stringify(current.expected_products_json) !== JSON.stringify(record.expectedProducts)
+          ) {
+            throw new Error("enrichment batch products changed for parse coordinates");
+          }
+          if (current.state === "completed") return enrichmentBatchFromRow(current);
+          const updated = await tx<EnrichmentBatchRow[]>`
+            UPDATE zapna_v5_enrichment_batches
+            SET
+              state = ${record.state},
+              result_json = ${record.result === null ? null : tx.json(record.result as never)},
+              error_code = ${record.errorCode},
+              attempt_count = attempt_count + 1,
+              updated_at = now()
+            WHERE batch_id = ${current.batch_id}
+            RETURNING
+              batch_id,
+              store_id,
+              outlet_id,
+              mapping_profile_id,
+              parse_run_id,
+              parse_run_version,
+              batch_index,
+              total_products,
+              total_batches,
+              expected_products_json,
+              state,
+              result_json,
+              error_code,
+              attempt_count
+          `;
+          const row = updated[0];
+          if (!row) throw new Error("enrichment batch could not be updated");
+          return enrichmentBatchFromRow(row);
+        }
+        const inserted = await tx<EnrichmentBatchRow[]>`
+          INSERT INTO zapna_v5_enrichment_batches (
+            batch_id,
+            store_id,
+            outlet_id,
+            mapping_profile_id,
+            parse_run_id,
+            parse_run_version,
+            batch_index,
+            total_products,
+            total_batches,
+            expected_products_json,
+            state,
+            result_json,
+            error_code,
+            attempt_count
+          ) VALUES (
+            ${record.batchId},
+            ${record.storeId},
+            ${record.outletId},
+            ${record.mappingProfileId},
+            ${record.parseRunId},
+            ${record.parseRunVersion},
+            ${record.batchIndex},
+            ${record.totalProducts},
+            ${record.totalBatches},
+            ${tx.json(record.expectedProducts as never)},
+            ${record.state},
+            ${record.result === null ? null : tx.json(record.result as never)},
+            ${record.errorCode},
+            ${Math.max(1, record.attemptCount)}
+          )
+          RETURNING
+            batch_id,
+            store_id,
+            outlet_id,
+            mapping_profile_id,
+            parse_run_id,
+            parse_run_version,
+            batch_index,
+            total_products,
+            total_batches,
+            expected_products_json,
+            state,
+            result_json,
+            error_code,
+            attempt_count
+        `;
+        const row = inserted[0];
+        if (!row) throw new Error("enrichment batch could not be saved");
+        return enrichmentBatchFromRow(row);
       });
     },
     async readEnrichmentReview(enrichmentReviewId) {
@@ -2577,11 +2900,15 @@ export function createPostgresCatalogState(
       });
     },
     async close() {
-      if (!sql) return;
       const current = sql;
+      const currentLock = lockSql;
       sql = null;
+      lockSql = null;
       schemaReady = null;
-      await current.end({ timeout: 5 });
+      await Promise.all([
+        current?.end({ timeout: 5 }),
+        currentLock?.end({ timeout: 5 }),
+      ]);
     },
   };
 }
