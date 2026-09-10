@@ -883,6 +883,7 @@ test("regression 48 resumes committed enrichment batches after API recreation an
     });
     assert.equal(partial.statusCode, 202, partial.body);
     assert.deepEqual(partial.json().progress, {
+      stage: "preparing_products",
       totalProducts: 301,
       completedProducts: 300,
       failedProducts: 0,

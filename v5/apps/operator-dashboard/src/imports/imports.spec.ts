@@ -432,6 +432,7 @@ function enrichmentAcceptance() {
 function catalogPreparationProgress(completedProducts: number, completedBatches: number) {
   const totalBatches = 62;
   return {
+    stage: completedBatches === totalBatches ? "ready_for_review" : "preparing_products",
     totalProducts: 6144,
     completedProducts,
     failedProducts: 0,

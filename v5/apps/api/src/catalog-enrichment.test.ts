@@ -141,6 +141,11 @@ test("regression 46 batches 6,000 unknown products into bounded provider work wi
       const body = response.json();
       const progress = body.progress;
       assert.equal(progress.totalProducts, 6_000);
+      assert.equal(
+        progress.stage,
+        progress.remainingBatches > 0 ? "preparing_products" : "final_checks",
+        response.body,
+      );
       if (progress.completedProducts === lastCompleted) {
         assert.ok(body.retryAfterMs > 0, response.body);
         await new Promise((resolve) => setTimeout(resolve, body.retryAfterMs));
@@ -156,6 +161,7 @@ test("regression 46 batches 6,000 unknown products into bounded provider work wi
     }
 
     assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().progress.stage, "ready_for_review");
     assert.equal(response.json().progress.completedProducts, 6_000);
     assert.equal(response.json().progress.completedBatches, 60);
     assert.equal(provider.enrichmentInputs.length, 60);
@@ -556,6 +562,7 @@ test("regression 47 rejects one invalid batch atomically and retries only unfini
     });
     assert.equal(first.statusCode, 502, first.body);
     assert.deepEqual(first.json().progress, {
+      stage: "preparing_products",
       totalProducts: 201,
       completedProducts: 101,
       failedProducts: 100,
@@ -684,6 +691,7 @@ test("provider categories outside the fixed taxonomy reject the whole batch befo
     assert.equal(first.statusCode, 502, first.body);
     assert.equal(first.json().code, "catalog.enrichment_provider_invalid_response");
     assert.deepEqual(first.json().progress, {
+      stage: "preparing_products",
       totalProducts: 1,
       completedProducts: 0,
       failedProducts: 1,
@@ -756,6 +764,59 @@ test("batch boundaries do not become Product-family boundaries", async () => {
     assert.deepEqual(
       colaFamily.members.map((member: { sourceProductIdentity: string }) => member.sourceProductIdentity).sort(),
       ["SKU-1", "SKU-101"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("near-limit identity tokens do not expand typo reconciliation quadratically", async () => {
+  const longIdentity = `${"A".repeat(13_000)}B${"A".repeat(1_000)}`;
+  const oneCharacterShorterIdentity = `${"A".repeat(14_000)}`;
+  const rows = [
+    ["LONG-1", "", `${longIdentity} 100G`, "LONG GROUP", "20.00", "18.00", "5"],
+    ["LONG-2", "", `${oneCharacterShorterIdentity} 200G`, "LONG GROUP", "20.00", "18.00", "5"],
+  ] as const;
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      names: input.products.map((product: { productRef: string }) => ({
+        productRef: product.productRef,
+        displayName: product.productRef === "p1" ? "Long Identity One 100 g" : "Long Identity Two 200 g",
+        confidence: 0.99,
+      })),
+      families: input.products.map((product: { productRef: string; sourceName: string }) => ({
+        displayName: product.productRef === "p1" ? "Long Identity One" : "Long Identity Two",
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: product.sourceName.endsWith("100G") ? "100 g" : "200 g" }],
+      })),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 2, "near-limit products should remain bounded to one provider input each");
+    const families = [...proposed.json().families.examples, ...proposed.json().families.attention];
+    assert.equal(families.length, 2, "pathological long tokens must not receive unbounded one-character typo indexing");
+    assert.deepEqual(
+      families.map((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+        family.members.map((member) => member.sourceProductIdentity)),
+      [["LONG-1"], ["LONG-2"]],
     );
   } finally {
     globalThis.fetch = originalFetch;

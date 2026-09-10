@@ -281,6 +281,7 @@ const ENRICHMENT_BATCH_SIZE = 100;
 const ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES = 16 * 1024;
 const ENRICHMENT_BATCH_CONCURRENCY = 3;
 const ENRICHMENT_LOCK_RETRY_AFTER_MS = 100;
+const MAX_FAMILY_IDENTITY_TYPO_KEY_LENGTH = 512;
 
 type EnrichmentBatchPayload = Readonly<{
   provider: ProviderResult;
@@ -297,6 +298,7 @@ type EnrichmentPreparationWave = Readonly<{
 }>;
 
 export type EnrichmentProgress = Readonly<{
+  stage: "preparing_products" | "final_checks" | "ready_for_review";
   totalProducts: number;
   completedProducts: number;
   failedProducts: number;
@@ -344,7 +346,7 @@ export function registerCatalogEnrichmentRoutes(
     return {
       ...proposalResponse(record),
       progress: batches.length > 0
-        ? enrichmentProgress(record.products.length, enrichmentBatches(record.products).length, batches)
+        ? enrichmentProgress(record.products.length, enrichmentBatches(record.products).length, batches, "ready_for_review")
         : completedProposalProgress(record),
     };
   };
@@ -1365,7 +1367,12 @@ export async function readCatalogEnrichmentSessionState(
         batch.batchIndex >= first.totalBatches)) {
         progressStateBroken = true;
       } else {
-        progress = enrichmentProgress(first.totalProducts, first.totalBatches, batches);
+        progress = enrichmentProgress(
+          first.totalProducts,
+          first.totalBatches,
+          batches,
+          proposal ? "ready_for_review" : undefined,
+        );
       }
     } else if (proposal) {
       progress = completedProposalProgress(proposal);
@@ -2156,17 +2163,20 @@ function enrichmentProgress(
   totalProducts: number,
   totalBatches: number,
   batches: readonly CatalogEnrichmentBatchRecord[],
+  stage?: EnrichmentProgress["stage"],
 ): EnrichmentProgress {
   const completed = batches.filter((batch) => batch.state === "completed");
   const failed = batches.filter((batch) => batch.state === "failed");
+  const remainingBatches = Math.max(0, totalBatches - completed.length);
   return {
+    stage: stage ?? (remainingBatches > 0 ? "preparing_products" : "final_checks"),
     totalProducts,
     completedProducts: completed.reduce((sum, batch) => sum + batch.expectedProducts.length, 0),
     failedProducts: failed.reduce((sum, batch) => sum + batch.expectedProducts.length, 0),
     totalBatches,
     completedBatches: completed.length,
     failedBatches: failed.length,
-    remainingBatches: Math.max(0, totalBatches - completed.length),
+    remainingBatches,
   };
 }
 
@@ -2259,6 +2269,7 @@ function completedProposalProgress(record: Pick<ProposalRecord, "products">): En
   const totalProducts = record.products.length;
   const totalBatches = enrichmentBatches(record.products).length;
   return {
+    stage: "ready_for_review",
     totalProducts,
     completedProducts: record.products.filter(providerProductEvidenceFits).length,
     failedProducts: 0,
@@ -2503,7 +2514,10 @@ function indexFamilyReconciliationCandidate(
 }
 
 function familyIdentityLookupKeys(tokens: readonly string[]): readonly string[] {
-  const keys = new Set<string>([tokens.join("\u0000")]);
+  const exactKey = tokens.join("\u0000");
+  const keys = new Set<string>([exactKey]);
+  if (exactKey.length > MAX_FAMILY_IDENTITY_TYPO_KEY_LENGTH) return [...keys];
+
   for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
     const token = tokens[tokenIndex]!;
     if (!/^\p{L}+$/u.test(token) || token.length < 6) continue;
@@ -3239,10 +3253,22 @@ function isOneCharacterSpellingCleanup(sourceToken: string, displayToken: string
 
   const shorter = sourceToken.length < displayToken.length ? sourceToken : displayToken;
   const longer = sourceToken.length < displayToken.length ? displayToken : sourceToken;
-  for (let index = 0; index < longer.length; index += 1) {
-    if (longer.slice(0, index) + longer.slice(index + 1) === shorter) return true;
+  let shorterIndex = 0;
+  let longerIndex = 0;
+  let skippedLongerCharacter = false;
+
+  while (shorterIndex < shorter.length && longerIndex < longer.length) {
+    if (shorter[shorterIndex] === longer[longerIndex]) {
+      shorterIndex += 1;
+      longerIndex += 1;
+      continue;
+    }
+    if (skippedLongerCharacter) return false;
+    skippedLongerCharacter = true;
+    longerIndex += 1;
   }
-  return false;
+
+  return true;
 }
 
 const DOCUMENTED_NAME_EXPANSIONS: readonly Readonly<{

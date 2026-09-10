@@ -140,6 +140,7 @@ describe("catalog enrichment client", () => {
 
   it("continues server-owned preparation through durable progress responses", async () => {
     const progress = (completedProducts: number, completedBatches: number) => ({
+      stage: completedBatches === 3 ? "ready_for_review" : "preparing_products",
       totalProducts: 201,
       completedProducts,
       failedProducts: 0,
@@ -185,6 +186,11 @@ describe("catalog enrichment client", () => {
     expect(result.ok).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(onProgress.mock.calls.map(([value]) => value.completedProducts)).toEqual([100, 200, 201]);
+    expect(onProgress.mock.calls.map(([value]) => value.stage)).toEqual([
+      "preparing_products",
+      "preparing_products",
+      "ready_for_review",
+    ]);
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
       { mappingProfileId: "profile-1", parseRunId: "parse-1", parseRunVersion: 7 },
       { mappingProfileId: "profile-1", parseRunId: "parse-1", parseRunVersion: 7 },
@@ -194,6 +200,7 @@ describe("catalog enrichment client", () => {
 
   it("waits through unchanged durable progress while another request owns preparation", async () => {
     const progress = {
+      stage: "preparing_products",
       totalProducts: 201,
       completedProducts: 100,
       failedProducts: 0,
@@ -223,6 +230,7 @@ describe("catalog enrichment client", () => {
         ...proposalPayload(),
         progress: {
           ...progress,
+          stage: "ready_for_review",
           completedProducts: 201,
           completedBatches: 3,
           remainingBatches: 0,
@@ -252,6 +260,7 @@ describe("catalog enrichment client", () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({
       ...proposalPayload(),
       progress: {
+        stage: "ready_for_review",
         totalProducts: 0,
         completedProducts: 0,
         failedProducts: 0,

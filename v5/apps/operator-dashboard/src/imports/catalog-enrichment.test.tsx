@@ -89,6 +89,7 @@ describe("catalog enrichment review", () => {
       enabled
       state={{
         progress: {
+          stage: "preparing_products",
           totalProducts: 6_000,
           completedProducts: 5_800,
           failedProducts: 100,
@@ -105,13 +106,41 @@ describe("catalog enrichment review", () => {
     />);
 
     expect(screen.getByRole("heading", { name: /preparing your catalog/i })).toBeTruthy();
+    expect(container.textContent).toContain("Preparing product details");
     expect(container.textContent).toContain("5,800 of 6,000 products prepared and saved");
+    expect(container.textContent).toContain("58 of 60 preparation groups saved");
     expect(container.textContent).toContain("100 products need another try");
     expect(container.textContent).not.toMatch(/zapna will keep preparing your catalog/i);
     expect(container.textContent).not.toMatch(/\bgemini\b|\bbatches?\b/i);
     expect(container.textContent).not.toContain("One preparation batch needs retry.");
     fireEvent.click(screen.getByRole("button", { name: /try preparation again/i }));
     expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the persisted final-check stage after every preparation group is saved", () => {
+    const { container } = render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        busy: true,
+        progress: {
+          stage: "final_checks",
+          totalProducts: 6_000,
+          completedProducts: 6_000,
+          failedProducts: 0,
+          totalBatches: 60,
+          completedBatches: 60,
+          failedBatches: 0,
+          remainingBatches: 0,
+        },
+      }}
+      onReview={() => {}}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(container.textContent).toContain("Final catalog checks");
+    expect(container.textContent).toContain("60 of 60 preparation groups saved");
+    expect(container.textContent).not.toMatch(/\bbatches?\b/i);
   });
 
   it("preserves specific non-preparation failures and does not offer a futile preparation retry", () => {

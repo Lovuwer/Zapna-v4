@@ -9,6 +9,7 @@ export type CatalogEnrichmentProblem = Readonly<{
 }>;
 
 export type CatalogEnrichmentProgress = Readonly<{
+  stage: "preparing_products" | "final_checks" | "ready_for_review";
   totalProducts: number;
   completedProducts: number;
   failedProducts: number;
@@ -398,6 +399,7 @@ function parseCatalogEnrichmentStep(input: unknown): CatalogEnrichmentStep | nul
 
 export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmentProgress | null {
   if (!isRecord(input) ||
+    (input.stage !== "preparing_products" && input.stage !== "final_checks" && input.stage !== "ready_for_review") ||
     !nonNegativeInteger(input.totalProducts) ||
     !nonNegativeInteger(input.completedProducts) ||
     !nonNegativeInteger(input.failedProducts) ||
@@ -414,6 +416,7 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     input.completedBatches + input.remainingBatches !== input.totalBatches
   ) return null;
   return {
+    stage: input.stage,
     totalProducts: input.totalProducts,
     completedProducts: input.completedProducts,
     failedProducts: input.failedProducts,
