@@ -97,6 +97,28 @@ test("catalog preparation restores persisted 202 progress after reload and resum
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(3);
 });
 
+test("failed catalog preparation reload restores retry-required state without claiming background continuation", async ({ page }) => {
+  const calls = await installGolden40Boundary(page, { durableEnrichmentFailure: true });
+  await driveToCatalogPreparationReady(page);
+
+  await page.getByRole("button", { name: "Prepare catalog" }).click();
+  await expect(page.getByText(/we couldn't finish preparing 100 products/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try preparation again" })).toBeVisible();
+  const enrichmentCallsBeforeReload = calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals").length;
+
+  await page.reload();
+
+  await expect(page.getByText(/300 of 6,144 products prepared and saved/i)).toBeVisible();
+  await expect(page.getByText(/we couldn't finish preparing 100 products/i)).toBeVisible();
+  await expect(page.getByText(/zapna will keep preparing your catalog/i)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try preparation again" })).toBeVisible();
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeReload);
+
+  await page.getByRole("button", { name: "Try preparation again" }).click();
+  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeReload + 1);
+});
+
 test("Refresh retries a transient durable owner-session read after browser reload", async ({ page }) => {
   await installGolden40Boundary(page);
   await driveToAcceptedCatalogReview(page);
@@ -191,7 +213,7 @@ async function driveToCatalogPreparationReady(page: Page) {
 
 async function installGolden40Boundary(
   page: Page,
-  options: Readonly<{ durableEnrichmentProgress?: boolean }> = {},
+  options: Readonly<{ durableEnrichmentProgress?: boolean; durableEnrichmentFailure?: boolean }> = {},
 ): Promise<string[]> {
   const calls: string[] = [];
   let mappingConfirmed = false;
@@ -341,6 +363,22 @@ async function installGolden40Boundary(
       return fulfillJson(route, sourceSkuPreview(rows));
     }
     if (url.pathname.endsWith("/catalog-enrichment-proposals")) {
+      if (options.durableEnrichmentFailure && !enrichmentProposed) {
+        enrichmentAttempt += 1;
+        if (enrichmentAttempt === 1) {
+          enrichmentProgress = {
+            ...catalogPreparationProgress(300, 3),
+            failedProducts: 100,
+            failedBatches: 1,
+            remainingBatches: 59,
+          };
+          return fulfillJson(route, {
+            code: "catalog.enrichment_batch_failed",
+            title: "Catalog preparation needs another try.",
+            progress: enrichmentProgress,
+          }, 503);
+        }
+      }
       if (options.durableEnrichmentProgress && !enrichmentProposed) {
         enrichmentAttempt += 1;
         if (enrichmentAttempt <= 2) {

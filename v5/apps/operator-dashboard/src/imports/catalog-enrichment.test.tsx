@@ -114,6 +114,30 @@ describe("catalog enrichment review", () => {
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves specific non-preparation failures and does not offer a futile preparation retry", () => {
+    const onReview = vi.fn();
+    render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        problem: {
+          code: "auth.session_required",
+          title: "The operator session is unavailable.",
+          retryable: false,
+        },
+      }}
+      onReview={onReview}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The operator session is unavailable.");
+    expect(screen.queryByText(/completed work is saved/i)).not.toBeInTheDocument();
+    const action = screen.getByRole("button", { name: "Preparation unavailable" });
+    expect(action).toBeDisabled();
+    fireEvent.click(action);
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
   it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
     const onAcceptReady = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);

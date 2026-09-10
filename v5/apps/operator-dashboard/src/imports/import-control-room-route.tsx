@@ -193,6 +193,11 @@ function ConnectedImportControlRoom(props: {
       if (!resumed.data) return;
 
       const restored = resumed.data;
+      const restoredEnrichmentNeedsRetry = Boolean(
+        !restored.enrichmentProposal &&
+        restored.enrichmentProgress &&
+        restored.enrichmentProgress.failedBatches > 0
+      );
       setMappingReviewState({
         ...(restored.mappingProposal ? { proposal: restored.mappingProposal } : {}),
         ...(restored.mappingProfile ? { confirmed: restored.mappingProfile } : {}),
@@ -201,6 +206,14 @@ function ConnectedImportControlRoom(props: {
         ...(restored.enrichmentProposal ? { proposal: restored.enrichmentProposal } : {}),
         ...(restored.enrichmentReview ? { accepted: restored.enrichmentReview } : {}),
         ...(restored.enrichmentProgress ? { progress: restored.enrichmentProgress } : {}),
+        ...(restoredEnrichmentNeedsRetry && restored.enrichmentProgress ? {
+          problem: {
+            code: "catalog.enrichment_retry_required",
+            title: "Some catalog preparation work needs another try.",
+            retryable: true,
+            progress: restored.enrichmentProgress,
+          },
+        } : {}),
       });
       resetPublicationReview();
 

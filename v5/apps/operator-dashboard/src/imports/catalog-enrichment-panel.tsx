@@ -28,9 +28,21 @@ export function CatalogEnrichmentPanel({
 
   if (!proposal) {
     const failedProducts = progress?.failedProducts ?? 0;
-    const problemCopy = failedProducts > 0
+    const hasDurablePreparationFailure = Boolean(state.problem && progress && failedProducts > 0);
+    const problemCopy = hasDurablePreparationFailure
       ? `We couldn't finish preparing ${failedProducts.toLocaleString()} product${failedProducts === 1 ? "" : "s"}. Everything already completed is saved. Try again to continue from the saved progress.`
-      : "We couldn't continue preparing your catalog. Any completed work is saved. Try again to continue safely.";
+      : state.problem?.title;
+    const actionLabel = state.busy
+      ? "Preparing products…"
+      : state.problem
+        ? hasDurablePreparationFailure
+          ? "Try preparation again"
+          : state.problem.retryable
+            ? "Try again"
+            : "Preparation unavailable"
+        : progress
+          ? "Continue preparation"
+          : "Prepare catalog";
     return <section aria-labelledby="catalog-enrichment-title">
       <p className="section-label">Catalog preparation</p>
       <h2 id="catalog-enrichment-title">Preparing your catalog</h2>
@@ -40,10 +52,10 @@ export function CatalogEnrichmentPanel({
         {failedProducts > 0 ? <div><p><strong>{failedProducts.toLocaleString()}</strong> product{failedProducts === 1 ? "" : "s"} need another try. Everything already prepared is saved.</p></div> : null}
       </div> : null}
       {!state.problem && (state.busy || progress) ? <p className="muted-copy">You can leave or close this page. Zapna will keep preparing your catalog, and saved progress will be here when you return.</p> : null}
-      {state.problem ? <p className="error-note" role="alert">{problemCopy}</p> : null}
+      {state.problem && problemCopy ? <p className="error-note" role="alert">{problemCopy}</p> : null}
       <div className="action-row">
-        <button type="button" className="action-button" disabled={!enabled || state.busy} onClick={onReview}>
-          {state.busy ? "Preparing products…" : state.problem ? "Try preparation again" : progress ? "Continue preparation" : "Prepare catalog"}
+        <button type="button" className="action-button" disabled={!enabled || state.busy || Boolean(state.problem && !state.problem.retryable)} onClick={onReview}>
+          {actionLabel}
         </button>
       </div>
     </section>;

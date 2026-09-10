@@ -312,7 +312,10 @@ export function registerCatalogEnrichmentRoutes(
   catalogState: CatalogState,
   gtinReferenceLookup?: Pick<GtinReferenceLookup, "lookupByGtin">,
 ): CatalogEnrichmentReviewLookup {
-  const serverOwnedPreparations = new Map<string, Promise<void>>();
+  const serverOwnedPreparations = new Map<string, Readonly<{
+    task: Promise<void>;
+    abortController: AbortController;
+  }>>();
   let stoppingServerOwnedPreparations = false;
   const readProposal = async (proposalId: string): Promise<ProposalRecord | null> => {
     const persisted = await catalogState.readEnrichmentProposal(proposalId);
@@ -342,7 +345,7 @@ export function registerCatalogEnrichmentRoutes(
       ...proposalResponse(record),
       progress: batches.length > 0
         ? enrichmentProgress(record.products.length, enrichmentBatches(record.products).length, batches)
-        : completedLegacyProgress(record.products),
+        : completedProposalProgress(record),
     };
   };
   const continuePreparationOnServer = (
@@ -361,12 +364,14 @@ export function registerCatalogEnrichmentRoutes(
       coordinates.parseRunVersion,
     ]);
     if (serverOwnedPreparations.has(key)) return;
+    const abortController = new AbortController();
 
     const task = (async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (stoppingServerOwnedPreparations) return;
       for (;;) {
         if (stoppingServerOwnedPreparations) return;
+        throwIfAborted(abortController.signal);
         const persisted = await catalogState.readEnrichmentBatches(
           storeId,
           outletId,
@@ -385,9 +390,10 @@ export function registerCatalogEnrichmentRoutes(
           products,
           plannedBatches,
           retryFailed: false,
+          signal: abortController.signal,
         });
         if (!wave.acquired) {
-          await new Promise((resolve) => setTimeout(resolve, ENRICHMENT_LOCK_RETRY_AFTER_MS));
+          await waitForAbortableDelay(ENRICHMENT_LOCK_RETRY_AFTER_MS, abortController.signal);
         }
       }
     })()
@@ -395,12 +401,13 @@ export function registerCatalogEnrichmentRoutes(
       .finally(() => {
         serverOwnedPreparations.delete(key);
       });
-    serverOwnedPreparations.set(key, task);
+    serverOwnedPreparations.set(key, { task, abortController });
   };
 
   app.addHook("preClose", async () => {
     stoppingServerOwnedPreparations = true;
-    await Promise.allSettled(serverOwnedPreparations.values());
+    for (const preparation of serverOwnedPreparations.values()) preparation.abortController.abort();
+    await Promise.allSettled([...serverOwnedPreparations.values()].map((preparation) => preparation.task));
   });
 
   app.post<{ Params: Params; Body: ProposalRequest }>(
@@ -539,13 +546,16 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
       const products = enrichment.products;
+      const providerProducts = products.filter(providerProductEvidenceFits);
+      const oversizedProducts = products.filter((product) => !providerProductEvidenceFits(product));
+      const oversizedProductRefs = new Set(oversizedProducts.map((product) => product.productRef));
 
       let provider: ProviderResult;
       let fallbackIndividual: readonly ProviderIndividualCategory[] = [];
-      if (products.length === 0) {
+      if (providerProducts.length === 0) {
         provider = { names: [], sourceCategories: [], individualCategories: [], families: [] };
       } else {
-        const plannedBatches = enrichmentBatches(products);
+        const plannedBatches = enrichmentBatches(providerProducts);
         let preparation: EnrichmentPreparationWave;
         try {
           preparation = await runEnrichmentPreparationWave({
@@ -612,13 +622,34 @@ export function registerCatalogEnrichmentRoutes(
       }
 
       const nameByRef = new Map(provider.names.map((proposal) => [proposal.productRef, proposal]));
-      const sourceCategoryByValue = reconcileSourceCategoryResults(provider.sourceCategories);
+      const sourceCategoryByValue = new Map(reconcileSourceCategoryResults(provider.sourceCategories));
+      for (const product of oversizedProducts) {
+        if (product.sourceCategory && !sourceCategoryByValue.has(product.sourceCategory)) {
+          sourceCategoryByValue.set(product.sourceCategory, {
+            sourceCategory: product.sourceCategory,
+            categoryId: null,
+            confidence: 0,
+          });
+        }
+      }
       const initialIndividualByRef = new Map(
         provider.individualCategories.map((proposal) => [proposal.productRef, proposal]),
       );
 
       const names: NameProposal[] = products.map((product) => {
-        const proposal = nameByRef.get(product.productRef)!;
+        const proposal = nameByRef.get(product.productRef);
+        if (!proposal && oversizedProductRefs.has(product.productRef)) {
+          return {
+            sourceProductIdentity: product.sourceProductIdentity,
+            sourceName: product.sourceName,
+            displayName: product.sourceName,
+            confidence: 0,
+            status: "attention" as const,
+            canAcceptProposal: false,
+            reason: "This source product contains too much presentation text for automated preparation and needs individual review.",
+          };
+        }
+        if (!proposal) throw new Error("catalog enrichment provider omitted a product name proposal");
         const supported = nameSupportedByProductEvidence(product, proposal.displayName);
         const ready = proposal.confidence >= READY_CONFIDENCE && supported;
         return {
@@ -681,7 +712,9 @@ export function registerCatalogEnrichmentRoutes(
             categoryId: null,
             confidence: 0,
             status: "attention" as const,
-            reason: "The source category was inconsistent across preparation batches and needs review.",
+            reason: oversizedProductRefs.has(product.productRef)
+              ? "This source product contains too much presentation text for automated category preparation and needs individual review."
+              : "The source category was inconsistent across preparation batches and needs review.",
           };
         }
         const validTaxonomy = proposal.categoryId !== null && hasPhase1TaxonomyCategory(proposal.categoryId);
@@ -745,9 +778,33 @@ export function registerCatalogEnrichmentRoutes(
             : {}),
         };
       });
+      const oversizedFamilies: FamilyProposal[] = oversizedProducts.map((product, index) => {
+        const pack = understoodPack(product.sourceName) ??
+          (product.referenceCandidate?.quantity
+            ? understoodPack(product.referenceCandidate.quantity)
+            : undefined);
+        return {
+          familyRef: `family-oversized-${index + 1}`,
+          displayName: product.sourceName,
+          confidence: 0,
+          status: "attention",
+          canAcceptProposal: true,
+          members: [{
+            sourceProductIdentity: product.sourceProductIdentity,
+            sourceName: product.sourceName,
+            variantLabel: pack?.label ?? product.sourceName,
+            ...(pack === undefined ? {} : { packBaseQuantity: pack.baseQuantity }),
+            canSeparate: true,
+          }],
+          reason: "This source product contains too much presentation text for automated Product-family preparation and remains isolated for review.",
+        };
+      });
       const families = mergeLockedAndProposedFamilies(
         enrichment.lockedFamilies,
-        reconcileProposedFamiliesAcrossBatches(proposedFamilies),
+        [
+          ...reconcileProposedFamiliesAcrossBatches(proposedFamilies),
+          ...oversizedFamilies,
+        ],
       );
 
       const proposalId = randomUUID();
@@ -1311,7 +1368,7 @@ export async function readCatalogEnrichmentSessionState(
         progress = enrichmentProgress(first.totalProducts, first.totalBatches, batches);
       }
     } else if (proposal) {
-      progress = completedLegacyProgress(proposal.products);
+      progress = completedProposalProgress(proposal);
     }
   }
 
@@ -2051,7 +2108,8 @@ function enrichmentBatches(products: readonly ProductEvidence[]): readonly (read
   let current: ProductEvidence[] = [];
   let currentBytes = 0;
   for (const product of products) {
-    const inputBytes = Buffer.byteLength(JSON.stringify(providerProductInput(product)), "utf8") + 1;
+    const inputBytes = providerProductInputBytes(product);
+    if (inputBytes > ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES) continue;
     if (
       current.length > 0 &&
       (current.length >= ENRICHMENT_BATCH_SIZE || currentBytes + inputBytes > ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES)
@@ -2065,6 +2123,14 @@ function enrichmentBatches(products: readonly ProductEvidence[]): readonly (read
   }
   if (current.length > 0) batches.push(current);
   return batches;
+}
+
+function providerProductInputBytes(product: ProductEvidence): number {
+  return Buffer.byteLength(JSON.stringify(providerProductInput(product)), "utf8") + 1;
+}
+
+function providerProductEvidenceFits(product: ProductEvidence): boolean {
+  return providerProductInputBytes(product) <= ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES;
 }
 
 function expectedBatchProducts(products: readonly ProductEvidence[]) {
@@ -2131,7 +2197,9 @@ async function runEnrichmentPreparationWave(input: Readonly<{
   products: readonly ProductEvidence[];
   plannedBatches: readonly (readonly ProductEvidence[])[];
   retryFailed: boolean;
+  signal?: AbortSignal;
 }>): Promise<EnrichmentPreparationWave> {
+  throwIfAborted(input.signal);
   const locked = await input.catalogState.tryWithEnrichmentPreparationLock(
     input.storeId,
     input.outletId,
@@ -2139,6 +2207,7 @@ async function runEnrichmentPreparationWave(input: Readonly<{
     input.coordinates.parseRunId,
     input.coordinates.parseRunVersion,
     async () => {
+      throwIfAborted(input.signal);
       let persistedBatches = await input.catalogState.readEnrichmentBatches(
         input.storeId,
         input.outletId,
@@ -2161,6 +2230,7 @@ async function runEnrichmentPreparationWave(input: Readonly<{
         totalProducts: input.products.length,
         totalBatches: input.plannedBatches.length,
         products: input.plannedBatches[batchIndex]!,
+        signal: input.signal,
       })));
       persistedBatches = await input.catalogState.readEnrichmentBatches(
         input.storeId,
@@ -2185,12 +2255,12 @@ async function runEnrichmentPreparationWave(input: Readonly<{
   return { acquired: false, persistedBatches };
 }
 
-function completedLegacyProgress(products: readonly ProductEvidence[]): EnrichmentProgress {
-  const totalProducts = products.length;
-  const totalBatches = enrichmentBatches(products).length;
+function completedProposalProgress(record: Pick<ProposalRecord, "products">): EnrichmentProgress {
+  const totalProducts = record.products.length;
+  const totalBatches = enrichmentBatches(record.products).length;
   return {
     totalProducts,
-    completedProducts: totalProducts,
+    completedProducts: record.products.filter(providerProductEvidenceFits).length,
     failedProducts: 0,
     totalBatches,
     completedBatches: totalBatches,
@@ -2216,6 +2286,7 @@ async function runEnrichmentBatch(input: Readonly<{
   totalProducts: number;
   totalBatches: number;
   products: readonly ProductEvidence[];
+  signal?: AbortSignal;
 }>): Promise<Readonly<{ ok: true }> | Readonly<{
   ok: false;
   problem: Readonly<{ statusCode: 502 | 503; code: string; title: string }>;
@@ -2234,13 +2305,15 @@ async function runEnrichmentBatch(input: Readonly<{
     attemptCount: 1,
   } as const;
   try {
-    const provider = await reviewWithGemini(input.products);
+    throwIfAborted(input.signal);
+    const provider = await reviewWithGemini(input.products, input.signal);
     const insufficient = insufficientSourceCategoryValues(provider.sourceCategories);
     const fallbackProducts = input.products.filter((product) =>
       product.sourceCategory !== null && insufficient.has(product.sourceCategory));
     const fallbackIndividual = fallbackProducts.length > 0
-      ? await reviewInsufficientCategoriesWithGemini(fallbackProducts)
+      ? await reviewInsufficientCategoriesWithGemini(fallbackProducts, input.signal)
       : [];
+    throwIfAborted(input.signal);
     const payload: EnrichmentBatchPayload = { provider, fallbackIndividual };
     await input.catalogState.saveEnrichmentBatch({
       ...baseRecord,
@@ -2250,6 +2323,7 @@ async function runEnrichmentBatch(input: Readonly<{
     });
     return { ok: true };
   } catch (error) {
+    if (isAbortError(error)) throw error;
     const problem = providerProblem(error);
     try {
       await input.catalogState.saveEnrichmentBatch({
@@ -2326,19 +2400,33 @@ function reconcileSourceCategoryResults(
 
 function reconcileProposedFamiliesAcrossBatches(families: readonly FamilyProposal[]): readonly FamilyProposal[] {
   const reconciled: FamilyProposal[] = [];
+  const evidence: Array<FamilyReconciliationEvidence | null> = [];
+  const candidatesByIdentityKey = new Map<string, Set<number>>();
   for (const family of families) {
-    const matchingIndexes = reconciled.flatMap((candidate, index) => {
-      const sourceNames = [...candidate.members, ...family.members].map((member) => member.sourceName);
-      const compatible = candidate.canAcceptProposal && family.canAcceptProposal &&
-        familySourceNamesHaveCompatiblePacks(sourceNames) && familyIdentitiesAreObvious(sourceNames);
-      return compatible ? [index] : [];
+    const familyEvidence = proposedFamilyReconciliationEvidence(family);
+    if (!familyEvidence) {
+      reconciled.push(family);
+      evidence.push(null);
+      continue;
+    }
+    const candidateIndexes = new Set<number>();
+    for (const key of familyEvidence.identityLookupKeys) {
+      for (const index of candidatesByIdentityKey.get(key) ?? []) candidateIndexes.add(index);
+    }
+    const matchingIndexes = [...candidateIndexes].filter((index) => {
+      const candidateEvidence = evidence[index];
+      return candidateEvidence !== null && familyReconciliationEvidenceCompatible(candidateEvidence, familyEvidence);
     });
     if (matchingIndexes.length !== 1) {
+      const index = reconciled.length;
       reconciled.push(family);
+      evidence.push(familyEvidence);
+      indexFamilyReconciliationCandidate(candidatesByIdentityKey, familyEvidence, index);
       continue;
     }
     const index = matchingIndexes[0]!;
     const current = reconciled[index]!;
+    const currentEvidence = evidence[index]!;
     const confidence = Math.min(current.confidence, family.confidence);
     reconciled[index] = {
       ...current,
@@ -2349,11 +2437,89 @@ function reconcileProposedFamiliesAcrossBatches(families: readonly FamilyProposa
         ? { reason: undefined }
         : { reason: "This proposed Product family is not confident enough for bulk acceptance." }),
     };
+    evidence[index] = {
+      ...currentEvidence,
+      packConfigurationKeys: new Set([
+        ...currentEvidence.packConfigurationKeys,
+        ...familyEvidence.packConfigurationKeys,
+      ]),
+    };
   }
   return reconciled;
 }
 
-async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<ProviderResult> {
+type FamilyReconciliationEvidence = Readonly<{
+  anchorIdentityTokens: readonly string[];
+  memberIdentityTokens: readonly (readonly string[])[];
+  identityLookupKeys: readonly string[];
+  packDimension: UnderstoodPack["dimension"];
+  packConfigurationKeys: ReadonlySet<string>;
+}>;
+
+function proposedFamilyReconciliationEvidence(family: FamilyProposal): FamilyReconciliationEvidence | null {
+  if (!family.canAcceptProposal || family.members.length === 0) return null;
+  const packs = family.members.map((member) => understoodPack(member.sourceName));
+  if (packs.some((pack) => pack === undefined)) return null;
+  const understood = packs as UnderstoodPack[];
+  const packDimension = understood[0]!.dimension;
+  if (understood.some((pack) => pack.dimension !== packDimension)) return null;
+  const packConfigurationKeys = new Set(understood.map((pack) => pack.configurationKey));
+  if (packConfigurationKeys.size !== understood.length) return null;
+
+  const identities = family.members.map((member) => familyConsumerIdentityTokens(member.sourceName));
+  const anchorIdentityTokens = identities[0]!;
+  if (identities.slice(1).some((identity) => !familyIdentityTokensEquivalent(anchorIdentityTokens, identity))) return null;
+  return {
+    anchorIdentityTokens,
+    memberIdentityTokens: identities,
+    identityLookupKeys: familyIdentityLookupKeys(anchorIdentityTokens),
+    packDimension,
+    packConfigurationKeys,
+  };
+}
+
+function familyReconciliationEvidenceCompatible(
+  candidate: FamilyReconciliationEvidence,
+  incoming: FamilyReconciliationEvidence,
+): boolean {
+  if (candidate.packDimension !== incoming.packDimension) return false;
+  for (const key of incoming.packConfigurationKeys) {
+    if (candidate.packConfigurationKeys.has(key)) return false;
+  }
+  return incoming.memberIdentityTokens.every((identity) =>
+    familyIdentityTokensEquivalent(candidate.anchorIdentityTokens, identity));
+}
+
+function indexFamilyReconciliationCandidate(
+  candidatesByIdentityKey: Map<string, Set<number>>,
+  candidate: FamilyReconciliationEvidence,
+  index: number,
+): void {
+  for (const key of candidate.identityLookupKeys) {
+    const indexes = candidatesByIdentityKey.get(key) ?? new Set<number>();
+    indexes.add(index);
+    candidatesByIdentityKey.set(key, indexes);
+  }
+}
+
+function familyIdentityLookupKeys(tokens: readonly string[]): readonly string[] {
+  const keys = new Set<string>([tokens.join("\u0000")]);
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
+    const token = tokens[tokenIndex]!;
+    if (!/^\p{L}+$/u.test(token) || token.length < 6) continue;
+    for (let characterIndex = 0; characterIndex < token.length; characterIndex += 1) {
+      const shortened = token.slice(0, characterIndex) + token.slice(characterIndex + 1);
+      keys.add([
+        ...tokens.slice(0, tokenIndex),
+        shortened,
+        ...tokens.slice(tokenIndex + 1),
+      ].join("\u0000"));
+    }
+  }
+  return [...keys];
+}
+
+async function reviewWithGemini(products: readonly ProductEvidence[], signal?: AbortSignal): Promise<ProviderResult> {
   const sourceCategories = [...new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []))].sort();
   const providerInput = {
     products: products.map(providerProductInput),
@@ -2364,6 +2530,7 @@ async function reviewWithGemini(products: readonly ProductEvidence[]): Promise<P
     "You are reviewing supermarket presentation metadata only. Propose customer display names supported by the supplied source name. A product may also include a referenceCandidate from Open Food Facts; the server has already semantically validated that candidate against trusted store evidence, so it may assist display name, brand/pack understanding, and category classification, but it is supporting evidence rather than canonical authority. Never add unsupported claims, ingredients, certifications, health or regulatory attributes, or marketing descriptors. Map each unique source category to an existing supplied taxonomy category first. Only classify individual products here when they have no source category. Never create taxonomy nodes. Also organize every supplied product into exactly one customer Product family: only different pack size/count/quantity of substantially the same consumer product may share a family; flavor, formulation, or materially different products must remain separate. For each family return a customer family displayName and one pack/count variantLabel per member. Use lower confidence for ambiguous grouping. Return JSON with names [{productRef,displayName,confidence}], sourceCategories [{sourceCategory,categoryId,confidence}], individualCategories [{productRef,categoryId,confidence}] for every product without a source category, and families [{displayName,confidence,members:[{productRef,variantLabel}]}] covering every supplied product exactly once.",
     providerInput,
     enrichmentProviderResponseSchema(products, sourceCategories),
+    signal,
   );
   return parseProviderResult(parsed, products, sourceCategories);
 }
@@ -2388,6 +2555,7 @@ function providerProductInput(product: ProductEvidence) {
 
 async function reviewInsufficientCategoriesWithGemini(
   products: readonly ProductEvidence[],
+  signal?: AbortSignal,
 ): Promise<readonly ProviderIndividualCategory[]> {
   const parsed = await geminiJson(
     "The source-category mapping for these supermarket products was unavailable or insufficient. Classify each supplied product individually using only the existing supplied taxonomy. Do not create taxonomy nodes. Use null when the product itself is uncertain. Return JSON with individualCategories [{productRef,categoryId,confidence}] for every supplied product.",
@@ -2400,6 +2568,7 @@ async function reviewInsufficientCategoriesWithGemini(
       allowedTaxonomy: taxonomyProviderInput(),
     },
     individualCategoryProviderResponseSchema(products),
+    signal,
   );
   return parseIndividualCategoryResult(parsed, products);
 }
@@ -2408,6 +2577,7 @@ async function geminiJson(
   systemInstruction: string,
   providerInput: Readonly<Record<string, unknown>>,
   responseSchema: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
@@ -2427,6 +2597,7 @@ async function geminiJson(
         contents: [{ role: "user", parts: [{ text: JSON.stringify(providerInput) }] }],
         generationConfig: { responseMimeType: "application/json", responseSchema },
       }),
+      signal,
     },
   );
   if (!response.ok) {
@@ -3136,6 +3307,45 @@ class ProviderError extends Error {
   ) {
     super(message);
   }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  throw error;
+}
+
+function isAbortError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
+
+function waitForAbortableDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (signal.aborted) {
+    try {
+      throwIfAborted(signal);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", onAbort);
+      try {
+        throwIfAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 async function loadStagedRows(
