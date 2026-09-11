@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type {
@@ -281,7 +281,8 @@ const ENRICHMENT_BATCH_SIZE = 100;
 const ENRICHMENT_BATCH_MAX_PRODUCT_INPUT_BYTES = 16 * 1024;
 const ENRICHMENT_BATCH_CONCURRENCY = 3;
 const ENRICHMENT_LOCK_RETRY_AFTER_MS = 100;
-const MAX_FAMILY_IDENTITY_TYPO_KEY_LENGTH = 512;
+const MAX_FAMILY_IDENTITY_TYPO_VARIANTS = 32;
+const MAX_FAMILY_IDENTITY_TYPO_KEY_BYTES = 256;
 
 type EnrichmentBatchPayload = Readonly<{
   provider: ProviderResult;
@@ -336,18 +337,9 @@ export function registerCatalogEnrichmentRoutes(
     await catalogState.saveEnrichmentProposal(toCatalogEnrichmentProposalRecord(record));
   };
   const proposalWithProgress = async (record: ProposalRecord) => {
-    const batches = await catalogState.readEnrichmentBatches(
-      record.storeId,
-      record.outletId,
-      record.mappingProfileId,
-      record.parseRunId,
-      record.parseRunVersion,
-    );
     return {
       ...proposalResponse(record),
-      progress: batches.length > 0
-        ? enrichmentProgress(record.products.length, enrichmentBatches(record.products).length, batches, "ready_for_review")
-        : completedProposalProgress(record),
+      progress: completedProposalProgress(record),
     };
   };
   const continuePreparationOnServer = (
@@ -509,6 +501,22 @@ export function registerCatalogEnrichmentRoutes(
         });
       }
 
+      let persistedPreparationBatches: readonly CatalogEnrichmentBatchRecord[];
+      try {
+        persistedPreparationBatches = await catalogState.readEnrichmentBatches(
+          request.params.storeId,
+          request.params.outletId,
+          coordinates.mappingProfileId,
+          coordinates.parseRunId,
+          coordinates.parseRunVersion,
+        );
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "Saved catalog preparation progress could not be read safely.",
+        });
+      }
+
       let enrichment: EnrichmentProducts;
       try {
         enrichment = await classifyEnrichmentProducts(
@@ -547,8 +555,13 @@ export function registerCatalogEnrichmentRoutes(
           title: "Catalog persistence is unavailable. The catalog review was not changed.",
         });
       }
+      const preparationProducts = restorePersistedPreparationProducts(
+        loaded.products,
+        enrichment.products,
+        persistedPreparationBatches,
+      );
       const products = enrichment.products;
-      const providerProducts = products.filter(providerProductEvidenceFits);
+      const providerProducts = preparationProducts.filter(providerProductEvidenceFits);
       const oversizedProducts = products.filter((product) => !providerProductEvidenceFits(product));
       const oversizedProductRefs = new Set(oversizedProducts.map((product) => product.productRef));
 
@@ -557,7 +570,7 @@ export function registerCatalogEnrichmentRoutes(
       if (providerProducts.length === 0) {
         provider = { names: [], sourceCategories: [], individualCategories: [], families: [] };
       } else {
-        const plannedBatches = enrichmentBatches(providerProducts);
+        const plannedBatches = enrichmentBatchesForResume(providerProducts, persistedPreparationBatches);
         let preparation: EnrichmentPreparationWave;
         try {
           preparation = await runEnrichmentPreparationWave({
@@ -565,7 +578,7 @@ export function registerCatalogEnrichmentRoutes(
             storeId: request.params.storeId,
             outletId: request.params.outletId,
             coordinates,
-            products,
+            products: preparationProducts,
             plannedBatches,
             retryFailed: true,
           });
@@ -573,7 +586,7 @@ export function registerCatalogEnrichmentRoutes(
             return reply.code(202).send({
               state: "processing",
               ...coordinates,
-              progress: enrichmentProgress(products.length, plannedBatches.length, preparation.persistedBatches),
+              progress: enrichmentProgress(preparationProducts.length, plannedBatches.length, preparation.persistedBatches),
               retryAfterMs: ENRICHMENT_LOCK_RETRY_AFTER_MS,
             });
           }
@@ -584,13 +597,13 @@ export function registerCatalogEnrichmentRoutes(
           });
         }
         const persistedBatches = preparation.persistedBatches;
-        const progress = enrichmentProgress(products.length, plannedBatches.length, persistedBatches);
+        const progress = enrichmentProgress(preparationProducts.length, plannedBatches.length, persistedBatches);
         if (preparationBatchIndexes(plannedBatches, persistedBatches, false).length > 0) {
           continuePreparationOnServer(
             request.params.storeId,
             request.params.outletId,
             coordinates,
-            products,
+            preparationProducts,
             plannedBatches,
           );
         }
@@ -613,8 +626,14 @@ export function registerCatalogEnrichmentRoutes(
         try {
           const payloads = persistedBatches.map((record, batchIndex) =>
             parseEnrichmentBatchPayload(record, plannedBatches[batchIndex]!));
-          provider = aggregateProviderResults(payloads.map((payload) => payload.provider));
-          fallbackIndividual = payloads.flatMap((payload) => payload.fallbackIndividual);
+          provider = providerResultForProducts(
+            aggregateProviderResults(payloads.map((payload) => payload.provider)),
+            products,
+          );
+          const currentProductRefs = new Set(products.map((product) => product.productRef));
+          fallbackIndividual = payloads
+            .flatMap((payload) => payload.fallbackIndividual)
+            .filter((proposal) => currentProductRefs.has(proposal.productRef));
         } catch {
           return reply.code(503).send({
             code: "catalog.persistence_unavailable",
@@ -1352,30 +1371,31 @@ export async function readCatalogEnrichmentSessionState(
   let progress: EnrichmentProgress | null = null;
   let progressStateBroken = false;
   if (session.mappingProfileId) {
-    const batches = await catalogState.readEnrichmentBatches(
-      session.storeId,
-      session.outletId,
-      session.mappingProfileId,
-      session.parseRunId,
-      session.parseRunVersion,
-    );
-    if (batches.length > 0) {
-      const first = batches[0]!;
-      if (batches.some((batch) =>
-        batch.totalProducts !== first.totalProducts ||
-        batch.totalBatches !== first.totalBatches ||
-        batch.batchIndex >= first.totalBatches)) {
-        progressStateBroken = true;
-      } else {
-        progress = enrichmentProgress(
-          first.totalProducts,
-          first.totalBatches,
-          batches,
-          proposal ? "ready_for_review" : undefined,
-        );
-      }
-    } else if (proposal) {
+    if (proposal) {
       progress = completedProposalProgress(proposal);
+    } else {
+      const batches = await catalogState.readEnrichmentBatches(
+        session.storeId,
+        session.outletId,
+        session.mappingProfileId,
+        session.parseRunId,
+        session.parseRunVersion,
+      );
+      if (batches.length > 0) {
+        const first = batches[0]!;
+        if (batches.some((batch) =>
+          batch.totalProducts !== first.totalProducts ||
+          batch.totalBatches !== first.totalBatches ||
+          batch.batchIndex >= first.totalBatches)) {
+          progressStateBroken = true;
+        } else {
+          progress = enrichmentProgress(
+            first.totalProducts,
+            first.totalBatches,
+            batches,
+          );
+        }
+      }
     }
   }
 
@@ -2147,6 +2167,52 @@ function expectedBatchProducts(products: readonly ProductEvidence[]) {
   }));
 }
 
+function restorePersistedPreparationProducts(
+  loadedProducts: readonly ProductEvidence[],
+  currentProviderProducts: readonly ProductEvidence[],
+  persistedBatches: readonly CatalogEnrichmentBatchRecord[],
+): readonly ProductEvidence[] {
+  if (persistedBatches.length === 0) {
+    return currentProviderProducts;
+  }
+  const expectedIdentityByRef = new Map(
+    persistedBatches.flatMap((batch) =>
+      batch.expectedProducts.map((product) => [product.productRef, product.sourceProductIdentity] as const)),
+  );
+  const currentByRef = new Map(currentProviderProducts.map((product) => [product.productRef, product] as const));
+  const products = loadedProducts.flatMap((loadedProduct) => {
+    const current = currentByRef.get(loadedProduct.productRef);
+    if (current) return [current];
+    if (expectedIdentityByRef.get(loadedProduct.productRef) !== loadedProduct.sourceProductIdentity) return [];
+    return [loadedProduct];
+  });
+  return products;
+}
+
+function enrichmentBatchesForResume(
+  products: readonly ProductEvidence[],
+  persistedBatches: readonly CatalogEnrichmentBatchRecord[],
+): readonly (readonly ProductEvidence[])[] {
+  if (persistedBatches.length === 0) return enrichmentBatches(products);
+  const productByRef = new Map(products.map((product) => [product.productRef, product] as const));
+  const usedRefs = new Set<string>();
+  const durablePrefix = persistedBatches.map((record, expectedBatchIndex) => {
+    if (record.batchIndex !== expectedBatchIndex) throw new Error("saved enrichment batches are not a contiguous durable prefix");
+    return record.expectedProducts.map((expected) => {
+      const product = productByRef.get(expected.productRef);
+      if (!product || product.sourceProductIdentity !== expected.sourceProductIdentity || usedRefs.has(product.productRef)) {
+        throw new Error("saved enrichment batch does not match current staged products");
+      }
+      usedRefs.add(product.productRef);
+      return product;
+    });
+  });
+  return [
+    ...durablePrefix,
+    ...enrichmentBatches(products.filter((product) => !usedRefs.has(product.productRef))),
+  ];
+}
+
 function assertBatchPlanMatches(
   planned: readonly (readonly ProductEvidence[])[],
   persisted: readonly CatalogEnrichmentBatchRecord[],
@@ -2387,6 +2453,23 @@ function aggregateProviderResults(results: readonly ProviderResult[]): ProviderR
   };
 }
 
+function providerResultForProducts(
+  provider: ProviderResult,
+  products: readonly ProductEvidence[],
+): ProviderResult {
+  const productRefs = new Set(products.map((product) => product.productRef));
+  const sourceCategories = new Set(products.flatMap((product) => product.sourceCategory ? [product.sourceCategory] : []));
+  return {
+    names: provider.names.filter((proposal) => productRefs.has(proposal.productRef)),
+    sourceCategories: provider.sourceCategories.filter((proposal) => sourceCategories.has(proposal.sourceCategory)),
+    individualCategories: provider.individualCategories.filter((proposal) => productRefs.has(proposal.productRef)),
+    families: provider.families.flatMap((family) => {
+      const members = family.members.filter((member) => productRefs.has(member.productRef));
+      return members.length > 0 ? [{ ...family, members }] : [];
+    }),
+  };
+}
+
 function reconcileSourceCategoryResults(
   proposals: readonly ProviderSourceCategory[],
 ): ReadonlyMap<string, ProviderSourceCategory> {
@@ -2430,7 +2513,9 @@ function reconcileProposedFamiliesAcrossBatches(families: readonly FamilyProposa
     });
     if (matchingIndexes.length !== 1) {
       const index = reconciled.length;
-      reconciled.push(family);
+      reconciled.push(familyEvidence.typoLookupSuppressed && matchingIndexes.length === 0
+        ? familyWithCrossBatchIdentityAttention(family)
+        : family);
       evidence.push(familyEvidence);
       indexFamilyReconciliationCandidate(candidatesByIdentityKey, familyEvidence, index);
       continue;
@@ -2463,6 +2548,7 @@ type FamilyReconciliationEvidence = Readonly<{
   anchorIdentityTokens: readonly string[];
   memberIdentityTokens: readonly (readonly string[])[];
   identityLookupKeys: readonly string[];
+  typoLookupSuppressed: boolean;
   packDimension: UnderstoodPack["dimension"];
   packConfigurationKeys: ReadonlySet<string>;
 }>;
@@ -2480,12 +2566,23 @@ function proposedFamilyReconciliationEvidence(family: FamilyProposal): FamilyRec
   const identities = family.members.map((member) => familyConsumerIdentityTokens(member.sourceName));
   const anchorIdentityTokens = identities[0]!;
   if (identities.slice(1).some((identity) => !familyIdentityTokensEquivalent(anchorIdentityTokens, identity))) return null;
+  const identityLookup = familyIdentityLookupKeys(anchorIdentityTokens);
   return {
     anchorIdentityTokens,
     memberIdentityTokens: identities,
-    identityLookupKeys: familyIdentityLookupKeys(anchorIdentityTokens),
+    identityLookupKeys: identityLookup.keys,
+    typoLookupSuppressed: identityLookup.typoLookupSuppressed,
     packDimension,
     packConfigurationKeys,
+  };
+}
+
+function familyWithCrossBatchIdentityAttention(family: FamilyProposal): FamilyProposal {
+  if (family.status === "attention") return family;
+  return {
+    ...family,
+    status: "attention",
+    reason: "This Product family name is too long or complex for safe automatic matching across the import. Review it before acceptance.",
   };
 }
 
@@ -2513,24 +2610,38 @@ function indexFamilyReconciliationCandidate(
   }
 }
 
-function familyIdentityLookupKeys(tokens: readonly string[]): readonly string[] {
+function familyIdentityLookupKeys(tokens: readonly string[]): Readonly<{
+  keys: readonly string[];
+  typoLookupSuppressed: boolean;
+}> {
   const exactKey = tokens.join("\u0000");
-  const keys = new Set<string>([exactKey]);
-  if (exactKey.length > MAX_FAMILY_IDENTITY_TYPO_KEY_LENGTH) return [...keys];
+  const keys = new Set<string>([compactFamilyIdentityLookupKey(exactKey)]);
+  const hasPotentialTypoToken = tokens.some((token) => /^\p{L}+$/u.test(token) && token.length >= 5);
+  const typoVariantCount = tokens.reduce((count, token) =>
+    count + (/^\p{L}+$/u.test(token) && token.length >= 6 ? token.length : 0), 0);
+  const typoLookupSuppressed = hasPotentialTypoToken && (
+    Buffer.byteLength(exactKey, "utf8") > MAX_FAMILY_IDENTITY_TYPO_KEY_BYTES ||
+    typoVariantCount > MAX_FAMILY_IDENTITY_TYPO_VARIANTS
+  );
+  if (typoLookupSuppressed) return { keys: [...keys], typoLookupSuppressed: true };
 
   for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
     const token = tokens[tokenIndex]!;
     if (!/^\p{L}+$/u.test(token) || token.length < 6) continue;
     for (let characterIndex = 0; characterIndex < token.length; characterIndex += 1) {
       const shortened = token.slice(0, characterIndex) + token.slice(characterIndex + 1);
-      keys.add([
+      keys.add(compactFamilyIdentityLookupKey([
         ...tokens.slice(0, tokenIndex),
         shortened,
         ...tokens.slice(tokenIndex + 1),
-      ].join("\u0000"));
+      ].join("\u0000")));
     }
   }
-  return [...keys];
+  return { keys: [...keys], typoLookupSuppressed: false };
+}
+
+function compactFamilyIdentityLookupKey(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("base64url");
 }
 
 async function reviewWithGemini(products: readonly ProductEvidence[], signal?: AbortSignal): Promise<ProviderResult> {
@@ -2886,10 +2997,10 @@ type UnderstoodPack = Readonly<{
 }>;
 
 function understoodPack(value: string): UnderstoodPack | undefined {
-  const multiplied = value.match(/(?:^|\s)(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  const multiplied = value.match(/(?:^|\s)(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(ml|l|gms?|g|kg)(?=\s|$|[^a-z])/i);
   if (multiplied) {
     const count = Number(multiplied[1]);
-    const unit = multiplied[3]!.toLowerCase();
+    const unit = normalizedPackInputUnit(multiplied[3]!);
     const quantity = packQuantity(Number(multiplied[2]), unit);
     if (Number.isSafeInteger(count) && count > 0 && quantity !== undefined) {
       return {
@@ -2900,9 +3011,9 @@ function understoodPack(value: string): UnderstoodPack | undefined {
       };
     }
   }
-  const ordinary = value.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?=\s|$|[^a-z])/i);
+  const ordinary = value.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|l|gms?|g|kg)(?=\s|$|[^a-z])/i);
   if (ordinary) {
-    const unit = ordinary[2]!.toLowerCase();
+    const unit = normalizedPackInputUnit(ordinary[2]!);
     const quantity = packQuantity(Number(ordinary[1]), unit);
     if (quantity !== undefined) {
       return {
@@ -2919,6 +3030,11 @@ function understoodPack(value: string): UnderstoodPack | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0
     ? { dimension: "count", baseQuantity: parsed, configurationKey: `count:${parsed}`, label: `${parsed} pc` }
     : undefined;
+}
+
+function normalizedPackInputUnit(unit: string): string {
+  const normalized = unit.toLowerCase();
+  return normalized === "gm" || normalized === "gms" ? "g" : normalized;
 }
 
 function packQuantity(quantity: number, unit: string): number | undefined {
