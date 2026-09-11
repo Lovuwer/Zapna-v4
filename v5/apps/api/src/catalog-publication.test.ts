@@ -157,11 +157,23 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       stock: "17",
     });
 
-    const enrichmentProposal = await app.inject({
+    let enrichmentProposal = await app.inject({
       method: "POST",
       url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
       payload: { mappingProfileId, parseRunId, parseRunVersion },
     });
+    let completedProducts = 0;
+    for (let continuation = 0; enrichmentProposal.statusCode === 202 && continuation < 100; continuation += 1) {
+      const progress = enrichmentProposal.json().progress as { completedProducts: number; totalProducts: number };
+      assert.equal(progress.totalProducts, 6144);
+      assert.ok(progress.completedProducts > completedProducts, "each continuation must advance durable product progress");
+      completedProducts = progress.completedProducts;
+      enrichmentProposal = await app.inject({
+        method: "POST",
+        url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+        payload: { mappingProfileId, parseRunId, parseRunVersion },
+      });
+    }
     assert.equal(enrichmentProposal.statusCode, 201, enrichmentProposal.body);
     const enrichmentReview = await app.inject({
       method: "POST",
@@ -2518,28 +2530,34 @@ function stubPilotGemini(pilotHeaders: readonly string[]): {
       } else {
         enrichmentCalls += 1;
         const products = providerInput.products ?? [];
-        const refByName = new Map(products.map((product) => [product.sourceName, product.productRef] as const));
-        const ref = (name: string) => {
-          const value = refByName.get(name);
-          assert.ok(value, `pilot enrichment input omitted ${name}`);
-          return value;
-        };
+        assert.ok(products.length <= 100, `pilot enrichment batch exceeded the bounded product target: ${products.length}`);
         const categoryFor = (name: string) => {
           if (name.startsWith("Coca-Cola")) return "cold-drinks-juices";
           if (name.startsWith("Orange Sorbet")) return "ice-creams-frozen-desserts";
           if (name.startsWith("Premium Tea")) return "tea-coffee-milk-drinks";
           return "grocery-kitchen";
         };
-        const namedFamilyMembers = new Set([
-          "Coca-Cola Original 750 ml",
-          "Coca-Cola Original 2 L",
-          "Coca-Cola Original 250 ml",
-          "Store-made Wheat Bread 400 g",
-          "Orange Sorbet 100 ml",
-          "Orange Sorbet 500 ml",
-          "Premium Tea 250 g",
-          "Premium Tea 500 g",
-        ]);
+        const knownFamilyDisplayName = (name: string): string | null => {
+          if (name.startsWith("Coca-Cola Original ")) return "Coca-Cola Original";
+          if (name.startsWith("Store-made Wheat Bread ")) return "Store-made Wheat Bread";
+          if (name.startsWith("Orange Sorbet ")) return "Orange Sorbet";
+          if (name.startsWith("Premium Tea ")) return "Premium Tea";
+          return null;
+        };
+        const familyGroups = new Map<string, {
+          displayName: string;
+          members: Array<{ productRef: string; sourceName: string }>;
+        }>();
+        for (const product of products) {
+          const displayName = knownFamilyDisplayName(product.sourceName);
+          const key = displayName ? `known:${displayName}` : `singleton:${product.productRef}`;
+          const group = familyGroups.get(key) ?? {
+            displayName: displayName ?? product.sourceName,
+            members: [],
+          };
+          group.members.push(product);
+          familyGroups.set(key, group);
+        }
         responseText = JSON.stringify({
           names: products.map((product) => ({
             productRef: product.productRef,
@@ -2552,45 +2570,14 @@ function stubPilotGemini(pilotHeaders: readonly string[]): {
             categoryId: categoryFor(product.sourceName),
             confidence: 0.99,
           })),
-          families: [
-            {
-              displayName: "Coca-Cola Original",
-              confidence: 0.99,
-              members: [
-                { productRef: ref("Coca-Cola Original 750 ml"), variantLabel: "750 ml" },
-                { productRef: ref("Coca-Cola Original 2 L"), variantLabel: "2 L" },
-                { productRef: ref("Coca-Cola Original 250 ml"), variantLabel: "250 ml" },
-              ],
-            },
-            {
-              displayName: "Store-made Wheat Bread",
-              confidence: 0.99,
-              members: [{ productRef: ref("Store-made Wheat Bread 400 g"), variantLabel: "400 g" }],
-            },
-            {
-              displayName: "Orange Sorbet",
-              confidence: 0.99,
-              members: [
-                { productRef: ref("Orange Sorbet 100 ml"), variantLabel: "100 ml" },
-                { productRef: ref("Orange Sorbet 500 ml"), variantLabel: "500 ml" },
-              ],
-            },
-            {
-              displayName: "Premium Tea",
-              confidence: 0.99,
-              members: [
-                { productRef: ref("Premium Tea 250 g"), variantLabel: "250 g" },
-                { productRef: ref("Premium Tea 500 g"), variantLabel: "500 g" },
-              ],
-            },
-            ...products
-              .filter((product) => !namedFamilyMembers.has(product.sourceName))
-              .map((product) => ({
-                displayName: product.sourceName,
-                confidence: 0.99,
-                members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
-              })),
-          ],
+          families: [...familyGroups.values()].map((family) => ({
+            displayName: family.displayName,
+            confidence: 0.99,
+            members: family.members.map((member) => ({
+              productRef: member.productRef,
+              variantLabel: member.sourceName,
+            })),
+          })),
         });
       }
       return new Response(JSON.stringify({

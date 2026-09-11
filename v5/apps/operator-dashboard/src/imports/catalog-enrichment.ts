@@ -5,6 +5,18 @@ export type CatalogEnrichmentProblem = Readonly<{
   title: string;
   retryable: boolean;
   mappingReviewRequired?: true;
+  progress?: CatalogEnrichmentProgress;
+}>;
+
+export type CatalogEnrichmentProgress = Readonly<{
+  stage: "preparing_products" | "final_checks" | "ready_for_review";
+  totalProducts: number;
+  completedProducts: number;
+  failedProducts: number;
+  totalBatches: number;
+  completedBatches: number;
+  failedBatches: number;
+  remainingBatches: number;
 }>;
 
 export type CatalogEnrichmentNameProposal = Readonly<{
@@ -115,6 +127,7 @@ export type CatalogEnrichmentProposal = Readonly<{
     examples: readonly CatalogEnrichmentReferenceEvidence[];
     conflicts: readonly CatalogEnrichmentReferenceEvidence[];
   }>;
+  progress?: CatalogEnrichmentProgress;
 }>;
 
 export type CatalogEnrichmentAcceptance = Readonly<{
@@ -137,6 +150,7 @@ export type CatalogEnrichmentViewState = Readonly<{
   accepted?: CatalogEnrichmentAcceptance;
   busy?: boolean;
   problem?: CatalogEnrichmentProblem;
+  progress?: CatalogEnrichmentProgress;
 }>;
 
 export type CatalogEnrichmentResult<T> =
@@ -202,27 +216,49 @@ export function createCatalogEnrichmentClient(options: Readonly<{
       mappingProfileId: string;
       parseRunId: string;
       parseRunVersion: number;
+      onProgress?: (progress: CatalogEnrichmentProgress) => void;
       signal?: AbortSignal;
     }>): Promise<CatalogEnrichmentResult<CatalogEnrichmentProposal>> => {
-      const result = await request(
-        `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals`,
-        {
-          mappingProfileId: input.mappingProfileId,
-          parseRunId: input.parseRunId,
-          parseRunVersion: input.parseRunVersion,
-        },
-        parseCatalogEnrichmentProposal,
-        input.signal,
-      );
-      if (!result.ok) return result;
-      if (
-        result.data.mappingProfileId !== input.mappingProfileId ||
-        result.data.parseRunId !== input.parseRunId ||
-        result.data.parseRunVersion !== input.parseRunVersion
-      ) {
-        return { ok: false, problem: { code: "contract.incompatible", title: "The catalog enrichment proposal belongs to a different staged import.", retryable: false } };
+      let lastCompletedProducts = -1;
+      for (;;) {
+        const result = await request(
+          `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/catalog-enrichment-proposals`,
+          {
+            mappingProfileId: input.mappingProfileId,
+            parseRunId: input.parseRunId,
+            parseRunVersion: input.parseRunVersion,
+          },
+          parseCatalogEnrichmentStep,
+          input.signal,
+        );
+        if (!result.ok) return result;
+        if (
+          result.data.mappingProfileId !== input.mappingProfileId ||
+          result.data.parseRunId !== input.parseRunId ||
+          result.data.parseRunVersion !== input.parseRunVersion
+        ) {
+          return { ok: false, problem: { code: "contract.incompatible", title: "The catalog enrichment response belongs to a different staged import.", retryable: false } };
+        }
+        if (result.data.kind === "processing") {
+          if (result.data.progress.completedProducts < lastCompletedProducts) {
+            return { ok: false, problem: { code: "contract.incompatible", title: "Catalog preparation did not advance durably.", retryable: true, progress: result.data.progress } };
+          }
+          if (
+            result.data.progress.completedProducts === lastCompletedProducts &&
+            result.data.retryAfterMs === undefined
+          ) {
+            return { ok: false, problem: { code: "contract.incompatible", title: "Catalog preparation did not advance durably.", retryable: true, progress: result.data.progress } };
+          }
+          lastCompletedProducts = result.data.progress.completedProducts;
+          input.onProgress?.(result.data.progress);
+          if (result.data.retryAfterMs !== undefined) {
+            await waitForRetry(result.data.retryAfterMs, input.signal);
+          }
+          continue;
+        }
+        if (result.data.proposal.progress) input.onProgress?.(result.data.proposal.progress);
+        return { ok: true, data: result.data.proposal };
       }
-      return result;
     },
     reviewAttention: async (input: Readonly<{
       scope: Readonly<{ storeId: string; outletId: string }>;
@@ -283,6 +319,8 @@ export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmen
     categoryAttention.push(parsed);
   }
 
+  const progress = input.progress === undefined ? undefined : parseCatalogEnrichmentProgress(input.progress);
+  if (input.progress !== undefined && !progress) return null;
   return {
     proposalId: input.proposalId,
     mappingProfileId: input.mappingProfileId,
@@ -310,6 +348,82 @@ export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmen
       examples: referenceExamples as CatalogEnrichmentReferenceEvidence[],
       conflicts: referenceConflicts as CatalogEnrichmentReferenceEvidence[],
     },
+    ...(progress ? { progress } : {}),
+  };
+}
+
+type CatalogEnrichmentStep = Readonly<{
+  kind: "processing";
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  progress: CatalogEnrichmentProgress;
+  retryAfterMs?: number;
+}> | Readonly<{
+  kind: "proposal";
+  mappingProfileId: string;
+  parseRunId: string;
+  parseRunVersion: number;
+  proposal: CatalogEnrichmentProposal;
+}>;
+
+function parseCatalogEnrichmentStep(input: unknown): CatalogEnrichmentStep | null {
+  const proposal = parseCatalogEnrichmentProposal(input);
+  if (proposal) {
+    return {
+      kind: "proposal",
+      mappingProfileId: proposal.mappingProfileId,
+      parseRunId: proposal.parseRunId,
+      parseRunVersion: proposal.parseRunVersion,
+      proposal,
+    };
+  }
+  if (!isRecord(input) || input.state !== "processing" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion)) return null;
+  const progress = parseCatalogEnrichmentProgress(input.progress);
+  if (!progress) return null;
+  const retryAfterMs = input.retryAfterMs === undefined
+    ? undefined
+    : positiveInteger(input.retryAfterMs) && input.retryAfterMs <= 5_000
+      ? input.retryAfterMs
+      : null;
+  if (retryAfterMs === null) return null;
+  return {
+    kind: "processing",
+    mappingProfileId: input.mappingProfileId,
+    parseRunId: input.parseRunId,
+    parseRunVersion: input.parseRunVersion,
+    progress,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+}
+
+export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmentProgress | null {
+  if (!isRecord(input) ||
+    (input.stage !== "preparing_products" && input.stage !== "final_checks" && input.stage !== "ready_for_review") ||
+    !nonNegativeInteger(input.totalProducts) ||
+    !nonNegativeInteger(input.completedProducts) ||
+    !nonNegativeInteger(input.failedProducts) ||
+    !nonNegativeInteger(input.totalBatches) ||
+    !nonNegativeInteger(input.completedBatches) ||
+    !nonNegativeInteger(input.failedBatches) ||
+    !nonNegativeInteger(input.remainingBatches)) return null;
+  if (
+    input.completedProducts > input.totalProducts ||
+    input.failedProducts > input.totalProducts ||
+    input.completedBatches > input.totalBatches ||
+    input.failedBatches > input.totalBatches ||
+    input.remainingBatches > input.totalBatches ||
+    input.completedBatches + input.remainingBatches !== input.totalBatches
+  ) return null;
+  return {
+    stage: input.stage,
+    totalProducts: input.totalProducts,
+    completedProducts: input.completedProducts,
+    failedProducts: input.failedProducts,
+    totalBatches: input.totalBatches,
+    completedBatches: input.completedBatches,
+    failedBatches: input.failedBatches,
+    remainingBatches: input.remainingBatches,
   };
 }
 
@@ -447,6 +561,7 @@ function parseSummary(input: unknown): Readonly<{ ready: number; attention: numb
 
 function problem(payload: unknown, status: number): CatalogEnrichmentResult<never> {
   if (isRecord(payload) && typeof payload.code === "string" && typeof payload.title === "string") {
+    const progress = payload.progress === undefined ? undefined : parseCatalogEnrichmentProgress(payload.progress);
     return {
       ok: false,
       problem: {
@@ -454,6 +569,7 @@ function problem(payload: unknown, status: number): CatalogEnrichmentResult<neve
         title: payload.title,
         retryable: status >= 500,
         ...(payload.mappingReviewRequired === true ? { mappingReviewRequired: true as const } : {}),
+        ...(progress ? { progress } : {}),
       },
     };
   }
@@ -482,6 +598,22 @@ function positiveInteger(value: unknown): value is number {
 
 function nonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
