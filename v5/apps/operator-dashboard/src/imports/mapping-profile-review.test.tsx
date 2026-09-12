@@ -89,7 +89,8 @@ describe("mapping profile review", () => {
     />);
 
     expect(screen.getByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
-    expect(screen.getByText(/100482, 100483/)).toBeTruthy();
+    expect(screen.getAllByText(/matched 4 of 6 columns/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/100482, 100483/)).toBeNull();
     expect(screen.getByText(/ai review suggests selling price/i)).toBeTruthy();
     expect(screen.queryByText("selling_price_paise")).toBeNull();
     expect(screen.queryByText(/integer-like/i)).toBeNull();
@@ -100,6 +101,9 @@ describe("mapping profile review", () => {
     expect(screen.getByText(/recommended: item code/i)).toBeTruthy();
     expect(screen.getByText(/recognize the same product the next time/i)).toBeTruthy();
     expect(screen.getByText(/100482 every time/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /review all columns/i }));
+    expect(screen.getByText(/100482, 100483/)).toBeTruthy();
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
     expect(confirm).toBeDisabled();

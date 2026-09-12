@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
-import type { CatalogPublicationMappingProfile } from "./catalog-publication.js";
+import {
+  projectCatalogPublication,
+  type CatalogPublicationTrustedPresentation,
+} from "./catalog-publication.js";
+import {
+  prepareCatalogPublicationRows,
+  type CatalogPublicationMappingProfile,
+  type CatalogPublicationPreparedRow,
+} from "./catalog-publication-preparation.js";
 import type {
   CanonicalVariantRecord,
   CatalogState,
@@ -10,6 +18,7 @@ import type {
   StoreListingSourceFacts,
 } from "./catalog-state.js";
 import { catalogPreviewBindingToken } from "./catalog-preview-proof.js";
+import { toCustomerProducts } from "./customer-catalog.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import {
@@ -52,23 +61,7 @@ type ParsedPreviewRequest = Readonly<{
   enrichmentReviewId: string | null;
 }>;
 
-type PreparedIssue = Readonly<{ code: string; field: string; message: string }>;
-
-type PreparedRow = Readonly<{
-  sourceRowNumber: number;
-  sourceProductIdentity: string | null;
-  barcode: string | null;
-  sourceName: string | null;
-  rawCategory: string | null;
-  rawMrp: string | null;
-  rawSellingPrice: string | null;
-  rawStock: string | null;
-  mrpPaise: number | null;
-  sellingPricePaise: number | null;
-  stockQuantity: number | null;
-  onlineStockQuantity: number | null;
-  errors: readonly PreparedIssue[];
-}>;
+type PreparedRow = CatalogPublicationPreparedRow;
 
 type ListingLocation = Readonly<{
   productId: string;
@@ -152,6 +145,7 @@ export function registerCatalogImportReviewRoutes(
       }
 
       let presentations: ReadonlyMap<string, PreviewPresentation>;
+      let trustedPresentations: readonly CatalogPublicationTrustedPresentation[];
       if (parsed.enrichmentReviewId) {
         const review = await getEnrichmentReview({
           enrichmentReviewId: parsed.enrichmentReviewId,
@@ -174,6 +168,7 @@ export function registerCatalogImportReviewRoutes(
             title: "The accepted catalog review belongs to a different staged import.",
           });
         }
+        trustedPresentations = review.presentations;
         presentations = new Map(review.presentations.map((item) => [item.sourceProductIdentity, {
           categoryId: item.categoryId,
           displayName: item.displayName,
@@ -181,6 +176,12 @@ export function registerCatalogImportReviewRoutes(
           variantLabel: item.productFamily.variantLabel,
         }]));
       } else {
+        trustedPresentations = (parsed.presentations ?? []).map((item) => ({
+          sourceProductIdentity: item.sourceProductIdentity,
+          categoryId: item.categoryId,
+          displayName: null,
+          productFamily: null,
+        }));
         presentations = new Map((parsed.presentations ?? []).map((item) => [item.sourceProductIdentity, {
           categoryId: item.categoryId,
           displayName: null,
@@ -387,6 +388,25 @@ export function registerCatalogImportReviewRoutes(
         if (disappearance.suspiciousMassDisappearance) anomalyCount += 1;
       }
 
+      const customerPlan = projectCatalogPublication({
+        rows: loaded.rows,
+        presentations: trustedPresentations,
+        existingProducts: existingScope?.products ?? [],
+        canonicalVariants,
+        recurringSnapshot: existingScope !== null,
+        identityScope: {
+          storeId: request.params.storeId,
+          outletId: request.params.outletId,
+        },
+        ...(disappearance
+          ? { missingSourceProductIdentities: disappearance.items.map((item) => item.sourceProductIdentity) }
+          : {}),
+      });
+      const customerPreview = {
+        readyListingCount: customerPlan.rows.filter((row) => row.status === "published").length,
+        products: toCustomerProducts(customerPlan.products),
+      };
+
       rows.sort((left, right) => {
         if (left.sourceRowNumber === null && right.sourceRowNumber !== null) return 1;
         if (left.sourceRowNumber !== null && right.sourceRowNumber === null) return -1;
@@ -416,6 +436,7 @@ export function registerCatalogImportReviewRoutes(
           quarantinedConflicts,
           anomalies: anomalyCount,
         },
+        customerPreview,
         rows,
         ...(disappearance ? {
           disappearance: {
@@ -576,129 +597,9 @@ async function loadRows(
   }));
   if (hasStrongCommerceTypeDrift(profile, boundRows) || hasStrongIdentityDrift(profile, boundRows)) return mappingDrift();
 
-  const columns = columnIndexes(profile);
-  const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
-  if (identityIndex < 0) return incompatibleContract();
-  const prepared = boundRows.map((row) => prepareRow(row, columns, identityIndex));
-  const identityRows = new Map<string, number[]>();
-  for (const [index, row] of prepared.entries()) {
-    if (!row.sourceProductIdentity) continue;
-    const matches = identityRows.get(row.sourceProductIdentity) ?? [];
-    matches.push(index);
-    identityRows.set(row.sourceProductIdentity, matches);
-  }
-  for (const matches of identityRows.values()) {
-    if (matches.length < 2) continue;
-    for (const index of matches) {
-      const row = prepared[index]!;
-      prepared[index] = {
-        ...row,
-        errors: [...row.errors, {
-          code: "catalog_import.duplicate_identity",
-          field: "sourceProductIdentity",
-          message: "This source product identity appears on more than one row.",
-        }],
-      };
-    }
-  }
+  const prepared = prepareCatalogPublicationRows(profile, boundRows);
+  if (!prepared) return incompatibleContract();
   return { ok: true, rows: prepared };
-}
-
-function prepareRow(
-  row: Readonly<{
-    sourceRowNumber: number;
-    values: readonly string[];
-    rawValues: readonly string[];
-    issueCodes: readonly string[];
-  }>,
-  columns: Readonly<{
-    barcode?: number;
-    displayName?: number;
-    category?: number;
-    mrp?: number;
-    sellingPrice?: number;
-    stock?: number;
-  }>,
-  identityIndex: number,
-): PreparedRow {
-  const errors: PreparedIssue[] = [...new Set(row.issueCodes)].map((code) => ({
-    code,
-    field: "sourceRow",
-    message: "The staged parser reported a blocking issue for this row.",
-  }));
-  const sourceProductIdentity = normalizedText(sourceValue(row.values, identityIndex));
-  const barcode = normalizedText(sourceValue(row.values, columns.barcode));
-  const sourceName = normalizedText(sourceValue(row.values, columns.displayName));
-  const rawCategory = sourceValue(row.rawValues, columns.category);
-  const rawMrp = sourceValue(row.values, columns.mrp);
-  const rawSellingPrice = sourceValue(row.values, columns.sellingPrice);
-  const rawStock = sourceValue(row.values, columns.stock);
-
-  if (!sourceProductIdentity) errors.push({
-    code: "catalog_import.missing_required_field",
-    field: "sourceProductIdentity",
-    message: "This row has no value in the chosen product identifier column.",
-  });
-  if (!sourceName) errors.push({
-    code: "catalog_import.missing_required_field",
-    field: "displayName",
-    message: "A product name is required for this Source SKU.",
-  });
-  const sellingPricePaise = parseMoneyField(rawSellingPrice, true, "sellingPrice", errors);
-  const mrpPaise = parseMoneyField(rawMrp, false, "mrp", errors);
-  if (sellingPricePaise !== null && mrpPaise !== null && sellingPricePaise > mrpPaise) errors.push({
-    code: "catalog_import.price_above_mrp",
-    field: "sellingPrice",
-    message: "Selling price cannot be higher than MRP.",
-  });
-  const stockQuantity = parseStockField(rawStock, errors);
-  return {
-    sourceRowNumber: row.sourceRowNumber,
-    sourceProductIdentity,
-    barcode,
-    sourceName,
-    rawCategory,
-    rawMrp,
-    rawSellingPrice,
-    rawStock,
-    mrpPaise,
-    sellingPricePaise,
-    stockQuantity,
-    onlineStockQuantity: stockQuantity === null ? null : Math.max(stockQuantity, 0),
-    errors,
-  };
-}
-
-function columnIndexes(profile: CatalogPublicationMappingProfile): {
-  barcode?: number;
-  displayName?: number;
-  category?: number;
-  mrp?: number;
-  sellingPrice?: number;
-  stock?: number;
-} {
-  const result: {
-    barcode?: number;
-    displayName?: number;
-    category?: number;
-    mrp?: number;
-    sellingPrice?: number;
-    stock?: number;
-  } = {};
-  for (const mapping of profile.mappings) {
-    if (mapping.ignored || mapping.targetField === null) continue;
-    const index = profile.sourceShape.headers.indexOf(mapping.sourceHeader);
-    if (index < 0) continue;
-    switch (mapping.targetField) {
-      case "barcode": result.barcode = index; break;
-      case "display_name": result.displayName = index; break;
-      case "category": result.category = index; break;
-      case "mrp_paise": result.mrp = index; break;
-      case "selling_price_paise": result.sellingPrice = index; break;
-      case "stock_quantity": result.stock = index; break;
-    }
-  }
-  return result;
 }
 
 function parsePreviewRequest(input: PreviewRequest): ParsedPreviewRequest | null {
@@ -1025,62 +926,6 @@ function packSemantic(value: string): PackSemantic | null {
     case "kg": return { dimension: "mass", baseQuantity: quantity * 1000 };
   }
   return null;
-}
-
-function parseMoneyField(raw: string | null, required: boolean, field: "mrp" | "sellingPrice", errors: PreparedIssue[]): number | null {
-  if (raw === null || raw.trim().length === 0) {
-    if (required) errors.push({ code: "catalog_import.missing_price", field, message: "A selling price is required for this Source SKU." });
-    return null;
-  }
-  const parsed = parseMoney(raw);
-  if (parsed === null || parsed <= 0) {
-    errors.push({ code: "catalog_import.missing_price", field, message: `${field === "mrp" ? "MRP" : "Selling price"} must be a positive amount.` });
-    return null;
-  }
-  return parsed;
-}
-
-function parseMoney(value: string): number | null {
-  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
-  if (!match) return null;
-  const fraction = match[3] ?? "";
-  if (fraction.length > 2 && /[^0]/.test(fraction.slice(2))) return null;
-  const wholePaise = BigInt(match[2]!) * 100n;
-  const fractionPaise = BigInt(fraction.slice(0, 2).padEnd(2, "0") || "0");
-  const amount = wholePaise + fractionPaise;
-  const signedAmount = match[1] === "-" ? -amount : amount;
-  if (signedAmount > BigInt(Number.MAX_SAFE_INTEGER) || signedAmount < BigInt(Number.MIN_SAFE_INTEGER)) return null;
-  return Number(signedAmount);
-}
-
-function parseStockField(raw: string | null, errors: PreparedIssue[]): number | null {
-  if (raw === null || raw.trim().length === 0) {
-    errors.push({ code: "catalog_import.missing_stock", field: "stock", message: "A packaged stock quantity is required for this Source SKU." });
-    return null;
-  }
-  const match = raw.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
-  const fraction = match?.[3] ?? "";
-  if (!match || /[^0]/.test(fraction)) {
-    errors.push({ code: "catalog_import.missing_stock", field: "stock", message: "Packaged stock must be a whole quantity." });
-    return null;
-  }
-  const whole = BigInt(match[2]!);
-  const signedQuantity = match[1] === "-" ? -whole : whole;
-  if (signedQuantity > BigInt(Number.MAX_SAFE_INTEGER) || signedQuantity < BigInt(Number.MIN_SAFE_INTEGER)) {
-    errors.push({ code: "catalog_import.missing_stock", field: "stock", message: "This stock quantity is outside the supported safe range." });
-    return null;
-  }
-  return Number(signedQuantity);
-}
-
-function sourceValue(values: readonly string[], index: number | undefined): string | null {
-  return index === undefined || index < 0 ? null : values[index] ?? "";
-}
-
-function normalizedText(value: string | null): string | null {
-  if (value === null) return null;
-  const normalized = value.trim();
-  return normalized.length === 0 ? null : normalized;
 }
 
 function readDecoratedBackend(app: FastifyInstance): SourceSkuPreviewBackend | null {

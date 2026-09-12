@@ -41,8 +41,12 @@ test("golden 40 completes the real first-import UX through publication", async (
   const calls = await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
 
-  await page.getByRole("button", { name: "Apply import" }).click();
-  await expect(page.getByText("Import applied", { exact: true })).toBeVisible();
+  await expect(page.getByText("Setup in progress", { exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Operator workspace" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Publish 6,144 products" }).click();
+  await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
+  await expect(page.getByText(/customers now see the reviewed catalog/i)).toBeVisible();
 
   expect(calls).toContain("POST /v1/uploads/stock-sheets");
   expect(calls).toContain("POST /v1/imports/parse-runs");
@@ -51,6 +55,50 @@ test("golden 40 completes the real first-import UX through publication", async (
   expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals");
   expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publication-previews");
   expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications");
+});
+
+test("customer preview stays usable at a phone viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installGolden40Boundary(page);
+  await driveToPublicationPreview(page);
+
+  await page.getByRole("button", { name: "Mobile" }).click();
+  await expect(page.getByRole("region", { name: "Mobile customer catalog preview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish 6,144 products" })).toBeVisible();
+
+  const overflowState = await page.evaluate(() => {
+    const viewportWidth = document.documentElement.clientWidth;
+    const isInsideHorizontalScroller = (element: HTMLElement) => {
+      let parent = element.parentElement;
+      while (parent && parent !== document.body) {
+        const overflowX = getComputedStyle(parent).overflowX;
+        if (["auto", "scroll", "hidden", "clip"].includes(overflowX)) return true;
+        parent = parent.parentElement;
+      }
+      return false;
+    };
+    const offenders = [...document.querySelectorAll<HTMLElement>("body *")]
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          tag: element.tagName.toLowerCase(),
+          className: element.className,
+          text: element.textContent?.trim().slice(0, 80) ?? "",
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          width: Math.round(rect.width),
+          insideHorizontalScroller: isInsideHorizontalScroller(element),
+        };
+      })
+      .filter((element) => !element.insideHorizontalScroller && (element.right > viewportWidth + 1 || element.left < -1))
+      .sort((left, right) => (right.right - viewportWidth) - (left.right - viewportWidth))
+      .slice(0, 8);
+    return {
+      horizontalOverflow: document.documentElement.scrollWidth - viewportWidth,
+      offenders,
+    };
+  });
+  expect(overflowState.horizontalOverflow, JSON.stringify(overflowState.offenders)).toBeLessThanOrEqual(1);
 });
 
 test("owner catalog setup resumes after browser refresh without remapping or rerunning enrichment", async ({ page }) => {
@@ -68,11 +116,49 @@ test("owner catalog setup resumes after browser refresh without remapping or rer
   await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
   await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Review import changes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Preview customer catalog" })).toBeVisible();
 
   expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals")).toHaveLength(mappingCallsBeforeRefresh);
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeRefresh);
+});
+
+test("published catalog success restores from durable server state after browser reload", async ({ page }) => {
+  const calls = await installGolden40Boundary(page);
+  await driveToPublicationPreview(page);
+
+  await page.getByRole("button", { name: "Publish 6,144 products" }).click();
+  await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
+  const applyCallsBeforeReload = calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications").length;
+
+  await page.reload();
+
+  await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
+  await expect(page.getByText(/customers now see the reviewed catalog/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo this import" })).toBeVisible();
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications")).toHaveLength(applyCallsBeforeReload);
+  expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
+});
+
+test("partial publication renders Ready products while attention and excluded rows stay hidden", async ({ page }) => {
+  await installGolden40Boundary(page, { partialPublication: true });
+  await driveToAcceptedCatalogReview(page);
+
+  await page.getByRole("button", { name: "Preview customer catalog" }).click();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
+  const summary = page.getByLabel("Catalog review summary");
+  await expect(summary.locator("div").filter({ hasText: "Ready" })).toContainText("6,142");
+  await expect(summary.locator("div").filter({ hasText: "Needs attention" })).toContainText("1");
+  await expect(summary.locator("div").filter({ hasText: "Excluded" })).toContainText("1");
+
+  const customerPreview = page.getByRole("region", { name: "Desktop customer catalog preview" });
+  await expect(customerPreview.getByText("Coca-Cola Original", { exact: true })).toBeVisible();
+  await expect(customerPreview.getByText("NEEDS-REVIEW", { exact: true })).toHaveCount(0);
+  await expect(customerPreview.getByText("EXCLUDED-ROW", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Publish 6,142 products" }).click();
+  await expect(page.getByText("6,142 products are live", { exact: true })).toBeVisible();
+  await expect(page.getByText(/products that still need attention or source correction remain hidden/i)).toBeVisible();
 });
 
 test("catalog preparation restores persisted 202 progress after reload and resumes without remapping", async ({ page }) => {
@@ -158,9 +244,21 @@ test("@a11y keeps the real Golden 40 review workspace keyboard reachable", async
 
 async function driveToPublicationPreview(page: Page) {
   await driveToAcceptedCatalogReview(page);
-  await page.getByRole("button", { name: "Review import changes" }).click();
-  await expect(page.getByRole("heading", { name: "Changes in this import" })).toBeVisible();
-  await expect(page.getByText("6144 new listings")).toBeVisible();
+  await page.getByRole("button", { name: "Preview customer catalog" }).click();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
+  const desktopPreview = page.getByRole("region", { name: "Desktop customer catalog preview" });
+  await expect(desktopPreview.getByText("Coca-Cola Original", { exact: true })).toBeVisible();
+  await expect(desktopPreview.getByText("₹42", { exact: true })).toBeVisible();
+  await expect(desktopPreview.getByText("2 L", { exact: true })).toBeVisible();
+  await expect(desktopPreview.getByText("₹76", { exact: true })).toBeVisible();
+  await expect(desktopPreview.getByText("In stock", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("6,144", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Mobile" }).click();
+  await expect(page.getByRole("region", { name: "Mobile customer catalog preview" })).toBeVisible();
+  await page.getByRole("button", { name: "Desktop" }).click();
+  await expect(page.getByRole("region", { name: "Desktop customer catalog preview" })).toBeVisible();
+  await page.getByText("Import change details", { exact: true }).click();
+  await expect(page.getByText("6,144 new listings", { exact: true })).toBeVisible();
   await expect(page.getByText(/Product 100482.*new listing at ₹42, stock 17, available/)).toBeVisible();
   await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
 }
@@ -170,17 +268,19 @@ async function driveToAcceptedCatalogReview(page: Page) {
 
   await page.getByRole("button", { name: "Prepare catalog" }).click();
   await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Review catalog");
   await expect(page.getByText("Known GTIN reuse")).toBeVisible();
   await expect(page.getByText(/Confirmed Verified catalog Product/)).toBeVisible();
   await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: /Accept 6144 ready names, 6144 ready category decisions, and 4 confident families/ }).click();
   await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Preview & publish");
 }
 
 async function driveToCatalogPreparationReady(page: Page) {
   await page.goto("/operator/imports");
-  await expect(page.getByRole("heading", { name: "Start with a supplier sheet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Upload your inventory" })).toBeVisible();
 
   await page.getByRole("radio", { name: "Ordinary stock" }).check();
   await page.locator('input[type="file"]').setInputFiles(FIXTURE);
@@ -209,11 +309,12 @@ async function driveToCatalogPreparationReady(page: Page) {
   await page.getByRole("button", { name: "Preview validated Source SKUs" }).click();
   await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
   await expect(page.getByText("Coca-Cola Original 750 ml")).toBeVisible();
+  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Prepare products");
 }
 
 async function installGolden40Boundary(
   page: Page,
-  options: Readonly<{ durableEnrichmentProgress?: boolean; durableEnrichmentFailure?: boolean }> = {},
+  options: Readonly<{ durableEnrichmentProgress?: boolean; durableEnrichmentFailure?: boolean; partialPublication?: boolean }> = {},
 ): Promise<string[]> {
   const calls: string[] = [];
   let mappingConfirmed = false;
@@ -221,6 +322,7 @@ async function installGolden40Boundary(
   let enrichmentAccepted = false;
   let enrichmentAttempt = 0;
   let enrichmentProgress: ReturnType<typeof catalogPreparationProgress> | null = null;
+  let currentPublicationImportId: string | null = null;
   const table = await detectGolden40Table(pathToFileURL(FIXTURE));
   const headers = [...table.headers];
   const rows = table.rows.map((row) => [...row]);
@@ -342,6 +444,7 @@ async function installGolden40Boundary(
         enrichmentProposal: enrichmentProposed ? enrichmentProposal() : null,
         enrichmentReview: enrichmentAccepted ? enrichmentAcceptance() : null,
         enrichmentProgress,
+        currentPublication: currentPublicationImportId ? { importId: currentPublicationImportId } : null,
       });
     }
     if (url.pathname.endsWith("/mapping-profile-proposals")) {
@@ -402,7 +505,7 @@ async function installGolden40Boundary(
       return fulfillJson(route, enrichmentAcceptance(), 201);
     }
     if (url.pathname.endsWith("/catalog-publication-previews")) {
-      return fulfillJson(route, publicationPreview());
+      return fulfillJson(route, publicationPreview(Boolean(options.partialPublication)));
     }
     if (url.pathname.endsWith("/catalog-publications")) {
       const body = request.postDataJSON() as Record<string, unknown>;
@@ -413,7 +516,13 @@ async function installGolden40Boundary(
         enrichmentReviewId: "review-golden-40",
         previewToken: PREVIEW_TOKEN,
       });
-      return fulfillJson(route, { summary: { total: 6144, published: 6144, unpublished: 0 }, rows: [] }, 201);
+      currentPublicationImportId = IMPORT_ID;
+      return fulfillJson(route, {
+        summary: options.partialPublication
+          ? { total: 6144, published: 6142, unpublished: 2 }
+          : { total: 6144, published: 6144, unpublished: 0 },
+        rows: [],
+      }, 201);
     }
     throw new Error(`Unexpected operator gateway request ${request.method()} ${url.pathname}`);
   });
@@ -577,7 +686,7 @@ function enrichmentProposal() {
   };
 }
 
-function publicationPreview() {
+function publicationPreview(partial = false) {
   return {
     importId: IMPORT_ID,
     previewToken: PREVIEW_TOKEN,
@@ -585,24 +694,60 @@ function publicationPreview() {
     parseRunId: PARSE_RUN_ID,
     parseRunVersion: 40,
     summary: {
-      createdListings: 6144,
+      createdListings: partial ? 6142 : 6144,
       priceMrpChanges: 0,
       stockChanges: 0,
       newlyUnavailable: 0,
-      enrichmentExceptions: 0,
-      validationFailures: 0,
+      enrichmentExceptions: partial ? 1 : 0,
+      validationFailures: partial ? 1 : 0,
       quarantinedConflicts: 0,
       anomalies: 0,
     },
-    rows: [{
-      sourceRowNumber: 2,
-      sourceProductIdentity: "100482",
-      kind: "created_listing",
-      before: null,
-      after: { sellingPricePaise: 4200, mrpPaise: 4500, stockQuantity: 17, onlineStockQuantity: 17, available: true },
-      changes: [],
-      anomalies: [],
-    }],
+    customerPreview: {
+      readyListingCount: partial ? 6142 : 6144,
+      products: [
+        {
+          id: "canonical-coke",
+          name: "Coca-Cola Original",
+          images: [],
+          categoryId: "snacks-drinks",
+          subcategoryId: "cold-drinks-juices",
+          etaMins: 0,
+          brand: "Coca-Cola",
+          soldOut: false,
+          variants: [
+            { id: "listing-100482", label: "750 ml", price: 4200, mrp: 4500, displayPrice: "₹42", displayOriginalPrice: "₹45", displayDiscount: "7% OFF", unitLabel: "750 ml", inStock: true },
+            { id: "listing-100483", label: "2 L", price: 7600, mrp: 8000, displayPrice: "₹76", displayOriginalPrice: "₹80", displayDiscount: "5% OFF", unitLabel: "2 L", inStock: true },
+          ],
+        },
+        {
+          id: "product-bread",
+          name: "Store-made Wheat Bread",
+          images: [],
+          categoryId: "grocery-kitchen",
+          etaMins: 0,
+          soldOut: true,
+          variants: [
+            { id: "listing-100485", label: "400 g", price: 3800, mrp: 4000, displayPrice: "₹38", displayOriginalPrice: "₹40", displayDiscount: "5% OFF", unitLabel: "400 g", inStock: false },
+          ],
+        },
+      ],
+    },
+    rows: [
+      {
+        sourceRowNumber: 2,
+        sourceProductIdentity: "100482",
+        kind: "created_listing",
+        before: null,
+        after: { sellingPricePaise: 4200, mrpPaise: 4500, stockQuantity: 17, onlineStockQuantity: 17, available: true },
+        changes: [],
+        anomalies: [],
+      },
+      ...(partial ? [
+        { sourceRowNumber: 6144, sourceProductIdentity: "NEEDS-REVIEW", kind: "enrichment_exception", before: null, after: null, changes: [], anomalies: [] },
+        { sourceRowNumber: 6145, sourceProductIdentity: "EXCLUDED-ROW", kind: "validation_failure", before: null, after: null, changes: [], anomalies: [] },
+      ] : []),
+    ],
   };
 }
 

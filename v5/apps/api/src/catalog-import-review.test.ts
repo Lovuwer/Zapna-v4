@@ -9,6 +9,89 @@ const CUSTOMER_HEADERS = { "x-zapna-store-id": "store-1", "x-zapna-outlet-id": "
 const STORE_B_OPERATOR_SCOPE = "/api/v1/stores/store-2/outlets/outlet-2/operator";
 const STORE_B_CUSTOMER_HEADERS = { "x-zapna-store-id": "store-2", "x-zapna-outlet-id": "outlet-2" };
 
+test("first-import preview exposes the same customer-facing product facts that publication makes live while exclusions stay out", async () => {
+  const provider = stubGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const snapshots = new Map([
+    ["parse-customer-preview", { version: 1, rows: [
+      ["A", "8901234567890", "Cola A 750ml", "50.00", "40.00", "8", "Cola A"],
+      ["B", "PLU-B", "Local Mix 1 pc", "30.00", "28.00", "-2", "Local"],
+      ["BROKEN", "PLU-BROKEN", "Broken Row", "30.00", "oops", "2", "Local"],
+    ] }],
+  ] as const);
+  const app = buildApp({ authorizeMappingProfile: async () => ({ ok: true }), sourceSkuPreviewBackend: stagedBackend(snapshots) });
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const presentations = [
+      { sourceProductIdentity: "A", categoryId: "cold-drinks-juices" },
+      { sourceProductIdentity: "B", categoryId: "chips-namkeens" },
+    ] as const;
+    const preview = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publication-previews`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-customer-preview",
+      parseRunVersion: 1,
+      presentations,
+    } });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(preview.json().summary.validationFailures, 1);
+    assert.equal(preview.json().customerPreview.readyListingCount, 2);
+    assert.equal(preview.json().customerPreview.products.length, 2);
+    assert.deepEqual(
+      preview.json().customerPreview.products.map(customerVisibleProductFacts),
+      [
+        {
+          name: "Cola A 750ml",
+          categoryId: "snacks-drinks",
+          soldOut: false,
+          variants: [{ label: "Cola A 750ml", price: 4000, mrp: 5000, unitLabel: "Cola A 750ml", inStock: true }],
+        },
+        {
+          name: "Local Mix 1 pc",
+          categoryId: "snacks-drinks",
+          soldOut: true,
+          variants: [{ label: "Local Mix 1 pc", price: 2800, mrp: 3000, unitLabel: "Local Mix 1 pc", inStock: false }],
+        },
+      ],
+    );
+    assert.equal(JSON.stringify(preview.json().customerPreview).includes("Broken Row"), false);
+
+    const applied = await app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-publications`, payload: {
+      mappingProfileId,
+      parseRunId: "parse-customer-preview",
+      parseRunVersion: 1,
+      presentations,
+      previewToken: preview.json().previewToken,
+    } });
+    assert.equal(applied.statusCode, 201, applied.body);
+    const live = await browse(app);
+    assert.deepEqual(live.data.products, preview.json().customerPreview.products);
+    const publishedRows = applied.json().rows.filter((row: { status: string }) => row.status === "published");
+    const localMixRow = publishedRows.find(
+      (row: { sourceProductIdentity: string }) => row.sourceProductIdentity === "B",
+    );
+    assert.deepEqual(localMixRow.warnings, [{
+      code: "catalog_import.negative_stock_clamped",
+      field: "stock",
+      message: "The source stock is retained, while online availability is set to zero.",
+    }]);
+    assert.deepEqual(
+      publishedRows.map((row: { productId: string; listingId: string }) => ({
+        productId: row.productId,
+        listingId: row.listingId,
+      })),
+      preview.json().customerPreview.products.map((product: { id: string; variants: readonly { id: string }[] }) => ({
+        productId: product.id,
+        listingId: product.variants[0]!.id,
+      })),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("golden 29 previews an extreme price collapse without mutating the customer catalog", async () => {
   const provider = stubGemini();
   const originalFetch = globalThis.fetch;
@@ -705,6 +788,26 @@ async function browse(app: ReturnType<typeof buildApp>, customerHeaders = CUSTOM
   const response = await app.inject({ method: "GET", url: "/v1/catalog/products", headers: customerHeaders });
   assert.equal(response.statusCode, 200, response.body);
   return response.json();
+}
+
+function customerVisibleProductFacts(product: {
+  name: string;
+  categoryId: string;
+  soldOut: boolean;
+  variants: readonly Readonly<{ label: string; price: number; mrp: number; unitLabel: string; inStock: boolean }>[];
+}) {
+  return {
+    name: product.name,
+    categoryId: product.categoryId,
+    soldOut: product.soldOut,
+    variants: product.variants.map((variant) => ({
+      label: variant.label,
+      price: variant.price,
+      mrp: variant.mrp,
+      unitLabel: variant.unitLabel,
+      inStock: variant.inStock,
+    })),
+  };
 }
 
 async function createConfirmedProfile(app: ReturnType<typeof buildApp>, operatorScope = OPERATOR_SCOPE): Promise<string> {

@@ -20,6 +20,22 @@ const preview: CatalogPublicationPreview = {
     quarantinedConflicts: 0,
     anomalies: 1,
   },
+  customerPreview: {
+    readyListingCount: 1,
+    products: [{
+      id: "product-1",
+      name: "Coca-Cola Original",
+      images: [],
+      categoryId: "snacks-drinks",
+      subcategoryId: "cold-drinks-juices",
+      etaMins: 0,
+      soldOut: false,
+      variants: [
+        { id: "listing-1", label: "750 ml", price: 4200, mrp: 4500, displayPrice: "₹42", displayOriginalPrice: "₹45", displayDiscount: "7% OFF", unitLabel: "750 ml", inStock: true },
+        { id: "listing-2", label: "2 L", price: 7600, mrp: 8000, displayPrice: "₹76", displayOriginalPrice: "₹80", displayDiscount: "5% OFF", unitLabel: "2 L", inStock: false },
+      ],
+    }],
+  },
   rows: [{
     sourceRowNumber: 2,
     sourceProductIdentity: "100482",
@@ -34,26 +50,29 @@ const preview: CatalogPublicationPreview = {
 afterEach(cleanup);
 
 describe("catalog publication review", () => {
-  it("shows the batch diff, calls out only unusual changes, applies once, and offers a dedicated undo", () => {
+  it("renders the real customer projection first, publishes with a consequence label, and confirms the live result", () => {
     const onPreview = vi.fn();
     const onApply = vi.fn();
     const onRollback = vi.fn();
     const { rerender } = render(<CatalogPublicationPanel enabled state={{ preview }} onPreview={onPreview} onApply={onApply} onRollback={onRollback} />);
 
-    expect(screen.getByText("Changes in this import")).toBeTruthy();
-    expect(screen.getByText("1 new listing")).toBeTruthy();
-    expect(screen.getByText("2 price / MRP changes")).toBeTruthy();
-    expect(screen.getByText("1 stock change")).toBeTruthy();
+    expect(screen.getByText("Preview your customer store")).toBeTruthy();
+    expect(screen.getByText("Coca-Cola Original")).toBeTruthy();
+    expect(screen.getByText("₹42")).toBeTruthy();
+    expect(screen.getByText("In stock")).toBeTruthy();
+    expect(screen.getByText("2 L")).toBeTruthy();
+    expect(screen.getByText("₹76")).toBeTruthy();
+    expect(screen.getByText("Out of stock")).toBeTruthy();
     expect(screen.getByText("Check these unusual changes")).toBeTruthy();
     expect(screen.getByText(/Large price change/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /approve row/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Apply import" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish 1 product" }));
     expect(onApply).toHaveBeenCalledTimes(1);
 
     rerender(<CatalogPublicationPanel enabled state={{ preview, applied: { importId: preview.importId } }} onPreview={onPreview} onApply={onApply} onRollback={onRollback} />);
-    expect(screen.getByText("Import applied")).toBeTruthy();
-    expect(screen.getByText(/restores only the store listing price, stock and availability/i)).toBeTruthy();
+    expect(screen.getByText("1 product is live")).toBeTruthy();
+    expect(screen.getByText(/customers now see the reviewed catalog/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo this import" }));
     expect(onRollback).toHaveBeenCalledTimes(1);
 
@@ -77,7 +96,7 @@ describe("catalog publication review", () => {
     expect(screen.getByText("No unusual commercial changes were detected.")).toBeTruthy();
     expect(screen.getByText(/price ₹40 → ₹39/)).toBeTruthy();
     expect(screen.getByText(/stock 8 → 7/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply import" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Publish 1 product" })).toBeTruthy();
   });
 
   it("summarizes mass disappearance once instead of rendering every missing row", () => {

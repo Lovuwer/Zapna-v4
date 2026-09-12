@@ -231,6 +231,29 @@ function ConnectedImportControlRoom(props: {
       });
       if (!active || lifecycle.signal.aborted) return;
       setSourceSkuPreviewState(preview.ok ? { data: preview.data } : { problem: preview.problem });
+
+      if (restored.currentPublication && restored.mappingProfile && restored.enrichmentReview) {
+        const publication = await props.catalogPublicationPort.preview({
+          scope: props.scope,
+          mappingProfileId: restored.mappingProfile.mappingProfileId,
+          parseRunId: restored.parseRunId,
+          parseRunVersion: restored.parseRunVersion,
+          enrichmentReviewId: restored.enrichmentReview.enrichmentReviewId,
+          signal: lifecycle.signal,
+        });
+        if (!active || lifecycle.signal.aborted) return;
+        if (!publication.ok) {
+          setCatalogPublicationState({ problem: publication.problem });
+        } else {
+          setCatalogPublicationState({
+            preview: publication.data,
+            ...(publication.data.importId === restored.currentPublication.importId
+              ? { applied: { importId: restored.currentPublication.importId } }
+              : {}),
+          });
+        }
+      }
+
       if (
         preview.ok &&
         !restored.enrichmentProposal &&
@@ -264,7 +287,7 @@ function ConnectedImportControlRoom(props: {
       }
     })();
     return () => { active = false; };
-  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.catalogEnrichmentPort, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
+  }, [lifecycle, model.parseRunId, model.parseRunVersion, props.catalogEnrichmentPort, props.catalogPublicationPort, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
 
   function resetPublicationReview() {
     setCatalogPublicationState({});
@@ -505,6 +528,7 @@ function ConnectedImportControlRoom(props: {
   return <>
     <ImportControlRoomView
       model={model}
+      setupStage={catalogEnrichmentState.accepted ? "publish" : catalogEnrichmentState.proposal ? "approval" : mappingReviewState.confirmed ? "validation" : undefined}
       onIntent={(intent) => {
         if (intent.type === "refresh") setResumeAttempt((attempt) => attempt + 1);
         void controller.dispatch(intent);

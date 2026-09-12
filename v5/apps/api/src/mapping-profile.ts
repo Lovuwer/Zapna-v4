@@ -698,6 +698,16 @@ export function registerMappingProfileRoutes(
         });
       }
 
+      let currentScope;
+      try {
+        currentScope = await catalogState.readScope(request.params.storeId, request.params.outletId);
+      } catch {
+        return reply.code(503).send({
+          code: "catalog.persistence_unavailable",
+          title: "The current customer catalog could not be read while restoring setup progress.",
+        });
+      }
+
       return reply.send({
         parseRunId: session.parseRunId,
         parseRunVersion: session.parseRunVersion,
@@ -706,6 +716,7 @@ export function registerMappingProfileRoutes(
         enrichmentProposal: enrichment.proposal,
         enrichmentReview: enrichment.review,
         enrichmentProgress: enrichment.progress,
+        currentPublication: currentScope ? { importId: currentScope.publicationKey } : null,
       });
     },
   );

@@ -12,6 +12,12 @@ const links = [
 
 export function OperatorNavigation() {
   const pathname = usePathname();
+  if (pathname === "/operator/imports" || pathname.startsWith("/operator/imports/")) {
+    return <header className="operator-setup-header">
+      <div className="operator-mark" aria-label="Zapna catalog setup"><span aria-hidden="true">Z/</span><span>operator</span></div>
+      <div className="setup-shell-state"><span className="status-dot" aria-hidden="true" />Setup in progress</div>
+    </header>;
+  }
   return <nav className="operator-nav" aria-label="Operator workspace">
     <div className="operator-mark" aria-label="Zapna operator workspace"><span aria-hidden="true">Z/</span><span>operator</span></div>
     <div className="nav-section-label">Workspace</div>

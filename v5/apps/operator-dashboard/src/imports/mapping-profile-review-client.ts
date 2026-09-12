@@ -146,12 +146,16 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
   const enrichmentProgress = input.enrichmentProgress === null || input.enrichmentProgress === undefined
     ? null
     : parseCatalogEnrichmentProgress(input.enrichmentProgress);
+  const currentPublication = input.currentPublication === null || input.currentPublication === undefined
+    ? null
+    : parseCurrentPublication(input.currentPublication);
   if (
     (input.mappingProposal !== null && !mappingProposal) ||
     (input.mappingProfile !== null && !mappingProfile) ||
     (input.enrichmentProposal !== null && !enrichmentProposal) ||
     (input.enrichmentReview !== null && !enrichmentReview) ||
-    (input.enrichmentProgress !== null && input.enrichmentProgress !== undefined && !enrichmentProgress)
+    (input.enrichmentProgress !== null && input.enrichmentProgress !== undefined && !enrichmentProgress) ||
+    (input.currentPublication !== null && input.currentPublication !== undefined && !currentPublication)
   ) return null;
   return {
     parseRunId: input.parseRunId,
@@ -161,7 +165,13 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
     enrichmentProposal,
     enrichmentReview,
     enrichmentProgress,
+    currentPublication,
   };
+}
+
+function parseCurrentPublication(input: unknown): OwnerImportSessionState["currentPublication"] {
+  if (!isRecord(input) || typeof input.importId !== "string" || !/^[0-9a-f]{64}$/i.test(input.importId)) return null;
+  return { importId: input.importId };
 }
 
 function parseProposalOutcome(input: unknown): MappingProfileProposalOutcome | null {
