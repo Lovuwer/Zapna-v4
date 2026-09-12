@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
@@ -8,12 +8,16 @@ import type {
   CanonicalVariantRecord,
   CatalogEnrichmentPublicationGuard,
   CatalogProductRecord,
-  CatalogPublicationIssue,
   CatalogPublicationResultRecord,
   CatalogState,
 } from "./catalog-state.js";
 import { CatalogEnrichmentReviewChangedError, CatalogImportReplayConflictError } from "./catalog-state.js";
 import { catalogPreviewBindingToken } from "./catalog-preview-proof.js";
+import {
+  prepareCatalogPublicationRows,
+  type CatalogPublicationMappingProfile,
+  type CatalogPublicationPreparedRow,
+} from "./catalog-publication-preparation.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
 import type { OpenFoodFactsReferenceCandidate } from "./open-food-facts-reference.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
@@ -31,22 +35,7 @@ import {
   sameSourceColumns,
 } from "./source-column-shape.js";
 
-export type CatalogPublicationMappingProfile = Readonly<{
-  mappingProfileId: string;
-  sourceShape: Readonly<{
-    sheetName: string;
-    headerRowNumber: number;
-    headers: readonly string[];
-  }>;
-  sourceProductIdentity: Readonly<{
-    sourceHeader: string;
-  }>;
-  mappings: readonly Readonly<{
-    sourceHeader: string;
-    targetField: string | null;
-    ignored: boolean;
-  }>[];
-}>;
+export type { CatalogPublicationMappingProfile } from "./catalog-publication-preparation.js";
 
 type MappingProfileLookup = (input: Readonly<{
   mappingProfileId: string;
@@ -70,7 +59,7 @@ type Presentation = Readonly<{
   categoryId: string;
 }>;
 
-type TrustedPresentation = Readonly<{
+export type CatalogPublicationTrustedPresentation = Readonly<{
   sourceProductIdentity: string;
   categoryId: string;
   displayName: string | null;
@@ -100,29 +89,13 @@ type ParsedPublicationRequest = Readonly<{
   previewToken: string | null;
 }>;
 
-type PublicationIssue = CatalogPublicationIssue;
-
 type ExistingListingLocation = Readonly<{
   productIndex: number;
   variantIndex: number;
 }>;
 
-type PreparedRow = Readonly<{
-  sourceRowNumber: number;
-  sourceProductIdentity: string | null;
-  itemCode: string | null;
-  barcode: string | null;
-  sourceName: string | null;
-  brand: string | null;
-  rawName: string | null;
-  rawCategory: string | null;
-  mrpPaise: number | null;
-  sellingPricePaise: number | null;
-  stockQuantity: number | null;
-  onlineStockQuantity: number | null;
-  errors: readonly PublicationIssue[];
-  warnings: readonly PublicationIssue[];
-}>;
+type TrustedPresentation = CatalogPublicationTrustedPresentation;
+type PreparedRow = CatalogPublicationPreparedRow;
 
 type PublicationLoadResult =
   | Readonly<{ ok: true; rows: readonly PreparedRow[]; sourceSnapshot: Readonly<{ parseRunId: string; createdAt: string }> }>
@@ -278,13 +251,9 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
-      const products: CatalogProductRecord[] = existingScope
-        ? structuredClone([...existingScope.products])
-        : [];
-      const existingListings = indexExistingListings(products);
-      const productIndexById = new Map(products.map((product, index) => [product.id, index] as const));
+      const existingListings = indexExistingListings(existingScope?.products ?? []);
       const disappearance = existingScope
-        ? recurringDisappearancePlan(existingScope.publicationKey, parsed, loaded.rows, products, existingListings)
+        ? recurringDisappearancePlan(existingScope.publicationKey, parsed, loaded.rows, existingScope.products, existingListings)
         : null;
       if (disappearance) {
         const ordinaryConfirmed = parsed.disappearanceConfirmationToken === disappearance.confirmationToken;
@@ -311,9 +280,6 @@ export function registerCatalogPublicationRoutes(
         }
       }
 
-      const presentations = new Map(
-        trustedPresentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
-      );
       let canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>;
       const gtins = new Set<string>();
       try {
@@ -346,33 +312,21 @@ export function registerCatalogPublicationRoutes(
           title: "The store or shared catalog changed after this import was reviewed. Review the current diff again before applying it.",
         });
       }
-      const canonicalDecisions: CanonicalCatalogDecision[] = [];
-      const familyProducts = familyProductPresentations(loaded.rows, presentations, canonicalVariants);
-      const publicationRows = loaded.rows.map((row) => publicationRow(
-        row,
-        presentations,
-        familyProducts,
-        products,
-        productIndexById,
-        existingListings,
-        existingScope !== null,
+      const plan = projectCatalogPublication({
+        rows: loaded.rows,
+        presentations: trustedPresentations,
+        existingProducts: existingScope?.products ?? [],
         canonicalVariants,
-        canonicalDecisions,
-      ));
-      const quarantinedGtins = new Set(
-        canonicalDecisions
-          .filter((decision): decision is Extract<CanonicalCatalogDecision, { type: "quarantine" }> =>
-            decision.type === "quarantine")
-          .map((decision) => decision.gtin),
-      );
-      const rows = publicationRows.map((row, index) => {
-        const barcode = loaded.rows[index]?.barcode;
-        const gtin = barcode ? normalizeTrustworthyGtin(barcode) : undefined;
-        return gtin && quarantinedGtins.has(gtin)
-          ? { ...row, verificationState: "Quarantined" as const }
-          : row;
+        recurringSnapshot: existingScope !== null,
+        identityScope: {
+          storeId: request.params.storeId,
+          outletId: request.params.outletId,
+        },
+        ...(disappearance
+          ? { missingSourceProductIdentities: disappearance.items.map((item) => item.sourceProductIdentity) }
+          : {}),
       });
-      if (disappearance) markMissingListingsUnavailable(products, disappearance.items);
+      const { products, rows, canonicalDecisions } = plan;
       const result: CatalogPublicationResultRecord = {
         summary: {
           total: rows.length,
@@ -467,6 +421,60 @@ export function registerCatalogPublicationRoutes(
       return reply.code(201).send(result);
     },
   );
+}
+
+export function projectCatalogPublication(input: Readonly<{
+  rows: readonly CatalogPublicationPreparedRow[];
+  presentations: readonly CatalogPublicationTrustedPresentation[];
+  existingProducts: readonly CatalogProductRecord[];
+  canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>;
+  recurringSnapshot: boolean;
+  identityScope: Readonly<{ storeId: string; outletId: string }>;
+  missingSourceProductIdentities?: readonly string[];
+}>) {
+  const products: CatalogProductRecord[] = structuredClone([...input.existingProducts]);
+  const existingListings = indexExistingListings(products);
+  const productIndexById = new Map(products.map((product, index) => [product.id, index] as const));
+  const presentations = new Map(
+    input.presentations.map((presentation) => [presentation.sourceProductIdentity, presentation]),
+  );
+  const canonicalDecisions: CanonicalCatalogDecision[] = [];
+  const familyProducts = familyProductPresentations(input.rows, presentations, input.canonicalVariants);
+  const publicationRows = input.rows.map((row) => publicationRow(
+    row,
+    presentations,
+    familyProducts,
+    products,
+    productIndexById,
+    existingListings,
+    input.recurringSnapshot,
+    input.identityScope,
+    input.canonicalVariants,
+    canonicalDecisions,
+  ));
+  const quarantinedGtins = new Set(
+    canonicalDecisions
+      .filter((decision): decision is Extract<CanonicalCatalogDecision, { type: "quarantine" }> =>
+        decision.type === "quarantine")
+      .map((decision) => decision.gtin),
+  );
+  const rows = publicationRows.map((row, index) => {
+    const barcode = input.rows[index]?.barcode;
+    const gtin = barcode ? normalizeTrustworthyGtin(barcode) : undefined;
+    return gtin && quarantinedGtins.has(gtin)
+      ? { ...row, verificationState: "Quarantined" as const }
+      : row;
+  });
+
+  if (input.missingSourceProductIdentities?.length) {
+    const missing = input.missingSourceProductIdentities.flatMap((sourceProductIdentity) => {
+      const location = existingListings.get(sourceProductIdentity);
+      return location ? [{ sourceProductIdentity, location }] : [];
+    });
+    markMissingListingsUnavailable(products, missing);
+  }
+
+  return { products, rows, canonicalDecisions } as const;
 }
 
 function familyProductPresentations(
@@ -596,6 +604,7 @@ function publicationRow(
   productIndexById: Map<string, number>,
   existingListings: ReadonlyMap<string, ExistingListingLocation>,
   recurringSnapshot: boolean,
+  identityScope: Readonly<{ storeId: string; outletId: string }>,
   canonicalVariants: ReadonlyMap<string, CanonicalVariantRecord>,
   canonicalDecisions: CanonicalCatalogDecision[],
 ) {
@@ -677,7 +686,7 @@ function publicationRow(
         canonicalVariantId: canonicalVariant.canonicalVariantId,
       });
     }
-    return reusedCanonicalPublicationRow(row, reusableCanonical, products, productIndexById);
+    return reusedCanonicalPublicationRow(row, reusableCanonical, products, productIndexById, identityScope);
   }
   if (recurringSnapshot && !presentation) {
     return {
@@ -707,10 +716,20 @@ function publicationRow(
   }
 
   const placement = categoryPlacement(presentation.categoryId)!;
-  const productId = presentation.productFamily?.productId ?? randomUUID();
+  const productId = presentation.productFamily?.productId ?? deterministicCatalogIdentity(
+    "product",
+    identityScope.storeId,
+    identityScope.outletId,
+    sourceProductIdentity,
+  );
   const familyProductPresentation = presentation.productFamily ? familyProducts.get(productId) : undefined;
   const familyProduct = familyProductPresentation?.product;
-  const listingId = randomUUID();
+  const listingId = deterministicCatalogIdentity(
+    "listing",
+    identityScope.storeId,
+    identityScope.outletId,
+    sourceProductIdentity,
+  );
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
   const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
@@ -806,7 +825,7 @@ function publicationRow(
         ),
       },
       canonicalVariant: {
-        canonicalVariantId: randomUUID(),
+        canonicalVariantId: deterministicCatalogIdentity("canonical-variant", gtin),
         gtin,
         verificationState: "Verified",
         product: canonicalProduct,
@@ -1287,8 +1306,14 @@ function reusedCanonicalPublicationRow(
   canonicalVariant: CanonicalVariantRecord,
   products: CatalogProductRecord[],
   productIndexById: Map<string, number>,
+  identityScope: Readonly<{ storeId: string; outletId: string }>,
 ) {
-  const listingId = randomUUID();
+  const listingId = deterministicCatalogIdentity(
+    "listing",
+    identityScope.storeId,
+    identityScope.outletId,
+    row.sourceProductIdentity!,
+  );
   const sellingPricePaise = row.sellingPricePaise!;
   const sourceMrpPaise = row.mrpPaise;
   const customerMrpPaise = sourceMrpPaise ?? sellingPricePaise;
@@ -1434,177 +1459,14 @@ async function loadValidatedRows(
     return mappingDriftFailure();
   }
 
-  const columns = columnIndexes(profile);
-  const identityIndex = profile.sourceShape.headers.indexOf(profile.sourceProductIdentity.sourceHeader);
-  if (identityIndex < 0) return incompatibleContract();
-
-  const prepared = inputRows.map((row) => prepareRow(row, columns, identityIndex));
-  const identityRows = new Map<string, number[]>();
-  for (const [index, row] of prepared.entries()) {
-    if (!row.sourceProductIdentity) continue;
-    const matches = identityRows.get(row.sourceProductIdentity) ?? [];
-    matches.push(index);
-    identityRows.set(row.sourceProductIdentity, matches);
-  }
-
-  for (const matches of identityRows.values()) {
-    if (matches.length < 2) continue;
-    for (const index of matches) {
-      prepared[index]!.errors.push({
-        code: "catalog_import.duplicate_identity",
-        field: "sourceProductIdentity",
-        message: "This source product identity appears on more than one row. Review the duplicate rows before importing.",
-      });
-    }
-  }
+  const prepared = prepareCatalogPublicationRows(profile, inputRows);
+  if (!prepared) return incompatibleContract();
 
   return {
     ok: true,
     rows: prepared,
     sourceSnapshot: { parseRunId: input.parseRunId, createdAt: summaryResult.data.createdAt },
   };
-}
-
-function prepareRow(
-  row: Readonly<{
-    sourceRowNumber: number;
-    values: readonly string[];
-    rawValues: readonly string[];
-    issueCodes: readonly string[];
-  }>,
-  columns: Readonly<{
-    itemCode?: number;
-    barcode?: number;
-    displayName?: number;
-    brand?: number;
-    category?: number;
-    mrp?: number;
-    sellingPrice?: number;
-    stock?: number;
-  }>,
-  identityIndex: number,
-): {
-  sourceRowNumber: number;
-  sourceProductIdentity: string | null;
-  itemCode: string | null;
-  barcode: string | null;
-  sourceName: string | null;
-  brand: string | null;
-  rawName: string | null;
-  rawCategory: string | null;
-  mrpPaise: number | null;
-  sellingPricePaise: number | null;
-  stockQuantity: number | null;
-  onlineStockQuantity: number | null;
-  errors: PublicationIssue[];
-  warnings: PublicationIssue[];
-} {
-  const errors: PublicationIssue[] = [...new Set(row.issueCodes)].map((code) => ({
-    code,
-    field: "sourceRow",
-    message: "The staged parser reported a blocking issue for this row. Review it before publication.",
-  }));
-  const warnings: PublicationIssue[] = [];
-  const sourceProductIdentity = normalizedText(sourceValue(row.values, identityIndex));
-  const itemCode = normalizedText(sourceValue(row.values, columns.itemCode));
-  const barcode = normalizedText(sourceValue(row.values, columns.barcode));
-  const sourceName = normalizedText(sourceValue(row.values, columns.displayName));
-  const brand = normalizedText(sourceValue(row.values, columns.brand));
-  const rawName = sourceValue(row.rawValues, columns.displayName);
-  const rawCategory = sourceValue(row.rawValues, columns.category);
-  const rawMrp = sourceValue(row.values, columns.mrp);
-  const rawSellingPrice = sourceValue(row.values, columns.sellingPrice);
-  const rawStock = sourceValue(row.values, columns.stock);
-
-  if (!sourceProductIdentity) {
-    errors.push({
-      code: "catalog_import.missing_required_field",
-      field: "sourceProductIdentity",
-      message: "This row has no value in the chosen product identifier column.",
-    });
-  }
-  if (!sourceName) {
-    errors.push({
-      code: "catalog_import.missing_required_field",
-      field: "displayName",
-      message: "A product name is required for this Source SKU.",
-    });
-  }
-
-  const sellingPricePaise = parseMoneyField(rawSellingPrice, true, "sellingPrice", errors);
-  const mrpPaise = parseMoneyField(rawMrp, false, "mrp", errors);
-  if (sellingPricePaise !== null && mrpPaise !== null && sellingPricePaise > mrpPaise) {
-    errors.push({
-      code: "catalog_import.price_above_mrp",
-      field: "sellingPrice",
-      message: "Selling price cannot be higher than MRP.",
-    });
-  }
-
-  const stockQuantity = parseStockField(rawStock, errors);
-  const onlineStockQuantity = stockQuantity === null ? null : Math.max(stockQuantity, 0);
-  if (stockQuantity !== null && stockQuantity < 0) {
-    warnings.push({
-      code: "catalog_import.negative_stock_clamped",
-      field: "stock",
-      message: "The source stock is retained, while online availability is set to zero.",
-    });
-  }
-
-  return {
-    sourceRowNumber: row.sourceRowNumber,
-    sourceProductIdentity,
-    itemCode,
-    barcode,
-    sourceName,
-    brand,
-    rawName,
-    rawCategory,
-    mrpPaise,
-    sellingPricePaise,
-    stockQuantity,
-    onlineStockQuantity,
-    errors,
-    warnings,
-  };
-}
-
-function columnIndexes(profile: CatalogPublicationMappingProfile): {
-  itemCode?: number;
-  barcode?: number;
-  displayName?: number;
-  brand?: number;
-  category?: number;
-  mrp?: number;
-  sellingPrice?: number;
-  stock?: number;
-} {
-  const indexes: {
-    itemCode?: number;
-    barcode?: number;
-    displayName?: number;
-    brand?: number;
-    category?: number;
-    mrp?: number;
-    sellingPrice?: number;
-    stock?: number;
-  } = {};
-  for (const mapping of profile.mappings) {
-    if (mapping.ignored || mapping.targetField === null) continue;
-    const index = profile.sourceShape.headers.indexOf(mapping.sourceHeader);
-    if (index < 0) continue;
-    switch (mapping.targetField) {
-      case "item_code": indexes.itemCode = index; break;
-      case "barcode": indexes.barcode = index; break;
-      case "display_name": indexes.displayName = index; break;
-      case "brand": indexes.brand = index; break;
-      case "category": indexes.category = index; break;
-      case "mrp_paise": indexes.mrp = index; break;
-      case "selling_price_paise": indexes.sellingPrice = index; break;
-      case "stock_quantity": indexes.stock = index; break;
-    }
-  }
-  return indexes;
 }
 
 async function loadStagedRows(
@@ -1834,91 +1696,16 @@ function exactPublicationKey(input: ParsedPublicationRequest): string {
     .digest("hex");
 }
 
-function sourceValue(values: readonly string[], index: number | undefined): string | null {
-  return index === undefined || index < 0 ? null : values[index] ?? "";
-}
-
-function normalizedText(value: string | null): string | null {
-  if (value === null) return null;
-  const normalized = value.trim();
-  return normalized.length === 0 ? null : normalized;
-}
-
-function parseMoneyField(
-  raw: string | null,
-  required: boolean,
-  field: "mrp" | "sellingPrice",
-  errors: PublicationIssue[],
-): number | null {
-  if (raw === null || raw.trim().length === 0) {
-    if (required) {
-      errors.push({
-        code: "catalog_import.missing_price",
-        field,
-        message: "A selling price is required for this Source SKU.",
-      });
-    }
-    return null;
-  }
-
-  const parsed = parseMoney(raw);
-  if (parsed === null || parsed <= 0) {
-    errors.push({
-      code: "catalog_import.missing_price",
-      field,
-      message: `${field === "mrp" ? "MRP" : "Selling price"} must be a positive amount with no more than two non-zero decimal places.`,
-    });
-    return null;
-  }
-  return parsed;
-}
-
-function parseMoney(value: string): number | null {
-  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
-  if (!match) return null;
-  const fraction = match[3] ?? "";
-  if (fraction.length > 2 && /[^0]/.test(fraction.slice(2))) return null;
-
-  const wholePaise = BigInt(match[2]!) * 100n;
-  const fractionPaise = BigInt(fraction.slice(0, 2).padEnd(2, "0") || "0");
-  const amount = wholePaise + fractionPaise;
-  const signedAmount = match[1] === "-" ? -amount : amount;
-  if (signedAmount > BigInt(Number.MAX_SAFE_INTEGER) || signedAmount < BigInt(Number.MIN_SAFE_INTEGER)) return null;
-  return Number(signedAmount);
-}
-
-function parseStockField(raw: string | null, errors: PublicationIssue[]): number | null {
-  if (raw === null || raw.trim().length === 0) {
-    errors.push({
-      code: "catalog_import.missing_stock",
-      field: "stock",
-      message: "A packaged stock quantity is required for this Source SKU.",
-    });
-    return null;
-  }
-
-  const match = raw.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
-  const fraction = match?.[3] ?? "";
-  if (!match || /[^0]/.test(fraction)) {
-    errors.push({
-      code: "catalog_import.missing_stock",
-      field: "stock",
-      message: "Packaged stock must be a whole quantity; fractional or malformed values are not guessed.",
-    });
-    return null;
-  }
-
-  const whole = BigInt(match[2]!);
-  const signedQuantity = match[1] === "-" ? -whole : whole;
-  if (signedQuantity > BigInt(Number.MAX_SAFE_INTEGER) || signedQuantity < BigInt(Number.MIN_SAFE_INTEGER)) {
-    errors.push({
-      code: "catalog_import.missing_stock",
-      field: "stock",
-      message: "This stock quantity is outside the supported safe range.",
-    });
-    return null;
-  }
-  return Number(signedQuantity);
+function deterministicCatalogIdentity(kind: "product" | "listing" | "canonical-variant", ...parts: readonly string[]): string {
+  const chars = createHash("sha256")
+    .update(JSON.stringify({ version: "v5-catalog-identity-v1", kind, parts }))
+    .digest("hex")
+    .slice(0, 32)
+    .split("");
+  chars[12] = "8";
+  chars[16] = ((Number.parseInt(chars[16]!, 16) & 0x3) | 0x8).toString(16);
+  const hex = chars.join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 function formatPaise(paise: number): string {

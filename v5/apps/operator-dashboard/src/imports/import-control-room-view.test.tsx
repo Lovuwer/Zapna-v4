@@ -12,10 +12,20 @@ afterEach(cleanup);
 describe("import control room view", () => {
   it("renders a backend-owned empty state without fake progress", () => {
     render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
-    expect(screen.getByRole("heading", { name: "Import control room" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Start with a supplier sheet" })).toBeTruthy();
-    expect(screen.getByText("No local state has been inferred.")).toBeTruthy();
-    expect(screen.getByRole("list", { name: "Import run progress" }).getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("heading", { name: "Set up your customer catalog" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Upload your inventory" })).toBeTruthy();
+    expect(screen.getByText(/upload a current inventory export to begin/i)).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Catalog setup progress" }).getAttribute("tabindex")).toBe("0");
+  });
+
+  it("keeps backend lifecycle coordinates out of the primary first-catalog surface", () => {
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 42 })} onIntent={() => {}} />);
+    const primary = [".page-header", ".rail", ".workspace"]
+      .map((selector) => view.container.querySelector(selector)?.textContent ?? "")
+      .join(" ");
+    expect(primary).not.toMatch(/import control room|server version|preview hash|apply ledger|provider mode|parse run|mapping run|server-owned|backend-owned|v2-\d+/i);
+    expect(primary).not.toContain("42");
+    expect(view.getByText("Technical details")).toBeTruthy();
   });
 
   it("golden 02 detects a clean CSV table before upload", async () => {

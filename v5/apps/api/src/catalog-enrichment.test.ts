@@ -1251,6 +1251,13 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     assert.equal(publication.statusCode, 201);
     assert.deepEqual(publication.json().summary, { total: 4, published: 3, unpublished: 1 });
 
+    const ownerSession = await app.inject({
+      method: "GET",
+      url: `${OPERATOR_SCOPE}/owner-import-session?parseRunId=${PARSE_RUN_ID}&parseRunVersion=${PARSE_RUN_VERSION}`,
+    });
+    assert.equal(ownerSession.statusCode, 200, ownerSession.body);
+    assert.match(ownerSession.json().currentPublication.importId, /^[0-9a-f]{64}$/);
+
     const browse = await app.inject({
       method: "GET",
       url: "/v1/catalog/products",

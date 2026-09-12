@@ -95,6 +95,7 @@ export type OwnerImportSessionState = Readonly<{
   enrichmentProposal: CatalogEnrichmentProposal | null;
   enrichmentReview: CatalogEnrichmentAcceptance | null;
   enrichmentProgress: CatalogEnrichmentProgress | null;
+  currentPublication: Readonly<{ importId: string }> | null;
 }>;
 
 export type MappingProfileReviewPort = Readonly<{

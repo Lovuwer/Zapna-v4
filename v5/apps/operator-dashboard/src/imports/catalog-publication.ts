@@ -30,6 +30,32 @@ export type CatalogPublicationPreviewRow = Readonly<{
   anomalies: readonly CatalogPublicationAnomaly[];
 }>;
 
+export type CatalogPublicationCustomerVariant = Readonly<{
+  id: string;
+  label: string;
+  price: number;
+  mrp: number;
+  displayPrice: string;
+  displayOriginalPrice?: string;
+  displayDiscount?: string;
+  unitLabel: string;
+  inStock: boolean;
+}>;
+
+export type CatalogPublicationCustomerProduct = Readonly<{
+  id: string;
+  name: string;
+  images: readonly string[];
+  categoryId: string;
+  subcategoryId?: string;
+  etaMins: number;
+  brand?: string;
+  isVeg?: boolean;
+  tagline?: string;
+  soldOut: boolean;
+  variants: readonly CatalogPublicationCustomerVariant[];
+}>;
+
 export type CatalogPublicationPreview = Readonly<{
   importId: string;
   previewToken: string;
@@ -45,6 +71,10 @@ export type CatalogPublicationPreview = Readonly<{
     validationFailures: number;
     quarantinedConflicts: number;
     anomalies: number;
+  }>;
+  customerPreview: Readonly<{
+    readyListingCount: number;
+    products: readonly CatalogPublicationCustomerProduct[];
   }>;
   rows: readonly CatalogPublicationPreviewRow[];
   disappearance?: Readonly<{
@@ -197,7 +227,7 @@ function scopePath(scope: Readonly<{ storeId: string; outletId: string }>, resou
 }
 
 function parsePreview(input: unknown): CatalogPublicationPreview | null {
-  if (!isRecord(input) || !hexHash(input.importId) || !hexHash(input.previewToken) || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.summary) || !Array.isArray(input.rows)) return null;
+  if (!isRecord(input) || !hexHash(input.importId) || !hexHash(input.previewToken) || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.summary) || !isRecord(input.customerPreview) || !Array.isArray(input.rows)) return null;
   const summary = input.summary;
   const countKeys = ["createdListings", "priceMrpChanges", "stockChanges", "newlyUnavailable", "enrichmentExceptions", "validationFailures", "quarantinedConflicts", "anomalies"] as const;
   if (countKeys.some((key) => !nonNegativeInteger(summary[key]))) return null;
@@ -207,6 +237,8 @@ function parsePreview(input: unknown): CatalogPublicationPreview | null {
     if (!row) return null;
     rows.push(row);
   }
+  const customerPreview = parseCustomerPreview(input.customerPreview);
+  if (!customerPreview) return null;
   let disappearance: CatalogPublicationPreview["disappearance"];
   if (input.disappearance !== undefined) {
     if (!isRecord(input.disappearance) || !nonNegativeInteger(input.disappearance.count) || typeof input.disappearance.suspiciousMassDisappearance !== "boolean" || !hexHash(input.disappearance.confirmationToken) || (input.disappearance.massDisappearanceConfirmationToken !== undefined && !hexHash(input.disappearance.massDisappearanceConfirmationToken))) return null;
@@ -233,8 +265,58 @@ function parsePreview(input: unknown): CatalogPublicationPreview | null {
       quarantinedConflicts: summary.quarantinedConflicts as number,
       anomalies: summary.anomalies as number,
     },
+    customerPreview,
     rows,
     ...(disappearance ? { disappearance } : {}),
+  };
+}
+
+function parseCustomerPreview(input: Record<string, unknown>): CatalogPublicationPreview["customerPreview"] | null {
+  if (!nonNegativeInteger(input.readyListingCount) || !Array.isArray(input.products)) return null;
+  const products: CatalogPublicationCustomerProduct[] = [];
+  for (const raw of input.products) {
+    const product = parseCustomerProduct(raw);
+    if (!product) return null;
+    products.push(product);
+  }
+  return { readyListingCount: input.readyListingCount, products };
+}
+
+function parseCustomerProduct(input: unknown): CatalogPublicationCustomerProduct | null {
+  if (!isRecord(input) || typeof input.id !== "string" || !input.id || typeof input.name !== "string" || !input.name || !Array.isArray(input.images) || input.images.some((image) => typeof image !== "string") || typeof input.categoryId !== "string" || !input.categoryId || (input.subcategoryId !== undefined && typeof input.subcategoryId !== "string") || !nonNegativeInteger(input.etaMins) || (input.brand !== undefined && typeof input.brand !== "string") || (input.isVeg !== undefined && typeof input.isVeg !== "boolean") || (input.tagline !== undefined && typeof input.tagline !== "string") || typeof input.soldOut !== "boolean" || !Array.isArray(input.variants)) return null;
+  const variants: CatalogPublicationCustomerVariant[] = [];
+  for (const raw of input.variants) {
+    const variant = parseCustomerVariant(raw);
+    if (!variant) return null;
+    variants.push(variant);
+  }
+  return {
+    id: input.id,
+    name: input.name,
+    images: input.images as string[],
+    categoryId: input.categoryId,
+    ...(typeof input.subcategoryId === "string" ? { subcategoryId: input.subcategoryId } : {}),
+    etaMins: input.etaMins,
+    ...(typeof input.brand === "string" ? { brand: input.brand } : {}),
+    ...(typeof input.isVeg === "boolean" ? { isVeg: input.isVeg } : {}),
+    ...(typeof input.tagline === "string" ? { tagline: input.tagline } : {}),
+    soldOut: input.soldOut,
+    variants,
+  };
+}
+
+function parseCustomerVariant(input: unknown): CatalogPublicationCustomerVariant | null {
+  if (!isRecord(input) || typeof input.id !== "string" || !input.id || typeof input.label !== "string" || !input.label || !safeInteger(input.price) || !safeInteger(input.mrp) || typeof input.displayPrice !== "string" || (input.displayOriginalPrice !== undefined && typeof input.displayOriginalPrice !== "string") || (input.displayDiscount !== undefined && typeof input.displayDiscount !== "string") || typeof input.unitLabel !== "string" || typeof input.inStock !== "boolean") return null;
+  return {
+    id: input.id,
+    label: input.label,
+    price: input.price,
+    mrp: input.mrp,
+    displayPrice: input.displayPrice,
+    ...(typeof input.displayOriginalPrice === "string" ? { displayOriginalPrice: input.displayOriginalPrice } : {}),
+    ...(typeof input.displayDiscount === "string" ? { displayDiscount: input.displayDiscount } : {}),
+    unitLabel: input.unitLabel,
+    inStock: input.inStock,
   };
 }
 

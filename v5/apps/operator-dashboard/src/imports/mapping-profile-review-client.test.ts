@@ -66,6 +66,7 @@ describe("mapping profile review client", () => {
           },
           enrichmentProposal: null,
           enrichmentReview: null,
+          currentPublication: { importId: "a".repeat(64) },
         }), { status: 200, headers: { "content-type": "application/json" } });
       },
     });
@@ -76,7 +77,13 @@ describe("mapping profile review client", () => {
       parseRunVersion: 7,
     });
 
-    expect(result).toMatchObject({ ok: true, data: { mappingProfile: { mappingProfileId: "profile-7" } } });
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        mappingProfile: { mappingProfileId: "profile-7" },
+        currentPublication: { importId: "a".repeat(64) },
+      },
+    });
     expect(requestedMethod).toBe("GET");
     expect(requestedUrl).toBe("/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?parseRunId=parse-7&parseRunVersion=7");
   });

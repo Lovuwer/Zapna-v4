@@ -52,10 +52,14 @@ function ProposalReview(props: Readonly<{
   onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
 }>) {
   const [identity, setIdentity] = useState(props.proposal.sourceProductIdentity.recommendedSourceHeader ?? "");
+  const [showAllColumns, setShowAllColumns] = useState(false);
   const [decisions, setDecisions] = useState<Readonly<Record<string, MappingTargetField | null | undefined>>>(() => Object.fromEntries(
     props.proposal.mappingRows.map((row) => [row.sourceHeader, row.suggestedField ?? undefined])
   ));
   const complete = identity.length > 0 && props.proposal.mappingRows.every((row) => decisions[row.sourceHeader] !== undefined);
+  const attentionRows = props.proposal.mappingRows.filter((row) => row.needsReview || row.suggestedField === null);
+  const safeRows = props.proposal.mappingRows.filter((row) => !row.needsReview && row.suggestedField !== null);
+  const visibleRows = showAllColumns ? props.proposal.mappingRows : attentionRows;
 
   function setDecision(sourceHeader: string, value: string) {
     setDecisions((current) => ({
@@ -88,11 +92,12 @@ function ProposalReview(props: Readonly<{
   return <section aria-labelledby="mapping-review-title">
     <p className="section-label">Review mapping</p>
     <h3 id="mapping-review-title">We think we understood your inventory file</h3>
-    <p className="muted-copy">Check each source column using the examples below. Change anything that is wrong, or explicitly ignore a column Zapna does not need.</p>
-    <div className="table-wrap"><table>
+    <p className="muted-copy">Zapna matched {safeRows.length} of {props.proposal.mappingRows.length} columns confidently. Review only the {attentionRows.length} column{attentionRows.length === 1 ? "" : "s"} that still need your input.</p>
+    <div className="mapping-summary" role="status"><strong>Matched {safeRows.length} of {props.proposal.mappingRows.length} columns</strong><span>{attentionRows.length === 0 ? "No column exceptions." : `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention.`}</span></div>
+    {visibleRows.length > 0 ? <div className="table-wrap"><table>
       <caption className="sr-only">Inventory column mapping review</caption>
       <thead><tr><th scope="col">Source column</th><th scope="col">Examples</th><th scope="col">Use as</th><th scope="col">Why</th></tr></thead>
-      <tbody>{props.proposal.mappingRows.map((row) => <tr key={row.sourceHeader}>
+      <tbody>{visibleRows.map((row) => <tr key={row.sourceHeader}>
         <th scope="row">{row.sourceHeader}</th>
         <td>{row.examples.length ? row.examples.join(", ") : "No populated examples"}</td>
         <td><select aria-label={`${row.sourceHeader} meaning`} value={decisionValue(decisions[row.sourceHeader], row.sourceHeader === identity)} onChange={(event) => setDecision(row.sourceHeader, event.target.value)}>
@@ -103,7 +108,8 @@ function ProposalReview(props: Readonly<{
         </select></td>
         <td>{humanReason(row)}</td>
       </tr>)}</tbody>
-    </table></div>
+    </table></div> : null}
+    {safeRows.length > 0 ? <button type="button" className="secondary-button mapping-inspect-all" aria-expanded={showAllColumns} onClick={() => setShowAllColumns((current) => !current)}>{showAllColumns ? "Show only columns needing attention" : "Review all columns"}</button> : null}
 
     <fieldset>
       <legend>Which column uniquely identifies a product in your software?</legend>

@@ -7,7 +7,7 @@ import type {
 } from "./catalog-state.js";
 import { PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
 
-interface CustomerCatalogVariant {
+export interface CustomerCatalogVariant {
   id: string;
   label: string;
   price: number;
@@ -19,7 +19,7 @@ interface CustomerCatalogVariant {
   inStock: boolean;
 }
 
-interface CustomerCatalogProduct {
+export interface CustomerCatalogProduct {
   id: string;
   name: string;
   images: string[];
@@ -138,7 +138,7 @@ function toCustomerVariant(record: CatalogVariantRecord): CustomerCatalogVariant
   };
 }
 
-function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct {
+export function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct {
   const variants = [...record.variants].sort(compareDefaultFirst).map(toCustomerVariant);
   return {
     id: record.id,
@@ -153,6 +153,10 @@ function toCustomerProduct(record: CatalogProductRecord): CustomerCatalogProduct
     soldOut: variants.every((variant) => !variant.inStock),
     variants,
   };
+}
+
+export function toCustomerProducts(records: readonly CatalogProductRecord[]): CustomerCatalogProduct[] {
+  return records.map(toCustomerProduct);
 }
 
 function exactHeader(value: string | string[] | undefined): string | null {
