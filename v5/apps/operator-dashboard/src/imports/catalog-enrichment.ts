@@ -94,12 +94,33 @@ export type CatalogEnrichmentReferenceEvidence = Readonly<{
   reason?: string;
 }>;
 
+export type CatalogEnrichmentReadyProductExample = Readonly<{
+  sourceProductIdentity: string;
+  sourceName: string;
+  displayName: string;
+  categoryId: string;
+  familyName: string;
+  variantLabel: string;
+}>;
+
+export type CatalogEnrichmentExcludedProductExample = Readonly<{
+  sourceRowNumber: number;
+  sourceProductIdentity: string | null;
+  sourceName: string | null;
+  issueCodes: readonly string[];
+}>;
+
 export type CatalogEnrichmentProposal = Readonly<{
   proposalId: string;
   mappingProfileId: string;
   parseRunId: string;
   parseRunVersion: number;
   taxonomy: readonly CatalogEnrichmentTaxonomyCategory[];
+  products: Readonly<{
+    summary: Readonly<{ ready: number; attention: number; excluded: number }>;
+    readyExamples: readonly CatalogEnrichmentReadyProductExample[];
+    excludedExamples: readonly CatalogEnrichmentExcludedProductExample[];
+  }>;
   names: Readonly<{
     summary: Readonly<{ ready: number; attention: number }>;
     examples: readonly CatalogEnrichmentNameProposal[];
@@ -292,12 +313,13 @@ export function createCatalogEnrichmentClient(options: Readonly<{
 }
 
 export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmentProposal | null {
-  if (!isRecord(input) || typeof input.proposalId !== "string" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !Array.isArray(input.taxonomy) || !isRecord(input.names) || !isRecord(input.categories) || !isRecord(input.families) || !isRecord(input.references)) return null;
+  if (!isRecord(input) || typeof input.proposalId !== "string" || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !Array.isArray(input.taxonomy) || !isRecord(input.products) || !isRecord(input.names) || !isRecord(input.categories) || !isRecord(input.families) || !isRecord(input.references)) return null;
+  const productSummary = parseProductSummary(input.products.summary);
   const namesSummary = parseSummary(input.names.summary);
   const categorySummary = parseSummary(input.categories.summary);
   const familySummary = parseFamilySummary(input.families.summary);
   const referenceSummary = parseReferenceSummary(input.references.summary);
-  if (!namesSummary || !categorySummary || !familySummary || !referenceSummary || !Array.isArray(input.names.examples) || !Array.isArray(input.names.attention) || !Array.isArray(input.categories.sourceCategoryMappings) || !Array.isArray(input.categories.individualMappings) || !Array.isArray(input.categories.attention) || !Array.isArray(input.families.examples) || !Array.isArray(input.families.attention) || !Array.isArray(input.references.examples) || !Array.isArray(input.references.conflicts)) return null;
+  if (!productSummary || !namesSummary || !categorySummary || !familySummary || !referenceSummary || !Array.isArray(input.products.readyExamples) || !Array.isArray(input.products.excludedExamples) || !Array.isArray(input.names.examples) || !Array.isArray(input.names.attention) || !Array.isArray(input.categories.sourceCategoryMappings) || !Array.isArray(input.categories.individualMappings) || !Array.isArray(input.categories.attention) || !Array.isArray(input.families.examples) || !Array.isArray(input.families.attention) || !Array.isArray(input.references.examples) || !Array.isArray(input.references.conflicts)) return null;
 
   const examples = input.names.examples.map(parseNameProposal);
   const nameAttention = input.names.attention.map(parseNameProposal);
@@ -308,7 +330,9 @@ export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmen
   const familyAttention = input.families.attention.map(parseFamilyProposal);
   const referenceExamples = input.references.examples.map(parseReferenceEvidence);
   const referenceConflicts = input.references.conflicts.map(parseReferenceEvidence);
-  if (examples.some((item) => item === null) || nameAttention.some((item) => item === null) || sourceCategoryMappings.some((item) => item === null) || individualMappings.some((item) => item === null) || taxonomy.some((item) => item === null) || familyExamples.some((item) => item === null) || familyAttention.some((item) => item === null) || referenceExamples.some((item) => item === null) || referenceConflicts.some((item) => item === null)) return null;
+  const readyProductExamples = input.products.readyExamples.map(parseReadyProductExample);
+  const excludedProductExamples = input.products.excludedExamples.map(parseExcludedProductExample);
+  if (readyProductExamples.some((item) => item === null) || excludedProductExamples.some((item) => item === null) || examples.some((item) => item === null) || nameAttention.some((item) => item === null) || sourceCategoryMappings.some((item) => item === null) || individualMappings.some((item) => item === null) || taxonomy.some((item) => item === null) || familyExamples.some((item) => item === null) || familyAttention.some((item) => item === null) || referenceExamples.some((item) => item === null) || referenceConflicts.some((item) => item === null)) return null;
 
   const categoryAttention: Array<CatalogEnrichmentSourceCategoryProposal | CatalogEnrichmentIndividualCategoryProposal> = [];
   for (const raw of input.categories.attention) {
@@ -327,6 +351,11 @@ export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmen
     parseRunId: input.parseRunId,
     parseRunVersion: input.parseRunVersion,
     taxonomy: taxonomy as CatalogEnrichmentTaxonomyCategory[],
+    products: {
+      summary: productSummary,
+      readyExamples: readyProductExamples as CatalogEnrichmentReadyProductExample[],
+      excludedExamples: excludedProductExamples as CatalogEnrichmentExcludedProductExample[],
+    },
     names: {
       summary: namesSummary,
       examples: examples as CatalogEnrichmentNameProposal[],
@@ -349,6 +378,33 @@ export function parseCatalogEnrichmentProposal(input: unknown): CatalogEnrichmen
       conflicts: referenceConflicts as CatalogEnrichmentReferenceEvidence[],
     },
     ...(progress ? { progress } : {}),
+  };
+}
+
+function parseProductSummary(input: unknown): { ready: number; attention: number; excluded: number } | null {
+  if (!isRecord(input) || !nonNegativeInteger(input.ready) || !nonNegativeInteger(input.attention) || !nonNegativeInteger(input.excluded)) return null;
+  return { ready: input.ready, attention: input.attention, excluded: input.excluded };
+}
+
+function parseReadyProductExample(input: unknown): CatalogEnrichmentReadyProductExample | null {
+  if (!isRecord(input) || typeof input.sourceProductIdentity !== "string" || typeof input.sourceName !== "string" || typeof input.displayName !== "string" || typeof input.categoryId !== "string" || typeof input.familyName !== "string" || typeof input.variantLabel !== "string") return null;
+  return {
+    sourceProductIdentity: input.sourceProductIdentity,
+    sourceName: input.sourceName,
+    displayName: input.displayName,
+    categoryId: input.categoryId,
+    familyName: input.familyName,
+    variantLabel: input.variantLabel,
+  };
+}
+
+function parseExcludedProductExample(input: unknown): CatalogEnrichmentExcludedProductExample | null {
+  if (!isRecord(input) || !positiveInteger(input.sourceRowNumber) || (input.sourceProductIdentity !== null && typeof input.sourceProductIdentity !== "string") || (input.sourceName !== null && typeof input.sourceName !== "string") || !Array.isArray(input.issueCodes) || !input.issueCodes.every((code) => typeof code === "string")) return null;
+  return {
+    sourceRowNumber: input.sourceRowNumber,
+    sourceProductIdentity: input.sourceProductIdentity as string | null,
+    sourceName: input.sourceName as string | null,
+    issueCodes: input.issueCodes as string[],
   };
 }
 

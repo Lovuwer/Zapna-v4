@@ -22,7 +22,7 @@ export function MappingProfileReviewPanel(props: Readonly<{
   enabled: boolean;
   state: MappingProfileReviewViewState;
   onReview(aiSampleDisclosureAcknowledged: boolean): void;
-  onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
+  onConfirm(mappings: readonly MappingDecision[]): void;
 }>) {
   if (props.state.confirmed) return <SavedProfile profile={props.state.confirmed} />;
   if (props.state.proposal) return <ProposalReview key={props.state.proposal.proposalId} proposal={props.state.proposal} busy={Boolean(props.state.busy)} problem={props.state.problem} onConfirm={props.onConfirm} />;
@@ -50,14 +50,14 @@ function ProposalReview(props: Readonly<{
   proposal: MappingProfileProposal;
   busy: boolean;
   problem?: Readonly<{ title: string; retryable: boolean }>;
-  onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
+  onConfirm(mappings: readonly MappingDecision[]): void;
 }>) {
-  const [identity, setIdentity] = useState(props.proposal.sourceProductIdentity.recommendedSourceHeader ?? "");
+  const identity = props.proposal.sourceProductIdentity.sourceHeader;
   const [showAllColumns, setShowAllColumns] = useState(false);
   const [decisions, setDecisions] = useState<Readonly<Record<string, MappingTargetField | null | undefined>>>(() => Object.fromEntries(
-    props.proposal.mappingRows.map((row) => [row.sourceHeader, row.suggestedField ?? undefined])
+    props.proposal.mappingRows.map((row) => [row.sourceHeader, row.suggestedField ?? (row.sourceHeader === identity ? null : undefined)])
   ));
-  const complete = identity.length > 0 && props.proposal.mappingRows.every((row) => decisions[row.sourceHeader] !== undefined);
+  const complete = props.proposal.mappingRows.every((row) => decisions[row.sourceHeader] !== undefined);
   const attentionRows = props.proposal.mappingRows.filter((row) => row.needsReview || row.suggestedField === null);
   const safeRows = props.proposal.mappingRows.filter((row) => !row.needsReview && row.suggestedField !== null);
   const visibleRows = showAllColumns ? props.proposal.mappingRows : attentionRows;
@@ -73,18 +73,9 @@ function ProposalReview(props: Readonly<{
     }));
   }
 
-  function selectIdentity(sourceHeader: string) {
-    setIdentity(sourceHeader);
-    if (sourceHeader) {
-      setDecisions((current) => current[sourceHeader] === undefined
-        ? { ...current, [sourceHeader]: null }
-        : current);
-    }
-  }
-
   function confirm() {
     if (!complete) return;
-    props.onConfirm(identity, props.proposal.mappingRows.map((row) => ({
+    props.onConfirm(props.proposal.mappingRows.map((row) => ({
       sourceHeader: row.sourceHeader,
       targetField: decisions[row.sourceHeader] ?? null
     })));
@@ -112,16 +103,7 @@ function ProposalReview(props: Readonly<{
     </table></div> : null}
     {safeRows.length > 0 ? <button type="button" className="secondary-button mapping-inspect-all" aria-expanded={showAllColumns} onClick={() => setShowAllColumns((current) => !current)}>{showAllColumns ? "Show only columns needing attention" : "Review all columns"}</button> : null}
 
-    <fieldset>
-      <legend>Which column uniquely identifies a product in your software?</legend>
-      <p>{props.proposal.sourceProductIdentity.explanation}</p>
-      <p>{props.proposal.sourceProductIdentity.example}</p>
-      <p><strong>{props.proposal.sourceProductIdentity.recommendation}</strong></p>
-      <div className="catalog-field">Source Product Identity <AnimatedSelect ariaLabel="Source Product Identity" disabled={props.busy} value={identity} onValueChange={selectIdentity} options={[
-        { value: "", label: "Choose a stable product identifier" },
-        ...props.proposal.mappingRows.map((row) => ({ value: row.sourceHeader, label: `${row.sourceHeader}${row.sourceHeader === props.proposal.sourceProductIdentity.recommendedSourceHeader ? " — recommended" : ""}` })),
-      ]} /></div>
-    </fieldset>
+    <div className="mapping-identity-confirmed" role="status"><strong>Product identifier confirmed</strong><span>{identity}</span><small>{props.proposal.sourceProductIdentity.explanation}</small></div>
 
     {props.problem ? <p className="error-note" role="alert">{props.problem.title}{props.problem.retryable ? " You can try saving again." : ""}</p> : null}
     <div className="action-row"><button type="button" className="action-button" disabled={!complete || props.busy} onClick={confirm}>{props.busy ? "Saving mapping…" : "Confirm mapping"}</button></div>

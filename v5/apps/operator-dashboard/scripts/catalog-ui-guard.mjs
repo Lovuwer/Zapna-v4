@@ -13,6 +13,8 @@ const rules = [
   [/type=["']file["']/, "Use FileUpload for file selection"],
   [/className=["']setup-progress-rail["']/, "Use SetupProgressRail for setup progress"],
   [/className=["']customer-preview-frame["']/, "Use PreviewFrame for device chrome"],
+  [/className=["']control-room["']/, "Render first catalog setup through CatalogSetupShell, not the legacy control-room shell"],
+  [/className=["']workspace["']/, "Render first catalog setup through CatalogSetupShell, not the legacy workspace shell"],
   [/from ["'].*prototype\//, "Never import prototype state into production"],
 ];
 const violations = [];

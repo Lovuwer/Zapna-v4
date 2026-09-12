@@ -117,7 +117,8 @@ export function createMappingProfileReviewClient(options: Readonly<{
         sheetName: input.sample.sheetName,
         headerRowNumber: input.sample.headerRowNumber,
         headers: input.sample.headers,
-        rows: input.sample.rows
+        rows: input.sample.rows,
+        sourceProductIdentity: input.sample.sourceProductIdentity
       },
       parseProposalOutcome,
       input.signal
@@ -128,7 +129,6 @@ export function createMappingProfileReviewClient(options: Readonly<{
       {
         proposalId: input.proposalId,
         humanConfirmed: input.humanConfirmed,
-        sourceProductIdentity: input.sourceProductIdentity,
         mappings: input.mappings
       },
       parseConfirmedMappingProfile,
@@ -192,11 +192,12 @@ export function parseMappingProfileProposal(input: unknown): MappingProfilePropo
     mappingRows.push(parsed);
   }
   const identity = input.sourceProductIdentity;
-  if ((identity.recommendedSourceHeader !== null && typeof identity.recommendedSourceHeader !== "string") || typeof identity.recommendation !== "string" || typeof identity.explanation !== "string" || typeof identity.example !== "string") return null;
+  if (typeof identity.sourceHeader !== "string" || identity.sourceHeader.length === 0 || (identity.recommendedSourceHeader !== null && typeof identity.recommendedSourceHeader !== "string") || typeof identity.recommendation !== "string" || typeof identity.explanation !== "string" || typeof identity.example !== "string") return null;
   return {
     proposalId: input.proposalId,
     mappingRows,
     sourceProductIdentity: {
+      sourceHeader: identity.sourceHeader,
       recommendedSourceHeader: identity.recommendedSourceHeader as string | null,
       recommendation: identity.recommendation,
       explanation: identity.explanation,

@@ -69,13 +69,14 @@ describe("mapping profile review", () => {
         { sourceHeader: "CLOSING STOCK", examples: ["14", "32"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "This looks like current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true }
       ],
       sourceProductIdentity: {
+        sourceHeader: "ITEMCODE",
         recommendedSourceHeader: "ITEMCODE",
         recommendation: "Recommended: Item Code",
         explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
         example: "If Coca-Cola has item code 100482 every time your software exports it, choose Item Code."
       }
     };
-    const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
+    const confirmations: Array<{ mappings: readonly MappingDecision[] }> = [];
 
     render(<ImportControlRoomView
       model={{ ...model, actions: ["start_mapping", "create_import_run"] as const }}
@@ -84,7 +85,7 @@ describe("mapping profile review", () => {
         state: { proposal },
         onSample: () => {},
         onReview: () => {},
-        onConfirm: (sourceProductIdentity, mappings) => confirmations.push({ sourceProductIdentity, mappings })
+        onConfirm: (mappings) => confirmations.push({ mappings })
       }}
     />);
 
@@ -96,11 +97,10 @@ describe("mapping profile review", () => {
     expect(screen.queryByText(/integer-like/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /create import run/i })).toBeNull();
 
-    const identity = screen.getByLabelText("Source Product Identity");
-    expect(identity).toHaveTextContent("ITEMCODE");
-    expect(screen.getByText(/recommended: item code/i)).toBeTruthy();
+    expect(screen.queryByLabelText("Source Product Identity")).toBeNull();
+    expect(screen.getByText(/product identifier confirmed/i)).toBeTruthy();
+    expect(screen.getByText("ITEMCODE")).toBeTruthy();
     expect(screen.getByText(/recognize the same product the next time/i)).toBeTruthy();
-    expect(screen.getByText(/100482 every time/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /review all columns/i }));
     expect(screen.getByText(/100482, 100483/)).toBeTruthy();
@@ -117,7 +117,6 @@ describe("mapping profile review", () => {
     fireEvent.click(confirm);
 
     expect(confirmations).toEqual([{
-      sourceProductIdentity: "ITEMCODE",
       mappings: [
         { sourceHeader: "ITEMCODE", targetField: "item_code" },
         { sourceHeader: "BARCODE", targetField: "barcode" },
@@ -129,7 +128,7 @@ describe("mapping profile review", () => {
     }]);
   });
 
-  it("allows another explicitly selected stable field to be used only as Source Product Identity", () => {
+  it("keeps the earlier selected stable field as identity-only during mapping review", () => {
     const proposal: MappingProfileProposal = {
       proposalId: "proposal-local",
       mappingRows: [
@@ -139,13 +138,14 @@ describe("mapping profile review", () => {
         { sourceHeader: "BALQTY", examples: ["11", "18"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "Current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true }
       ],
       sourceProductIdentity: {
+        sourceHeader: "LOCALKEY",
         recommendedSourceHeader: null,
         recommendation: "Choose a stable product identifier",
         explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
         example: "Choose a column whose value stays the same for the same sellable product across exports."
       }
     };
-    const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
+    const confirmations: Array<{ mappings: readonly MappingDecision[] }> = [];
 
     render(<ImportControlRoomView
       model={model}
@@ -154,22 +154,19 @@ describe("mapping profile review", () => {
         state: { proposal },
         onSample: () => {},
         onReview: () => {},
-        onConfirm: (sourceProductIdentity, mappings) => confirmations.push({ sourceProductIdentity, mappings })
+        onConfirm: (mappings) => confirmations.push({ mappings })
       }}
     />);
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
-    expect(confirm).toBeDisabled();
-    fireEvent.click(screen.getByLabelText("Source Product Identity"));
-    fireEvent.pointerDown(screen.getByRole("option", { name: "LOCALKEY" }));
-    fireEvent.click(screen.getByRole("option", { name: "LOCALKEY" }));
+    expect(screen.queryByLabelText("Source Product Identity")).toBeNull();
+    expect(screen.getByText(/product identifier confirmed/i)).toBeTruthy();
     expect(screen.getByLabelText("LOCALKEY meaning")).toHaveTextContent("Product identifier only");
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
 
 
     expect(confirmations).toEqual([{
-      sourceProductIdentity: "LOCALKEY",
       mappings: [
         { sourceHeader: "LOCALKEY", targetField: null },
         { sourceHeader: "ITEMNAME", targetField: "display_name" },

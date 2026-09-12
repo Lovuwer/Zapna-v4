@@ -382,6 +382,7 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
       headerRowNumber: 1,
       headers: HEADERS,
       rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17.000"]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposalResponse.statusCode, 201);
@@ -392,7 +393,6 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
     payload: {
       proposalId: proposalResponse.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
         targetField: TARGETS[index],

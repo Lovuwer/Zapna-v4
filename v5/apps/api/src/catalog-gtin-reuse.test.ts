@@ -829,6 +829,7 @@ test("known Verified GTINs complete operator enrichment without another Gemini p
     assert.equal(proposal.statusCode, 201, proposal.body);
     assert.deepEqual(proposal.json().names.summary, { ready: 0, attention: 0 });
     assert.deepEqual(proposal.json().categories.summary, { ready: 0, attention: 0 });
+    assert.deepEqual(proposal.json().products.summary, { ready: 1, attention: 0, excluded: 0 });
 
     const accepted = await app.inject({
       method: "POST",
@@ -1762,6 +1763,7 @@ async function createConfirmedProfile(
       headerRowNumber: 1,
       headers: HEADERS,
       rows: [["SAMPLE", TRUSTWORTHY_GTIN, "Sample Product 750 ml", "Soft Drinks", "45", "42", "1"]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposal.statusCode, 201, proposal.body);
@@ -1772,7 +1774,6 @@ async function createConfirmedProfile(
     payload: {
       proposalId: proposal.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
         targetField: TARGETS[index],

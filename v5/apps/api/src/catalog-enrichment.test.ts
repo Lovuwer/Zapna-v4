@@ -1232,6 +1232,9 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
       payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
     });
     assert.equal(proposalResponse.statusCode, 201);
+    assert.deepEqual(proposalResponse.json().products.summary, { ready: 3, attention: 1, excluded: 0 });
+    assert.equal(proposalResponse.json().products.readyExamples.length, 3);
+    assert.equal(proposalResponse.json().products.excludedExamples.length, 0);
 
     const accepted = await app.inject({
       method: "POST",
@@ -3120,6 +3123,7 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
       headerRowNumber: 1,
       headers: HEADERS,
       rows: [ROWS[0]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposalResponse.statusCode, 201);
@@ -3130,7 +3134,6 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
     payload: {
       proposalId: proposalResponse.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
         targetField: TARGETS[index],

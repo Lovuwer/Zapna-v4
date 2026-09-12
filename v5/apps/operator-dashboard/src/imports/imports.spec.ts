@@ -32,6 +32,7 @@ test("focused setup fits laptop, tablet and mobile and keeps dropdowns keyboard 
   await page.locator('input[type="file"]').setInputFiles({ name: "inventory.csv", mimeType: "text/csv", buffer: Buffer.from("Report\nItem Code,Item Name,Price,Stock\nA,Milk,30,2") });
   const header = page.getByRole("combobox", { name: "Header row" });
   await expect(header).toContainText("Row 2");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   await header.focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Home");
@@ -39,6 +40,7 @@ test("focused setup fits laptop, tablet and mobile and keeps dropdowns keyboard 
   await expect(header).toContainText("Row 1");
   await expect(header).toBeFocused();
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath("catalog-table-mobile-reduced-motion.png"), fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -65,12 +67,16 @@ const WORKSPACE_CAPABILITIES = [
   "commercial.configuration.activate"
 ] as const;
 
-test("golden 40 completes the real first-import UX through publication", async ({ page }) => {
+test("golden 40 completes the real first-import UX through publication", async ({ page }, testInfo) => {
   const calls = await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("catalog-customer-preview-laptop.png"), fullPage: true });
 
   await page.getByRole("button", { name: "Back to product review" }).click();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review products" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("catalog-product-review-laptop.png"), fullPage: true });
   await page.getByRole("button", { name: "Return to customer preview" }).click();
   await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
 
@@ -82,7 +88,7 @@ test("golden 40 completes the real first-import UX through publication", async (
   await expect(page.getByText(/customers now see the reviewed catalog/i)).toBeVisible();
 
   await page.getByRole("button", { name: "Review remaining products" }).click();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review products" })).toBeVisible();
   await page.getByRole("button", { name: "Return to customer preview" }).click();
   await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
 
@@ -95,14 +101,19 @@ test("golden 40 completes the real first-import UX through publication", async (
   expect(calls).toContain("POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-publications");
 });
 
-test("customer preview stays usable at a phone viewport", async ({ page }) => {
+test("customer preview stays usable at a phone viewport", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
 
   await page.getByRole("button", { name: "Mobile" }).click();
   await expect(page.getByRole("region", { name: "Mobile customer catalog preview" })).toBeVisible();
+  await expect(page.locator(".customer-preview-phone-bar")).toBeVisible();
+  await expect(page.locator(".customer-preview-browser-bar")).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Preview categories" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Publish 6,144 products" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("catalog-customer-preview-mobile.png"), fullPage: true });
 
   const overflowState = await page.evaluate(() => {
     const viewportWidth = document.documentElement.clientWidth;
@@ -177,7 +188,7 @@ test("published catalog success restores from durable server state after browser
 
 test("partial publication renders Ready products while attention and excluded rows stay hidden", async ({ page }) => {
   await installGolden40Boundary(page, { partialPublication: true });
-  await driveToAcceptedCatalogReview(page);
+  await driveToAcceptedCatalogReview(page, { ready: 6142, attention: 1, excluded: 1 });
 
   await page.getByRole("button", { name: "Preview customer catalog" }).click();
   await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
@@ -212,7 +223,7 @@ test("catalog preparation restores persisted 202 progress after reload and resum
 
   await expect(page.getByRole("heading", { name: "Preparing your catalog" })).toBeVisible();
   await expect(page.getByText(/300 of 6,144 products prepared and saved/i)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review products" })).toBeVisible();
   expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals")).toHaveLength(mappingCallsBeforePreparation);
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(3);
@@ -236,7 +247,7 @@ test("failed catalog preparation reload restores retry-required state without cl
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeReload);
 
   await page.getByRole("button", { name: "Try preparation again" }).click();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review products" })).toBeVisible();
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeReload + 1);
 });
 
@@ -297,19 +308,30 @@ async function driveToPublicationPreview(page: Page) {
   await expect(page.getByText("No unusual commercial changes were detected.")).toBeVisible();
 }
 
-async function driveToAcceptedCatalogReview(page: Page) {
+async function driveToAcceptedCatalogReview(
+  page: Page,
+  expected: Readonly<{ ready: number; attention: number; excluded: number }> = { ready: 6144, attention: 0, excluded: 0 },
+) {
   await driveToCatalogPreparationReady(page);
 
   await page.getByRole("button", { name: "Prepare catalog" }).click();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Review catalog");
+  await expect(page.getByRole("heading", { name: "Review products" })).toBeVisible();
+  const outcomes = page.getByLabel("Catalog product outcomes");
+  await expect(outcomes).toContainText("Ready");
+  await expect(outcomes).toContainText(`${expected.ready.toLocaleString()} product${expected.ready === 1 ? "" : "s"}`);
+  await expect(outcomes).toContainText("Needs attention");
+  await expect(outcomes).toContainText(`${expected.attention.toLocaleString()} product${expected.attention === 1 ? "" : "s"}`);
+  await expect(outcomes).toContainText("Excluded");
+  await expect(outcomes).toContainText(`${expected.excluded.toLocaleString()} row${expected.excluded === 1 ? "" : "s"}`);
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review");
+  await page.getByRole("button", { name: "Inspect prepared examples and evidence" }).click();
   await expect(page.getByText("Known GTIN reuse")).toBeVisible();
   await expect(page.getByText(/Confirmed Verified catalog Product/)).toBeVisible();
   await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
 
-  await page.getByRole("button", { name: /Accept 6144 ready names, 6144 ready category decisions, and 4 confident families/ }).click();
+  await page.getByRole("button", { name: `Continue with ${expected.ready.toLocaleString()} Ready product${expected.ready === 1 ? "" : "s"}` }).click();
   await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Preview & publish");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Go live");
 }
 
 async function driveToCatalogPreparationReady(page: Page) {
@@ -323,6 +345,8 @@ async function driveToCatalogPreparationReady(page: Page) {
   await expect(page.getByText("Header row 1")).toBeVisible();
   await expect(page.getByText("Data rows 2–6145")).toBeVisible();
   await expect(page.getByRole("cell", { name: "Commodity/Item" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toContainText("Item Code");
+  await expect(page.getByText(/Recommended from this table/i)).toBeVisible();
 
   await page.getByRole("button", { name: "Use this table and upload" }).click();
   await expect(page.getByRole("heading", { name: "File ready", exact: true }).first()).toBeVisible();
@@ -333,7 +357,8 @@ async function driveToCatalogPreparationReady(page: Page) {
   await page.getByRole("button", { name: "Review mapping with AI" }).click();
 
   await expect(page.getByRole("heading", { name: "We think we understood your inventory file" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toContainText("Item Code");
+  await expect(page.getByText("Product identifier confirmed")).toBeVisible();
+  await expect(page.getByText("Item Code", { exact: true })).toBeVisible();
   for (const ignoredHeader of ["Slno", "Tx%", "Stk. Value"]) {
     await page.getByRole("combobox", { name: `${ignoredHeader} meaning` }).click();
     await page.getByRole("option", { name: "Ignore this column", exact: true }).click();
@@ -343,7 +368,7 @@ async function driveToCatalogPreparationReady(page: Page) {
   await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
   await page.getByRole("button", { name: "Preview validated Source SKUs" }).click();
   await expect(page.getByRole("button", { name: "Prepare catalog" })).toBeVisible();
-  await expect(page.locator('[aria-current="step"]')).toContainText("Prepare products");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Products");
 }
 
 async function installGolden40Boundary(
@@ -475,23 +500,24 @@ async function installGolden40Boundary(
         parseRunVersion: 40,
         mappingProposal: null,
         mappingProfile: confirmedMapping(),
-        enrichmentProposal: enrichmentProposed ? enrichmentProposal() : null,
-        enrichmentReview: enrichmentAccepted ? enrichmentAcceptance() : null,
+        enrichmentProposal: enrichmentProposed ? enrichmentProposal(Boolean(options.partialPublication)) : null,
+        enrichmentReview: enrichmentAccepted ? enrichmentAcceptance(Boolean(options.partialPublication)) : null,
         enrichmentProgress,
         currentPublication: currentPublicationImportId ? { importId: currentPublicationImportId } : null,
       });
     }
     if (url.pathname.endsWith("/mapping-profile-proposals")) {
-      const body = request.postDataJSON() as { headers?: unknown; rows?: unknown; parseRunId?: unknown; parseRunVersion?: unknown };
+      const body = request.postDataJSON() as { headers?: unknown; rows?: unknown; parseRunId?: unknown; parseRunVersion?: unknown; sourceProductIdentity?: unknown };
       expect(body.headers).toEqual(HEADERS);
       expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(100);
       expect(body.parseRunId).toBe(PARSE_RUN_ID);
       expect(body.parseRunVersion).toBe(40);
+      expect(body.sourceProductIdentity).toBe("Item Code");
       return fulfillJson(route, mappingProposal(rows));
     }
     if (url.pathname.endsWith("/mapping-profiles")) {
       const body = request.postDataJSON() as { sourceProductIdentity?: string; mappings?: Array<{ sourceHeader: string; targetField: string | null }> };
-      expect(body.sourceProductIdentity).toBe("Item Code");
+      expect(body.sourceProductIdentity).toBeUndefined();
       expect(body.mappings).toEqual(HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })));
       mappingConfirmed = true;
       return fulfillJson(route, confirmedMapping(), 201);
@@ -532,11 +558,11 @@ async function installGolden40Boundary(
       }
       enrichmentProposed = true;
       enrichmentProgress = catalogPreparationProgress(6144, 62);
-      return fulfillJson(route, { ...enrichmentProposal(), progress: enrichmentProgress });
+      return fulfillJson(route, { ...enrichmentProposal(Boolean(options.partialPublication)), progress: enrichmentProgress });
     }
     if (url.pathname.endsWith("/catalog-enrichment-proposals/enrichment-golden-40/accept-ready")) {
       enrichmentAccepted = true;
-      return fulfillJson(route, enrichmentAcceptance(), 201);
+      return fulfillJson(route, enrichmentAcceptance(Boolean(options.partialPublication)), 201);
     }
     if (url.pathname.endsWith("/catalog-publication-previews")) {
       return fulfillJson(route, publicationPreview(Boolean(options.partialPublication)));
@@ -564,10 +590,10 @@ async function installGolden40Boundary(
   return calls;
 }
 
-function enrichmentAcceptance() {
+function enrichmentAcceptance(partial = false) {
   return {
     enrichmentReviewId: "review-golden-40",
-    accepted: { names: 6144, categories: 6144, families: 4, publishableProducts: 6144 },
+    accepted: { names: 6144, categories: 6144, families: 4, publishableProducts: partial ? 6142 : 6144 },
     attention: { names: 0, categories: 0, families: 0 },
   };
 }
@@ -601,6 +627,7 @@ function mappingProposal(rows: string[][]) {
       canIgnore: TARGETS[index] === null,
     })),
     sourceProductIdentity: {
+      sourceHeader: "Item Code",
       recommendedSourceHeader: "Item Code",
       recommendation: "Use Item Code as the stable Source Product Identity.",
       explanation: "Item Code remains stable across stock snapshots.",
@@ -658,7 +685,7 @@ function sourceSkuPreview(rows: string[][]) {
   };
 }
 
-function enrichmentProposal() {
+function enrichmentProposal(partial = false) {
   return {
     proposalId: "enrichment-golden-40",
     mappingProfileId: PROFILE_ID,
@@ -670,6 +697,23 @@ function enrichmentProposal() {
       { categoryId: "ice-creams-frozen-desserts", displayName: "Ice Creams & Frozen Desserts", parentCategoryId: null },
       { categoryId: "tea-coffee-milk-drinks", displayName: "Tea, Coffee & Milk Drinks", parentCategoryId: null },
     ],
+    products: partial ? {
+      summary: { ready: 6142, attention: 1, excluded: 1 },
+      readyExamples: [
+        { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", displayName: "Coca-Cola Original", categoryId: "cold-drinks-juices", familyName: "Coca-Cola Original", variantLabel: "750 ml" },
+        { sourceProductIdentity: "100485", sourceName: "Store-made Wheat Bread 400 g", displayName: "Store-made Wheat Bread", categoryId: "grocery-kitchen", familyName: "Store-made Wheat Bread", variantLabel: "400 g" },
+      ],
+      excludedExamples: [
+        { sourceRowNumber: 6145, sourceProductIdentity: "EXCLUDED-ROW", sourceName: "Invalid source row", issueCodes: ["catalog_import.missing_required_field"] },
+      ],
+    } : {
+      summary: { ready: 6144, attention: 0, excluded: 0 },
+      readyExamples: [
+        { sourceProductIdentity: "100482", sourceName: "Coca-Cola Original 750 ml", displayName: "Coca-Cola Original", categoryId: "cold-drinks-juices", familyName: "Coca-Cola Original", variantLabel: "750 ml" },
+        { sourceProductIdentity: "100485", sourceName: "Store-made Wheat Bread 400 g", displayName: "Store-made Wheat Bread", categoryId: "grocery-kitchen", familyName: "Store-made Wheat Bread", variantLabel: "400 g" },
+      ],
+      excludedExamples: [],
+    },
     names: {
       summary: { ready: 6144, attention: 0 },
       examples: [

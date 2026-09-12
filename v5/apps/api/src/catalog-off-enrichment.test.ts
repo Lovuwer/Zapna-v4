@@ -996,6 +996,7 @@ async function createConfirmedProfile(
       headerRowNumber: 1,
       headers,
       rows: [shape.sampleRow ?? ["SAMPLE", GTIN, "NUTELLA 350 G", "", "CHOCOLATE SPREAD", "400", "380", "1"]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposal.statusCode, 201, proposal.body);
@@ -1005,7 +1006,6 @@ async function createConfirmedProfile(
     payload: {
       proposalId: proposal.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: headers.map((sourceHeader, index) => ({ sourceHeader, targetField: targets[index] })),
     },
   });

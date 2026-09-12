@@ -1,91 +1,115 @@
-# Issue 81 — prototype alignment checkpoint
+# Issue 81 — V5-003 production prototype repair
 
-## Scope and source
+## Status
 
-Worktree: `.tmp-tests/issue-81-local`, branch `codex/v5-issue-81-local`.
-Base for the existing issue-81 implementation: `82b916bc` (integrated issue 80).
-This follow-up starts at `72b9247b`.
+Issue 81's Operator catalog flow has been repaired on the production integration
+branch `fix/v5-003-prototype-production`. The approved V5-003 onboarding design is
+no longer a parallel demo under `apps/operator-dashboard/prototype`; its interaction
+grammar, setup flow, review hierarchy, responsive behavior and customer-preview
+patterns are implemented in the real `apps/operator-dashboard/src` route used by
+`/operator/imports`.
 
-Read `CONTEXT.md`, `v5/AGENTS.md`, the V5-002 catalog contract, both V5-003
-contracts, Phase 1 acceptance, and the approved prototype primitive registry.
-Used Matt Pocock's ask-matt / implement / TDD / codebase-design guidance.
-Changes are restricted to v5; no v4 implementation or deployment was copied.
+The repair stays inside v5. Existing server authority, tenant/store scope, durable
+owner-import state, Mapping Profiles, catalog enrichment, publication and recurring
+inventory behavior remain the source of truth; the production UI consumes those
+seams rather than recreating prototype business state.
 
-## Changes
+## Closed V5-003 alignment gaps
 
-- Focused Variant A presentation: dark Zapna chrome, white task canvas,
-  restrained amber primary action, one responsive setup-progress primitive.
-- Preparation, review and publication occupy the same task canvas instead of
-  a second full-height control-room panel below the old workflow.
-- Main supermarket upload uses ordinary stock semantics; no internal import-kind
-  choice and no accidental Fresh produce default.
-- Shared accessible file, dropdown, progress and preview-frame primitives.
-  Dropdowns use the same Base UI library as the prototype, not prototype state.
-- Stage changes move keyboard focus to the current task heading.
-- Owners can return to product exceptions before and after publication;
-  source-product evidence remains inspectable through secondary disclosure.
-- Category examples are bounded to five, without dropping the full exception
-  queue or changing bulk-acceptance authority.
-- A production UI guard prevents new raw dropdown/file/progress/preview
-  implementations on these catalog screens.
-- Pinned `nwsapi` to 2.2.22: CPU profiling of the real dropdown test exposed
-  recursive `Element.matches(':fullscreen')` evaluation in 2.2.27 with jsdom 26.
-  The fix is dependency resolution, not mocked selection or suppressed tests.
+### Source Product Identity is confirmed before mapping review
 
-## Verification evidence
+- Detected-table review now asks which source column remains stable for the same
+  sellable product across future exports.
+- A safe, unique Item Code column is recommended when available; otherwise the
+  operator must make an explicit choice before upload can continue.
+- The selected Source Product Identity is included in the bounded mapping sample
+  and validated against the detected headers before any provider call.
+- The mapping proposal persists that identity. Later human mapping confirmation can
+  edit column meanings, but cannot silently replace the previously confirmed source
+  identity.
+- Item Code, barcode and trustworthy GTIN remain distinct concepts.
 
-- Node 22.16.0, pnpm 10.12.1.
-- Fresh PostgreSQL 17 full `pnpm check`: exit 0; API 178, generated client 42,
-  Customer contract 19 and Customer integration 3, Operator model 19 and rendered
-  tests 172 (see retained check logs for the exact run).
-- Production Next build and ten Playwright cases pass, including laptop/tablet/
-  mobile fit, keyboard dropdowns, publication, actual projection contract,
-  partial publication, persisted progress/retry/re-entry, and axe accessibility.
-- Focused latest rendered regression run: 32 tests pass.
-- Production and unchanged prototype UI guards pass.
-- Final exact-source validation: `check-checkpoint.log` ends in `CHECK_EXIT=0`;
-  `browser-checkpoint.log` ends in `10 passed` and `BROWSER_EXIT=0`.
+### Product outcomes are visible before acceptance
 
-These are deterministic supporting regressions, **not** the real Owner Run.
-The browser cases deliberately substitute external HTTP responses. Do not use
-their fixture count or screenshots as real-supermarket acceptance evidence.
+- Catalog enrichment now returns a server-authored product outcome projection:
+  `Ready`, `Needs attention` and `Excluded`.
+- `Excluded` rows are derived from the same deterministic publication preparation
+  validation used by the catalog pipeline, before provider enrichment.
+- `Ready` requires the product-level name/category/family evidence needed to
+  continue safely; already-Verified canonical GTIN members are also counted Ready
+  through their locked canonical family without requiring another provider call.
+- Representative Ready products and excluded source-row evidence are shown before
+  the continuation action. Name/category/family mechanics remain available as
+  secondary evidence and exception controls instead of leading the owner workflow.
+- Partial publication remains supported: Ready products continue while genuine
+  attention and excluded rows stay hidden from customers.
 
-## Standards review
+### Responsive detected-table and preview behavior match V5-003
 
-The follow-up keeps business authority in existing server/generated-client seams,
-has no demo business state, preserves protected transport and tenant scope, and
-does not add infrastructure. The shared interaction module is the production
-subset of the prototype vocabulary; no entire prototype architecture is imported.
-Review performed locally, not by an independent parallel reviewer.
+- Wide detected inventory tables scroll inside their bounded container instead of
+  widening the mobile document.
+- Mobile customer preview uses a dedicated rounded phone frame and phone chrome;
+  desktop preview keeps browser chrome.
+- Customer preview exposes category navigation and category/subcategory product
+  grouping from the server-authored taxonomy IDs.
+- The focused setup shell keeps the outcome-oriented `Products / Review / Go live`
+  progress model, visible focus affordances, 44 px interaction targets and
+  reduced-motion behavior.
 
-## Spec review — still open
+## Production architecture retained
 
-- Visual pixel-level comparison remains unverified: browser/image connectors in
-  this session failed with `CALLER_IDENTITY_REQUIRED` / `sandboxCwd must use the
-  file URI scheme`. Playwright layout assertions and screenshots are available,
-  but do not substitute for visual review against the approved prototype.
-- The inherited review still summarizes individual name/category/family decisions
-  before acceptance. The definitive Ready / Needs attention / Excluded product
-  counts appear in the server-authored publication preview. A complete issue-81
-  review must verify this ordering against the exception-first contract.
-- The inherited runtime gateway still expects an existing protected Operator
-  upload/parser backend. Standalone `apps/api/src/server.ts` does not supply an
-  owner authorizer or staged-source backend. Its default is deny, not a bypass.
-- Separate uncommitted `issue-83-runtime` authentication/provider changes were
-  inspected only and left untouched. They are not verified by this checkpoint.
-- `docs/agents/issue-tracker.md` is absent; Matt's repository setup is incomplete.
-  GitHub issues were accessed directly with the user-requested `gh` CLI.
+- Upload/parser state remains server-issued and immutable from the browser.
+- Mapping Profile reuse and mapping-drift reopening remain authoritative server
+  behavior.
+- Long-running catalog preparation remains durable, resumable and batched; the UI
+  displays saved progress rather than pretending the work completed synchronously.
+- Store commerce truth (Source SKU, price, MRP, stock, Item Code and validated GTIN)
+  is not generated by presentation enrichment.
+- Verified canonical GTIN reuse, quarantine rules, fixed taxonomy validation,
+  recurring snapshot safety and customer publication all continue through the
+  existing API/catalog-state seams.
+- No production queue/cache/deployment abstraction or demo catalog state was added
+  to make the prototype look complete.
 
-## Issue status / required inputs
+## Validation evidence
 
-- #80: restoration PR #91 remains open; its description explicitly requires a
-  fresh external Codex review after the earlier review quota failure. Do not
-  silently merge it or claim that requirement passed.
-- #81: locally improved and regression-tested, not declared complete or closed.
-- #83: not run. Need the selected real owner inventory file, the intended pilot
-  Operator/Customer runtime URLs, and an interactive protected owner session.
-  OTP entry must remain human-controlled and out of commands/logs.
-- #82: deferred by its own issue until #83 passes. No implementation started.
+Validation was run with Node `22.23.2` and pnpm `10.12.1`.
 
-No issues were closed, no production catalog published, and no user worktrees
-or uncommitted runtime changes were overwritten by this checkpoint.
+- Production Operator Next build: pass for `/operator/imports` using the deployment
+  environment contract (`ZAPNA_OPERATOR_API_ORIGIN`, cookie auth mode and upload
+  storage origins).
+- Focused Operator rendered/unit regression set: **44/44 passed** across mapping,
+  detected-table, enrichment, publication and shared setup primitives.
+- Mapping API focused suite: **9/9 passed**, including invalid Source Product
+  Identity rejection before provider use.
+- Full API suite after contract-fixture migration: **179 total, 164 passed,
+  0 failed, 15 skipped**. The skipped cases are environment-gated PostgreSQL tests,
+  not ignored failures.
+- Full production Playwright Operator import suite: **9/9 passed**, including
+  laptop/tablet/mobile fit, the Golden 40 owner flow, durable resume, retry paths,
+  partial publication and mobile customer preview.
+- Dedicated axe run on the real Golden 40 review workspace: **1/1 passed with zero
+  reported violations**.
+- Screenshot-producing Playwright closeout: **3/3 passed**, producing fresh laptop,
+  tablet, mobile, reduced-motion table, product-review and desktop/mobile customer
+  preview captures for visual inspection.
+- A separate read-only V5-003 reviewer and screenshot reviewer are used as the final
+  independent closeout rather than relying only on the implementation agent.
+
+The repository commit gate runs the complete `pnpm check` from `v5/` with the Node
+22/pnpm 10 shim **after this documentation and implementation are final**. The branch
+is not committed unless that command exits 0, generated Next.js noise is restored,
+and `git diff --check` is clean.
+
+## Boundaries that remain external
+
+- Browser tests intentionally substitute external HTTP boundaries; their fixture
+  counts and screenshots are regression evidence, not a substitute for a real
+  supermarket Owner Run.
+- PostgreSQL tests that require `V5_TEST_DATABASE_URL` remain environment-gated when
+  that database is not supplied.
+- Live provider credentials, protected owner authentication and an actual pilot
+  upload remain deployment/Owner-Run concerns. The local runtime fails closed when
+  those protected dependencies are unavailable; there is no bypass in this repair.
+- No production catalog was published and no unrelated user worktree or runtime
+  branch was modified by this integration.

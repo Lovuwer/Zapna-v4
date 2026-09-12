@@ -76,7 +76,7 @@ describe("Matt code-review regressions", () => {
 
     expect(await view.findByText("Header row 20")).toBeInTheDocument();
     expect(view.getByRole("rowheader", { name: "20" })).toBeInTheDocument();
-    expect(view.getByText("Item Code")).toBeInTheDocument();
+    expect(view.getAllByText("Item Code").length).toBeGreaterThan(0);
     expect(view.getByText("Header 20")).toBeInTheDocument();
     expect(view.queryByText("Header 21")).not.toBeInTheDocument();
     expect(view.container.querySelectorAll("table td").length).toBeLessThanOrEqual(12 * 20);

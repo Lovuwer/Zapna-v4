@@ -42,12 +42,12 @@ type MappingProfileProposalRequest = Readonly<{
   headerRowNumber?: unknown;
   headers?: unknown;
   rows?: unknown;
+  sourceProductIdentity?: unknown;
 }>;
 
 type MappingProfileConfirmationRequest = Readonly<{
   proposalId?: unknown;
   humanConfirmed?: unknown;
-  sourceProductIdentity?: unknown;
   mappings?: unknown;
 }>;
 
@@ -122,6 +122,7 @@ type MappingProfileProposalResponse = Readonly<{
     canIgnore: boolean;
   }>[];
   sourceProductIdentity: Readonly<{
+    sourceHeader: string;
     recommendedSourceHeader: string | null;
     recommendation: string;
     explanation: string;
@@ -161,6 +162,7 @@ type ParsedProposalInput = Readonly<{
   headerRowNumber: number;
   headers: readonly string[];
   rows: readonly (readonly string[])[];
+  sourceProductIdentity: string;
 }>;
 
 type ParsedConfirmationInput = Readonly<{
@@ -397,8 +399,9 @@ export function registerMappingProfileRoutes(
         proposalId,
         mappingRows,
         sourceProductIdentity: {
+          sourceHeader: parsed.sourceProductIdentity,
           recommendedSourceHeader: itemCodeEvidence?.sourceHeader ?? null,
-          recommendation: itemCodeEvidence ? "Recommended: Item Code" : "Choose a stable product identifier",
+          recommendation: parsed.sourceProductIdentity === itemCodeEvidence?.sourceHeader ? "Confirmed: Item Code" : `Confirmed: ${parsed.sourceProductIdentity}`,
           explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
           example: itemCodeEvidence
             ? `If Coca-Cola has item code ${itemCodeEvidence.examples[0] ?? "100482"} every time your software exports it, choose Item Code.`
@@ -496,7 +499,7 @@ export function registerMappingProfileRoutes(
       if (!parsed) {
         return reply.code(400).send({
           code: "mapping.invalid_confirmation",
-          title: "Review every source column and choose a stable product identifier before saving.",
+          title: "Review every source column before saving the confirmed mapping.",
         });
       }
 
@@ -758,6 +761,9 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
   }
 
   const headers = input.headers.map((header) => String(header).trim());
+  if (typeof input.sourceProductIdentity !== "string") return null;
+  const sourceProductIdentity = input.sourceProductIdentity.trim();
+  if (!headers.includes(sourceProductIdentity)) return null;
   const rows: string[][] = [];
   for (const rawRow of input.rows) {
     if (!Array.isArray(rawRow) || rawRow.length > headers.length) return null;
@@ -779,6 +785,7 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
     headerRowNumber: input.headerRowNumber,
     headers,
     rows,
+    sourceProductIdentity,
   };
 }
 
@@ -815,6 +822,7 @@ function isSourceShape(value: unknown): value is SourceShape {
 function isMappingProposalResponse(value: unknown): value is MappingProfileProposalResponse {
   if (!isRecord(value) || typeof value.proposalId !== "string" || !Array.isArray(value.mappingRows) || !isRecord(value.sourceProductIdentity)) return false;
   if (
+    typeof value.sourceProductIdentity.sourceHeader !== "string" || value.sourceProductIdentity.sourceHeader.length === 0 ||
     !((value.sourceProductIdentity.recommendedSourceHeader === null) || typeof value.sourceProductIdentity.recommendedSourceHeader === "string") ||
     typeof value.sourceProductIdentity.recommendation !== "string" ||
     typeof value.sourceProductIdentity.explanation !== "string" ||
@@ -839,7 +847,8 @@ function isMappingProposalResponse(value: unknown): value is MappingProfilePropo
 function proposalMatchesSample(proposal: ProposalRecord, sample: ParsedProposalInput): boolean {
   return proposal.sourceShape.sheetName === sample.sheetName &&
     proposal.sourceShape.headerRowNumber === sample.headerRowNumber &&
-    sameHeaders(proposal.sourceShape.headers, sample.headers);
+    sameHeaders(proposal.sourceShape.headers, sample.headers) &&
+    proposal.response.sourceProductIdentity.sourceHeader === sample.sourceProductIdentity;
 }
 
 function sameHeaders(left: readonly string[], right: readonly string[]): boolean {
@@ -849,6 +858,7 @@ function sameHeaders(left: readonly string[], right: readonly string[]): boolean
 
 function profileMatchesSample(profile: ConfirmedMappingProfile, sample: ParsedProposalInput): boolean {
   if (profile.sourceShape.sheetName !== sample.sheetName || profile.sourceShape.headerRowNumber !== sample.headerRowNumber) return false;
+  if (sourceHeaderIdentity(profile.sourceProductIdentity.sourceHeader) !== sourceHeaderIdentity(sample.sourceProductIdentity)) return false;
   const relevantSavedHeaders = [...new Set([
     profile.sourceProductIdentity.sourceHeader,
     ...profile.mappings.filter((mapping) => !mapping.ignored && mapping.targetField !== null).map((mapping) => mapping.sourceHeader),
@@ -866,7 +876,8 @@ function parseConfirmationInput(
   input: MappingProfileConfirmationRequest,
   proposal: ProposalRecord,
 ): ParsedConfirmationInput | null {
-  if (typeof input.sourceProductIdentity !== "string" || !proposal.headers.includes(input.sourceProductIdentity)) return null;
+  const sourceProductIdentity = proposal.response.sourceProductIdentity.sourceHeader;
+  if (!proposal.headers.includes(sourceProductIdentity)) return null;
   if (!Array.isArray(input.mappings) || input.mappings.length !== proposal.headers.length) return null;
 
   const allowedTargets = new Set<string>(ALLOWED_TARGET_SCHEMA);
@@ -891,11 +902,11 @@ function parseConfirmationInput(
     return {
       sourceHeader,
       targetField,
-      ignored: targetField === null && sourceHeader !== input.sourceProductIdentity,
+      ignored: targetField === null && sourceHeader !== sourceProductIdentity,
     } satisfies ConfirmedMapping;
   });
   return {
-    sourceProductIdentity: input.sourceProductIdentity,
+    sourceProductIdentity,
     mappings,
   };
 }

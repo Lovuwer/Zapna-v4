@@ -54,6 +54,8 @@ export function CatalogPublicationPanel({
     ? preview.rows.filter((row) => row.kind === "newly_unavailable").slice(0, 3)
     : [];
   const rollbackComplete = state.rollback !== undefined;
+  const visibleProducts = preview.customerPreview.products.slice(0, MAX_PREVIEW_PRODUCTS);
+  const categoryGroups = groupCustomerPreviewProducts(visibleProducts);
 
   return <section aria-labelledby="catalog-publication-title">
     <p className="section-label">Customer preview</p>
@@ -76,8 +78,15 @@ export function CatalogPublicationPanel({
     <PreviewFrame device={viewport}>
       <div className="customer-preview-storefront">
         <div className="customer-preview-storefront-header"><strong>Your store</strong><span>{readyCount.toLocaleString()} products ready</span></div>
-        {preview.customerPreview.products.length > 0
-          ? <div className="customer-preview-products">{preview.customerPreview.products.slice(0, MAX_PREVIEW_PRODUCTS).map((product) => <CustomerPreviewProduct key={product.id} product={product} />)}</div>
+        {categoryGroups.length > 0 ? <nav className="customer-preview-categories" aria-label="Preview categories">
+          {categoryGroups.map((group) => <span key={group.key}>{group.label}</span>)}
+        </nav> : null}
+        {visibleProducts.length > 0
+          ? <div className="customer-preview-category-groups">{categoryGroups.map((group) => <section key={group.key} aria-labelledby={`preview-category-${group.key}`}>
+            <p className="customer-preview-category-parent">{group.parentLabel}</p>
+            <h3 id={`preview-category-${group.key}`}>{group.label}</h3>
+            <div className="customer-preview-products">{group.products.map((product) => <CustomerPreviewProduct key={product.id} product={product} />)}</div>
+          </section>)}</div>
           : <p className="customer-preview-empty">No products are Ready to publish yet.</p>}
         {preview.customerPreview.products.length > MAX_PREVIEW_PRODUCTS
           ? <p className="customer-preview-more">Showing {MAX_PREVIEW_PRODUCTS} representative products from the real {preview.customerPreview.products.length.toLocaleString()}-Product preview.</p>
@@ -156,6 +165,33 @@ function CustomerPreviewProduct({ product }: Readonly<{ product: CatalogPublicat
       </div>)}</div> : <span className="customer-preview-stock" data-in-stock="false">Unavailable</span>}
     </div>
   </article>;
+}
+
+function groupCustomerPreviewProducts(products: readonly CatalogPublicationCustomerProduct[]) {
+  const groups = new Map<string, { key: string; label: string; parentLabel: string; products: CatalogPublicationCustomerProduct[] }>();
+  for (const product of products) {
+    const key = product.subcategoryId ?? product.categoryId;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.products.push(product);
+      continue;
+    }
+    groups.set(key, {
+      key,
+      label: humanizeTaxonomyId(key),
+      parentLabel: product.subcategoryId ? humanizeTaxonomyId(product.categoryId) : "Category",
+      products: [product],
+    });
+  }
+  return [...groups.values()];
+}
+
+function humanizeTaxonomyId(value: string): string {
+  return value
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part[0] ? `${part[0].toUpperCase()}${part.slice(1)}` : part)
+    .join(" ");
 }
 
 function countLabel(count: number, singular: string): string {

@@ -170,6 +170,7 @@ describe("mapping profile gateway", () => {
         { method: "POST", headers: authenticatedHeaders, body: JSON.stringify({
           aiSampleDisclosureAcknowledged: true, sheetName: "Stock", headerRowNumber: 1, headers,
           rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+          sourceProductIdentity: "ITEMCODE",
         }) },
       ));
       expect(proposal.status).toBe(201);
@@ -178,7 +179,7 @@ describe("mapping profile gateway", () => {
       const profile = await handleMappingProfileGateway(new Request(
         "https://operator.zapna.shop/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profiles",
         { method: "POST", headers: authenticatedHeaders, body: JSON.stringify({
-          proposalId: proposalBody.proposalId, humanConfirmed: true, sourceProductIdentity: "ITEMCODE",
+          proposalId: proposalBody.proposalId, humanConfirmed: true,
           mappings: headers.map((sourceHeader, index) => ({ sourceHeader, targetField: targets[index] })),
         }) },
       ));

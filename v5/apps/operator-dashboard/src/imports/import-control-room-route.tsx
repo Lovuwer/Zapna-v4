@@ -331,7 +331,7 @@ function ConnectedImportControlRoom(props: {
     setMappingReviewState({ proposal: result.data.proposal });
   }
 
-  async function confirmMapping(sourceProductIdentity: string, mappings: readonly MappingDecision[]) {
+  async function confirmMapping(mappings: readonly MappingDecision[]) {
     const proposal = mappingReviewState.proposal;
     if (!proposal || lifecycle.signal.aborted) return;
     setMappingReviewState((current) => ({ ...current, busy: true, problem: undefined }));
@@ -339,7 +339,6 @@ function ConnectedImportControlRoom(props: {
       scope: props.scope,
       proposalId: proposal.proposalId,
       humanConfirmed: true,
-      sourceProductIdentity,
       mappings,
       signal: lifecycle.signal
     });
@@ -539,7 +538,7 @@ function ConnectedImportControlRoom(props: {
         state: mappingReviewState,
         onSample: rememberMappingSample,
         onReview: (acknowledged) => { void reviewMapping(acknowledged); },
-        onConfirm: (sourceProductIdentity, mappings) => { void confirmMapping(sourceProductIdentity, mappings); }
+        onConfirm: (mappings) => { void confirmMapping(mappings); }
       }}
       sourceSkuPreview={{
         enabled: Boolean(model.parseRunId && model.parseRunVersion),

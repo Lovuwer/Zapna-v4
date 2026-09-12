@@ -63,6 +63,8 @@ describe("catalog publication review", () => {
     expect(screen.getByText("2 L")).toBeTruthy();
     expect(screen.getByText("₹76")).toBeTruthy();
     expect(screen.getByText("Out of stock")).toBeTruthy();
+    expect(screen.getByText("Snacks Drinks")).toBeTruthy();
+    expect(screen.getAllByText("Cold Drinks Juices").length).toBeGreaterThan(0);
     expect(screen.getByText("Check these unusual changes")).toBeTruthy();
     expect(screen.getByText(/Large price change/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /approve row/i })).toBeNull();
@@ -79,6 +81,14 @@ describe("catalog publication review", () => {
     rerender(<CatalogPublicationPanel enabled state={{ preview, applied: { importId: preview.importId }, rollback: { importId: preview.importId, state: "rolled_back" } }} onPreview={onPreview} onApply={onApply} onRollback={onRollback} />);
     expect(screen.getByText("Import undone")).toBeTruthy();
     expect(screen.getByText(/record that this import happened is retained/i)).toBeTruthy();
+  });
+
+  it("uses phone chrome for the mobile customer preview", () => {
+    const { container } = render(<CatalogPublicationPanel enabled state={{ preview }} onPreview={() => {}} onApply={() => {}} onRollback={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    expect(container.querySelector(".customer-preview-phone-bar")).not.toBeNull();
+    expect(container.querySelector(".customer-preview-browser-bar")).toBeNull();
+    expect(screen.getByRole("region", { name: "Mobile customer catalog preview" })).toBeTruthy();
   });
 
   it("keeps an ordinary batch simple when there are no anomalies", () => {

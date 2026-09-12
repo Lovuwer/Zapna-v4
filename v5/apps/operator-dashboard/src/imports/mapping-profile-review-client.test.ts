@@ -28,7 +28,8 @@ describe("mapping profile review client", () => {
         sheetName: "Stock",
         headerRowNumber: 1,
         headers: ["ITEMCODE", "ITEMNAME"],
-        rows: [["100482", "Coca-Cola 750ml"]]
+        rows: [["100482", "Coca-Cola 750ml"]],
+        sourceProductIdentity: "ITEMCODE"
       },
       aiSampleDisclosureAcknowledged: true
     });

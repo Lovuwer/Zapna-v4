@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatedSelect, FileUpload, SetupProgressRail } from "../components/catalog-setup-ui";
+import React, { useRef, useState, type ReactNode } from "react";
+import { AnimatedSelect, CatalogSetupShell, FileUpload } from "../components/catalog-setup-ui";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
 import type {
   ImportControlRoomIntent,
@@ -34,7 +34,7 @@ export type ImportControlRoomViewProps = Readonly<{
     state: MappingProfileReviewViewState;
     onSample(sample: MappingSample): void;
     onReview(aiSampleDisclosureAcknowledged: boolean): void;
-    onConfirm(sourceProductIdentity: string, mappings: readonly MappingDecision[]): void;
+    onConfirm(mappings: readonly MappingDecision[]): void;
   }>;
   sourceSkuPreview?: Readonly<{
     enabled: boolean;
@@ -48,6 +48,7 @@ type TableReviewState = Readonly<{
   detection: InventoryTableDetection;
   selectedSheetIndex: number | null;
   headerRowIndex: number;
+  sourceProductIdentity: string;
 }>;
 
 const TABLE_PREVIEW_ROW_LIMIT = 12;
@@ -63,6 +64,14 @@ const stages = [
   ["06", "Preview & publish", "publish"]
 ] as const;
 
+// The task state remains precise internally, but the progress rail represents
+// bounded owner outcomes rather than exposing the backend/import job graph.
+const progressFamilies = [
+  { label: "Products", stages: ["upload", "staged", "mapping", "validation"] },
+  { label: "Review", stages: ["approval"] },
+  { label: "Go live", stages: ["publish"] }
+] as const;
+
 export function ImportControlRoomView({ model, onIntent, setupStage, children, mappingProfileReview, sourceSkuPreview }: ImportControlRoomViewProps) {
   const { projection } = model;
   const [transferError, setTransferError] = useState<string | null>(null);
@@ -71,12 +80,6 @@ export function ImportControlRoomView({ model, onIntent, setupStage, children, m
   const mappingFlowActive = Boolean(mappingProfileReview && projection.kind === "staged" && !setupStage);
   const activeStage = setupStage ?? (tableReview ? "staged" : mappingFlowActive ? "mapping" : stageForProjection(projection.kind));
   const canUpload = model.actions.includes("upload");
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const previousStage = useRef(activeStage);
-  useEffect(() => {
-    if (previousStage.current !== activeStage) titleRef.current?.focus();
-    previousStage.current = activeStage;
-  }, [activeStage]);
 
   async function inspectSelected(file: File) {
     const inspectionSequence = inspectionSequenceRef.current + 1;
@@ -88,11 +91,13 @@ export function ImportControlRoomView({ model, onIntent, setupStage, children, m
       if (inspectionSequence !== inspectionSequenceRef.current) return;
       const selectedSheetIndex = detection.selectedSheetIndex;
       const selectedSheet = selectedSheetIndex === null ? null : detection.sheets[selectedSheetIndex];
+      const headerRowIndex = selectedSheet?.detectedHeaderRowIndex ?? 0;
       setTableReview({
         file,
         detection,
         selectedSheetIndex,
-        headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0
+        headerRowIndex,
+        sourceProductIdentity: selectedSheet ? recommendedSourceProductIdentity(selectedSheet, headerRowIndex) : ""
       });
     } catch {
       if (inspectionSequence !== inspectionSequenceRef.current) return;
@@ -112,26 +117,30 @@ export function ImportControlRoomView({ model, onIntent, setupStage, children, m
     }
   }
 
-  return <div className="imports-page catalog-setup" data-stage={activeStage}>
-    <header className="page-header">
-      <div><div className="eyebrow">Catalog setup</div><h1>Set up your customer catalog</h1><p>Upload inventory, confirm what Zapna understood, review products, preview the customer store, then publish.</p></div>
-      <div className="header-meta"><div>Store <strong>{model.storeLabel}</strong></div><div>Outlet <strong>{model.outletLabel}</strong></div></div>
-    </header>
-    <div className="control-room">
-      <aside className="rail" aria-label="Catalog setup"><SetupProgressRail current={Math.max(0, stages.findIndex(([, , key]) => key === activeStage))} labels={stages.map(([, label]) => label)} /></aside>
-      <section className="workspace" aria-labelledby="workspace-title">
-        <div className="workspace-top"><div><div className="eyebrow">Catalog setup</div><h2 ref={titleRef} tabIndex={-1} id="workspace-title">{setupStage ? stageDisplayLabel(activeStage) : mappingFlowActive ? "Review mapping" : projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{stageDisplayLabel(activeStage)}</span></div>
-        <div className="workspace-body">
-          {!mappingFlowActive && !children ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
-          {children ?? (projection.kind === "empty"
-            ? <EmptyImportWorkspace canUpload={canUpload} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} />
-            : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} sourceSkuPreview={sourceSkuPreview} />)}
-          {children && mappingProfileReview?.state.confirmed && sourceSkuPreview ? <details className="technical-details"><summary>Inspect source products</summary><SourceSkuPreviewPanel enabled={sourceSkuPreview.enabled} profile={mappingProfileReview.state.confirmed} state={sourceSkuPreview.state} onPreview={sourceSkuPreview.onPreview} /></details> : null}
-        </div>
-      </section>
-    </div>
-    <details className="technical-details catalog-technical-details"><summary>Technical details</summary><dl className="evidence-list"><div><dt>State version</dt><dd>{projection.serverVersion}</dd></div><div><dt>Import run</dt><dd>{"importRunId" in projection && projection.importRunId ? shortId(projection.importRunId) : "not started"}</dd></div>{"previewHash" in projection && projection.previewHash ? <div><dt>Preview hash</dt><dd>{shortId(projection.previewHash)}</dd></div> : null}{"approvedDecisionSetHash" in projection && projection.approvedDecisionSetHash ? <div><dt>Decision set</dt><dd>{shortId(projection.approvedDecisionSetHash)}</dd></div> : null}<div><dt>Authority</dt><dd>V2-004 / V2-026 / V2-025</dd></div><div><dt>Source evidence</dt><dd>{tableReview ? "bounded local preview" : "not displayed"}</dd></div><div><dt>Provider material</dt><dd>{mappingProfileReview?.state.proposal ? "bounded reviewed sample" : "metadata only"}</dd></div></dl></details>
-  </div>;
+  const taskTitle = setupStage
+    ? stageDisplayLabel(activeStage)
+    : mappingFlowActive
+      ? "Review mapping"
+      : projection.kind === "empty"
+        ? "Upload your inventory"
+        : projectionTitle(projection);
+  const technicalDetails = <details className="technical-details catalog-technical-details"><summary>Technical details</summary><dl className="evidence-list"><div><dt>State version</dt><dd>{projection.serverVersion}</dd></div><div><dt>Import run</dt><dd>{"importRunId" in projection && projection.importRunId ? shortId(projection.importRunId) : "not started"}</dd></div>{"previewHash" in projection && projection.previewHash ? <div><dt>Preview hash</dt><dd>{shortId(projection.previewHash)}</dd></div> : null}{"approvedDecisionSetHash" in projection && projection.approvedDecisionSetHash ? <div><dt>Decision set</dt><dd>{shortId(projection.approvedDecisionSetHash)}</dd></div> : null}<div><dt>Authority</dt><dd>V2-004 / V2-026 / V2-025</dd></div><div><dt>Source evidence</dt><dd>{tableReview ? "bounded local preview" : "not displayed"}</dd></div><div><dt>Provider material</dt><dd>{mappingProfileReview?.state.proposal ? "bounded reviewed sample" : "metadata only"}</dd></div></dl></details>;
+
+  return <CatalogSetupShell
+    stageKey={activeStage}
+    currentStage={Math.max(0, progressFamilies.findIndex((family) => family.stages.some((stage) => stage === activeStage)))}
+    stages={progressFamilies.map((family) => family.label)}
+    title={taskTitle}
+    storeLabel={model.storeLabel}
+    outletLabel={model.outletLabel}
+    technicalDetails={technicalDetails}
+  >
+    {!mappingFlowActive && !children ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
+    {children ?? (projection.kind === "empty"
+      ? <EmptyImportWorkspace canUpload={canUpload} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} />
+      : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} sourceSkuPreview={sourceSkuPreview} />)}
+    {children && mappingProfileReview?.state.confirmed && sourceSkuPreview ? <details className="technical-details"><summary>Inspect source products</summary><SourceSkuPreviewPanel enabled={sourceSkuPreview.enabled} profile={mappingProfileReview.state.confirmed} state={sourceSkuPreview.state} onPreview={sourceSkuPreview.onPreview} /></details> : null}
+  </CatalogSetupShell>;
 }
 
 function ProjectionBanner({ projection, protectedHandoff, onRetry }: { projection: ImportControlRoomProjection; protectedHandoff?: { action: string; title: string }; onRetry?: () => void }) {
@@ -155,7 +164,6 @@ function EmptyImportWorkspace(props: {
 }) {
   return <div className="empty-workspace"><div>
     <div className="eyebrow">Inventory file</div>
-    <h3>Upload your inventory</h3>
     <p>Choose the CSV or XLSX export that contains the products you want customers to see. Zapna will show the detected table before anything is uploaded.</p>
     <FileUpload disabled={!props.canUpload || props.uploading} fileName={props.tableReview?.file.name} onFile={(file) => { void props.inspectSelected(file); }} />
     {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample) => props.uploadSelected(props.tableReview!.file, sample)} /> : null}
@@ -183,34 +191,79 @@ function DetectedTableReview({ review, setReview, confirm }: {
       setReview((current) => {
         if (!current) return current;
         const selectedSheet = selectedSheetIndex === null ? null : current.detection.sheets[selectedSheetIndex];
-        return { ...current, selectedSheetIndex, headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0 };
+        const headerRowIndex = selectedSheet?.detectedHeaderRowIndex ?? 0;
+        return {
+          ...current,
+          selectedSheetIndex,
+          headerRowIndex,
+          sourceProductIdentity: selectedSheet ? recommendedSourceProductIdentity(selectedSheet, headerRowIndex) : ""
+        };
       });
     }} options={[{ value: "", label: "Choose a product sheet" }, ...review.detection.sheets.map((candidate, index) => ({ value: String(index), label: candidate.name }))]} /></div> : null}
     {!sheet ? <p>Choose which sheet contains products before continuing.</p> : <>
       <p>{review.detection.sourceType === "csv" ? "CSV table" : `Sheet ${sheet.name}`}</p>
       <p>Header row {review.headerRowIndex + 1}</p>
       <p>Data rows {bounds!.start + 1}–{bounds!.end + 1}</p>
-      <div className="catalog-field">Header row <AnimatedSelect ariaLabel="Header row" value={String(review.headerRowIndex)} onValueChange={(value) => setReview((current) => current ? { ...current, headerRowIndex: Number(value) } : current)} options={sheet.rows.slice(0, 25).map((row, index) => ({ value: String(index), label: `Row ${index + 1}${row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}` }))} /></div>
+      <div className="catalog-field">Header row <AnimatedSelect ariaLabel="Header row" value={String(review.headerRowIndex)} onValueChange={(value) => setReview((current) => {
+        if (!current) return current;
+        const headerRowIndex = Number(value);
+        return { ...current, headerRowIndex, sourceProductIdentity: recommendedSourceProductIdentity(sheet, headerRowIndex) };
+      })} options={sheet.rows.slice(0, 25).map((row, index) => ({ value: String(index), label: `Row ${index + 1}${row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}` }))} /></div>
+      <SourceIdentityReview sheet={sheet} headerRowIndex={review.headerRowIndex} value={review.sourceProductIdentity} onChange={(sourceProductIdentity) => setReview((current) => current ? { ...current, sourceProductIdentity } : current)} />
       <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{preview.rows.map((row, rowIndex) => {
         const sourceRowIndex = preview.startIndex + rowIndex;
         return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
       })}</tbody></table></div>
     </>}
-    <div className="action-row"><button type="button" className="action-button" disabled={!sheet} onClick={() => { if (sheet) void confirm(mappingSample(sheet, review.headerRowIndex)); }}>Use this table and upload</button></div>
+    <div className="action-row"><button type="button" className="action-button" disabled={!sheet || !review.sourceProductIdentity} onClick={() => { if (sheet && review.sourceProductIdentity) void confirm(mappingSample(sheet, review.headerRowIndex, review.sourceProductIdentity)); }}>Use this table and upload</button></div>
   </section>;
 }
 
-function mappingSample(sheet: InventoryTableSheet, headerRowIndex: number): MappingSample {
-  const headerRow = sheet.rows[headerRowIndex] ?? [];
-  let lastHeaderIndex = headerRow.length - 1;
-  while (lastHeaderIndex >= 0 && !(headerRow[lastHeaderIndex] ?? "").trim()) lastHeaderIndex -= 1;
-  const headers = headerRow.slice(0, lastHeaderIndex + 1).map((value) => value.trim());
+function SourceIdentityReview({ sheet, headerRowIndex, value, onChange }: { sheet: InventoryTableSheet; headerRowIndex: number; value: string; onChange(value: string): void }) {
+  const headers = tableHeaders(sheet, headerRowIndex);
+  const recommended = recommendedSourceProductIdentity(sheet, headerRowIndex);
+  const selectedIndex = headers.indexOf(value);
+  const example = selectedIndex < 0
+    ? null
+    : sheet.rows.slice(headerRowIndex + 1).map((row) => (row[selectedIndex] ?? "").trim()).find(Boolean) ?? null;
+  return <fieldset className="source-identity-review">
+    <legend>Which code stays the same for this product in future inventory files?</legend>
+    <p className="muted-copy">This is the Source Product Identity Zapna uses to recognise the same sellable product next time. An Item Code can be the identity even when it is numeric; a barcode is separate evidence and is only treated as a GTIN after validation.</p>
+    <div className="catalog-field">Source Product Identity <AnimatedSelect ariaLabel="Source Product Identity" value={value} onValueChange={onChange} options={[
+      { value: "", label: "Choose a stable product identifier" },
+      ...headers.map((header) => ({ value: header, label: `${header}${header === recommended ? " — recommended" : ""}` }))
+    ]} /></div>
+    {value ? <p className="source-identity-example"><strong>{value}</strong>{example ? <> · Example: <span className="mono">{example}</span></> : null}{value === recommended ? " · Recommended from this table" : ""}</p> : null}
+  </fieldset>;
+}
+
+function mappingSample(sheet: InventoryTableSheet, headerRowIndex: number, sourceProductIdentity: string): MappingSample {
+  const headers = tableHeaders(sheet, headerRowIndex);
   const bounds = dataRowBounds(sheet, headerRowIndex);
   const rows = sheet.rows
     .slice(bounds.start, bounds.end + 1)
     .slice(0, MAPPING_SAMPLE_ROW_LIMIT)
     .map((row) => headers.map((_, index) => (row[index] ?? "").trim()));
-  return { sheetName: sheet.name || "Inventory", headerRowNumber: headerRowIndex + 1, headers, rows };
+  return { sheetName: sheet.name || "Inventory", headerRowNumber: headerRowIndex + 1, headers, rows, sourceProductIdentity };
+}
+
+function tableHeaders(sheet: InventoryTableSheet, headerRowIndex: number): string[] {
+  const headerRow = sheet.rows[headerRowIndex] ?? [];
+  let lastHeaderIndex = headerRow.length - 1;
+  while (lastHeaderIndex >= 0 && !(headerRow[lastHeaderIndex] ?? "").trim()) lastHeaderIndex -= 1;
+  return headerRow.slice(0, lastHeaderIndex + 1).map((value) => value.trim());
+}
+
+function recommendedSourceProductIdentity(sheet: InventoryTableSheet, headerRowIndex: number): string {
+  const headers = tableHeaders(sheet, headerRowIndex);
+  const rows = sheet.rows.slice(headerRowIndex + 1, headerRowIndex + 1 + MAPPING_SAMPLE_ROW_LIMIT);
+  const aliases = new Set(["itemcode", "itmcode", "productcode", "sku"]);
+  for (const [index, header] of headers.entries()) {
+    if (!aliases.has(header.toLowerCase().replace(/[^a-z0-9]/g, ""))) continue;
+    const populated = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
+    if (populated.length > 0 && new Set(populated).size === populated.length) return header;
+  }
+  return "";
 }
 
 function boundedPreviewWindow(sheet: InventoryTableSheet, headerRowIndex: number): Readonly<{ startIndex: number; rows: readonly (readonly string[])[] }> {
@@ -301,22 +354,8 @@ function projectionMessage(projection: ImportControlRoomProjection): string {
   return "Zapna saved the latest progress for this step.";
 }
 
-function projectionTag(projection: ImportControlRoomProjection): string {
-  if (projection.kind === "uploaded") return "file ready";
-  if (projection.kind === "scanning") return "preparing";
-  if (projection.kind === "staged") return "mapping next";
-  return projection.kind.replaceAll("_", " ");
-}
-
 function stageDisplayLabel(stage: string): string {
   return stages.find(([, , key]) => key === stage)?.[1] ?? "Catalog setup";
-}
-
-function toneForProjection(projection: ImportControlRoomProjection): "warning" | "failure" | "success" | "info" {
-  if (projection.kind === "repair_required" || projection.kind === "retryable_failure" || projection.kind === "quarantined" || projection.kind === "validation_blocked") return "failure";
-  if (projection.kind === "applying" || projection.kind === "awaiting_approval" || projection.kind === "partial_acceptance") return "warning";
-  if (projection.kind === "published") return "success";
-  return "info";
 }
 
 function shortId(value: string): string { return value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value; }

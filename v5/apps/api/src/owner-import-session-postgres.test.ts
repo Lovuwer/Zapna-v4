@@ -49,6 +49,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-1", "Cola 750ml", "42", "14", "promo"]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(proposal.statusCode, 201, proposal.body);
@@ -114,6 +115,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: [...HEADERS, "BRAND"],
         rows: [["SKU-1", "Cola 750ml", "43", "12", "changed note", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(recurring.statusCode, 200, recurring.body);
@@ -131,6 +133,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: ["ALTID", "ALTNAME"],
         rows: [["ALT-1", "Alternate product"]],
+        sourceProductIdentity: "ALTID",
       };
       const [left, right] = await Promise.all([
         concurrentMappingA.inject({ method: "POST", url: `${operator}/mapping-profile-proposals`, payload: concurrentPayload }),
@@ -153,6 +156,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: ["ALTID", "ALTNAME", "ALTVALUE"],
         rows: [["ALT-2", "Alternate product", "55"]],
+        sourceProductIdentity: "ALTID",
       },
     });
     assert.equal(conflictingConfirmationProposal.statusCode, 201, conflictingConfirmationProposal.body);
@@ -183,7 +187,6 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
       const baseConfirmation = {
         proposalId: conflictingConfirmationProposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ALTID",
       };
       const [left, right] = await Promise.all([
         conflictingConfirmationA.inject({
@@ -279,6 +282,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-A1", "ATTENTION Cola 750ml", "44", "8", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(attentionMapping.statusCode, 200, attentionMapping.body);
@@ -441,6 +445,7 @@ test("an older enrichment acceptance cannot regain durable authority after a con
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -590,6 +595,7 @@ test("publication cannot commit an accepted revision after attention review adva
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -744,6 +750,7 @@ test("legacy revision-zero enrichment reviews resume as stale instead of strandi
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -865,6 +872,7 @@ test("regression 48 resumes committed enrichment batches after API recreation an
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [rows[0]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -982,6 +990,7 @@ test("concurrent API processes share one durable enrichment wave through the Pos
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [rows[0]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -1076,7 +1085,6 @@ function confirmation(proposalId: string) {
   return {
     proposalId,
     humanConfirmed: true,
-    sourceProductIdentity: "ITEMCODE",
     mappings: HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })),
   };
 }

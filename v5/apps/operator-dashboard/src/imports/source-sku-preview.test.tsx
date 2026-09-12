@@ -60,6 +60,7 @@ const freshProposal: MappingProfileProposal = {
     canIgnore: true,
   }],
   sourceProductIdentity: {
+    sourceHeader: "ITEMCODE",
     recommendedSourceHeader: "ITEMCODE",
     recommendation: "Recommended: Item Code",
     explanation: "Stable source identity.",

@@ -23,6 +23,7 @@ export type MappingSample = Readonly<{
   headerRowNumber: number;
   headers: readonly string[];
   rows: readonly (readonly string[])[];
+  sourceProductIdentity: string;
 }>;
 
 export type MappingReviewRow = Readonly<{
@@ -41,6 +42,7 @@ export type MappingProfileProposal = Readonly<{
   proposalId: string;
   mappingRows: readonly MappingReviewRow[];
   sourceProductIdentity: Readonly<{
+    sourceHeader: string;
     recommendedSourceHeader: string | null;
     recommendation: string;
     explanation: string;
@@ -117,7 +119,6 @@ export type MappingProfileReviewPort = Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     proposalId: string;
     humanConfirmed: boolean;
-    sourceProductIdentity: string;
     mappings: readonly MappingDecision[];
     signal?: AbortSignal;
   }>): Promise<MappingProfileReviewResult<HumanConfirmedMappingProfile>>;

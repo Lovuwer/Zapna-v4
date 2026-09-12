@@ -15,6 +15,7 @@ import type {
   OpenFoodFactsReferenceCandidate,
 } from "./open-food-facts-reference.js";
 import { hasPhase1TaxonomyCategory, PHASE1_TAXONOMY } from "./phase1-taxonomy.js";
+import { prepareCatalogPublicationRows } from "./catalog-publication-preparation.js";
 import type {
   SourceSkuPreviewBackend,
   SourceSkuPreviewBackendProblem,
@@ -221,6 +222,13 @@ type ProposalRecord = Readonly<{
   individualCategories: readonly IndividualCategoryProposal[];
   families: readonly FamilyProposal[];
   sourceSkuCount: number;
+  excludedProductCount: number;
+  excludedProductExamples: readonly Readonly<{
+    sourceRowNumber: number;
+    sourceProductIdentity: string | null;
+    sourceName: string | null;
+    issueCodes: readonly string[];
+  }>[];
   products: readonly ProductEvidence[];
   references: readonly ReferenceAssessment[];
   verifiedImageFallbacks: readonly VerifiedImageFallback[];
@@ -261,7 +269,17 @@ type ParsedAttentionReview =
     }>;
 
 type LoadResult =
-  | Readonly<{ ok: true; products: readonly ProductEvidence[] }>
+  | Readonly<{
+      ok: true;
+      products: readonly ProductEvidence[];
+      excludedProductCount: number;
+      excludedProductExamples: readonly Readonly<{
+        sourceRowNumber: number;
+        sourceProductIdentity: string | null;
+        sourceName: string | null;
+        issueCodes: readonly string[];
+      }>[];
+    }>
   | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
 
 type EnrichmentProducts = Readonly<{
@@ -840,6 +858,8 @@ export function registerCatalogEnrichmentRoutes(
         individualCategories,
         families,
         sourceSkuCount: enrichment.sourceSkuCount,
+        excludedProductCount: loaded.excludedProductCount,
+        excludedProductExamples: loaded.excludedProductExamples,
         products,
         references: enrichment.references,
         verifiedImageFallbacks: enrichment.verifiedImageFallbacks,
@@ -1431,6 +1451,9 @@ function proposalRecordFromCatalog(record: CatalogEnrichmentProposalRecord): Pro
     !Array.isArray(value.verifiedImageFallbacks)) return null;
   const reviewRevision = value.reviewRevision === undefined ? 1 : value.reviewRevision;
   if (typeof reviewRevision !== "number" || !Number.isSafeInteger(reviewRevision) || reviewRevision < 1) return null;
+  const excludedProductCount = value.excludedProductCount === undefined ? 0 : value.excludedProductCount;
+  const excludedProductExamples = value.excludedProductExamples === undefined ? [] : value.excludedProductExamples;
+  if (typeof excludedProductCount !== "number" || !Number.isSafeInteger(excludedProductCount) || excludedProductCount < 0 || !Array.isArray(excludedProductExamples)) return null;
   if (
     value.proposalId !== record.proposalId ||
     value.storeId !== record.storeId ||
@@ -1439,7 +1462,7 @@ function proposalRecordFromCatalog(record: CatalogEnrichmentProposalRecord): Pro
     value.parseRunId !== record.parseRunId ||
     value.parseRunVersion !== record.parseRunVersion
   ) return null;
-  return { ...value, reviewRevision } as unknown as ProposalRecord;
+  return { ...value, reviewRevision, excludedProductCount, excludedProductExamples } as unknown as ProposalRecord;
 }
 
 function acceptedEnrichmentFromCatalog(record: CatalogEnrichmentReviewRecord): AcceptedCatalogEnrichment | null {
@@ -1504,6 +1527,7 @@ function proposalResponse(record: ProposalRecord) {
   const attentionIndividualCategories = record.individualCategories.filter((item) => item.status === "attention");
   const readyFamilies = record.families.filter((item) => item.status === "ready");
   const attentionFamilies = record.families.filter((item) => item.status === "attention");
+  const productOutcomes = productOutcomeSummary(record);
 
   return {
     proposalId: record.proposalId,
@@ -1515,6 +1539,7 @@ function proposalResponse(record: ProposalRecord) {
       displayName: category.displayName,
       parentCategoryId: category.parentCategoryId ?? null,
     })),
+    products: productOutcomes,
     names: {
       summary: { ready: readyNames.length, attention: attentionNames.length },
       examples: record.names.slice(0, 5),
@@ -1556,6 +1581,86 @@ function proposalResponse(record: ProposalRecord) {
         .filter((reference) => reference.status === "conflict")
         .map(referenceResponse),
     },
+  };
+}
+
+function productOutcomeSummary(record: ProposalRecord) {
+  const namesByIdentity = new Map(
+    record.names.filter((item) => item.status === "ready").map((item) => [item.sourceProductIdentity, item]),
+  );
+  const sourceCategoryByValue = new Map(
+    record.sourceCategories
+      .filter((item) => item.status === "ready" && item.categoryId !== null)
+      .map((item) => [item.sourceCategory, item.categoryId!]),
+  );
+  const individualByIdentity = new Map(
+    record.individualCategories
+      .filter((item) => item.status === "ready" && item.categoryId !== null)
+      .map((item) => [item.sourceProductIdentity, item.categoryId!]),
+  );
+  const readyFamilyByIdentity = new Map<string, FamilyProposal>();
+  for (const family of record.families) {
+    if (family.status !== "ready") continue;
+    for (const member of family.members) readyFamilyByIdentity.set(member.sourceProductIdentity, family);
+  }
+
+  const readyExamples: Array<{
+    sourceProductIdentity: string;
+    sourceName: string;
+    displayName: string;
+    categoryId: string;
+    familyName: string;
+    variantLabel: string;
+  }> = [];
+  const readyIdentities = new Set<string>();
+  for (const family of record.families) {
+    if (family.status !== "ready" || !family.canonicalProductId) continue;
+    for (const member of family.members) {
+      if (!member.canSeparate) readyIdentities.add(member.sourceProductIdentity);
+    }
+  }
+  for (const product of record.products) {
+    const name = namesByIdentity.get(product.sourceProductIdentity);
+    const categoryId = individualByIdentity.get(product.sourceProductIdentity) ??
+      (product.sourceCategory === null ? undefined : sourceCategoryByValue.get(product.sourceCategory));
+    const family = readyFamilyByIdentity.get(product.sourceProductIdentity);
+    const member = family?.members.find((candidate) => candidate.sourceProductIdentity === product.sourceProductIdentity);
+    if (!name || !categoryId || !family || !member) continue;
+    readyIdentities.add(product.sourceProductIdentity);
+    if (readyExamples.length < 5) {
+      readyExamples.push({
+        sourceProductIdentity: product.sourceProductIdentity,
+        sourceName: product.sourceName,
+        displayName: name.displayName,
+        categoryId,
+        familyName: family.displayName,
+        variantLabel: member.variantLabel,
+      });
+    }
+  }
+  for (const fallback of record.verifiedImageFallbacks) {
+    readyIdentities.add(fallback.sourceProductIdentity);
+    if (readyExamples.length < 5 && !readyExamples.some((example) => example.sourceProductIdentity === fallback.sourceProductIdentity)) {
+      readyExamples.push({
+        sourceProductIdentity: fallback.sourceProductIdentity,
+        sourceName: fallback.canonicalVariant.product.name,
+        displayName: fallback.canonicalVariant.product.name,
+        categoryId: fallback.canonicalVariant.product.categoryId,
+        familyName: fallback.canonicalVariant.product.name,
+        variantLabel: fallback.canonicalVariant.variant.label,
+      });
+    }
+  }
+
+  const ready = Math.min(record.sourceSkuCount, readyIdentities.size);
+  return {
+    summary: {
+      ready,
+      attention: Math.max(0, record.sourceSkuCount - ready),
+      excluded: record.excludedProductCount,
+    },
+    readyExamples,
+    excludedExamples: record.excludedProductExamples,
   };
 }
 
@@ -1844,9 +1949,25 @@ async function loadProducts(
   const currentUnitIndex = currentIndex(unitIndex);
   if (currentIdentityIndex === undefined || currentNameIndex === undefined) return mappingDriftFailure();
 
+  const prepared = prepareCatalogPublicationRows(profile, selected.map((row) => ({
+    sourceRowNumber: row.rowNumber,
+    values: binding.profileColumnIndexes.map((currentColumnIndex) =>
+      currentColumnIndex < 0 ? "" : (row.normalizedValues[`column:${currentColumnIndex + 1}`] ?? "")),
+    rawValues: binding.profileColumnIndexes.map((currentColumnIndex) => {
+      if (currentColumnIndex < 0) return "";
+      const key = `column:${currentColumnIndex + 1}`;
+      return row.rawValues?.[key] ?? row.normalizedValues[key] ?? "";
+    }),
+    issueCodes: row.issueCodes,
+  })));
+  if (!prepared) return incompatibleContract();
+  const excludedRows = prepared.filter((row) => row.errors.length > 0);
+  const excludedRowNumbers = new Set(excludedRows.map((row) => row.sourceRowNumber));
+
   const products: ProductEvidence[] = [];
   const seenIdentities = new Set<string>();
   for (const row of selected) {
+    if (excludedRowNumbers.has(row.rowNumber)) continue;
     const sourceProductIdentity = normalizedText(row.normalizedValues[`column:${currentIdentityIndex + 1}`] ?? "");
     const sourceName = normalizedText(row.normalizedValues[`column:${currentNameIndex + 1}`] ?? "");
     if (!sourceProductIdentity || !sourceName || seenIdentities.has(sourceProductIdentity)) continue;
@@ -1874,7 +1995,17 @@ async function loadProducts(
   if (products.length === 0) {
     return failure(409, "catalog.enrichment_no_understood_products", "No staged products have both a stable source identity and source name to review.");
   }
-  return { ok: true, products };
+  return {
+    ok: true,
+    products,
+    excludedProductCount: excludedRows.length,
+    excludedProductExamples: excludedRows.slice(0, 5).map((row) => ({
+      sourceRowNumber: row.sourceRowNumber,
+      sourceProductIdentity: row.sourceProductIdentity,
+      sourceName: row.sourceName,
+      issueCodes: [...new Set(row.errors.map((error) => error.code))],
+    })),
+  };
 }
 
 async function classifyEnrichmentProducts(
