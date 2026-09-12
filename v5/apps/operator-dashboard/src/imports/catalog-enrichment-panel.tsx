@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { AnimatedSelect } from "../components/catalog-setup-ui";
 import type {
   CatalogEnrichmentAttentionReview,
   CatalogEnrichmentTaxonomyCategory,
@@ -155,20 +156,22 @@ export function CatalogEnrichmentPanel({
       <table>
         <caption>Source category mappings</caption>
         <thead><tr><th scope="col">Source category</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.categories.sourceCategoryMappings.map((item) => <tr key={item.sourceCategory}>
+        <tbody>{proposal.categories.sourceCategoryMappings.slice(0, 5).map((item) => <tr key={item.sourceCategory}>
           <td>{item.sourceCategory}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td>
         </tr>)}</tbody>
       </table>
+      {proposal.categories.sourceCategoryMappings.length > 5 ? <p>Showing 5 of {proposal.categories.sourceCategoryMappings.length.toLocaleString()} source category matches. All matches are included in the review; exceptions remain below.</p> : null}
     </div> : null}
 
     {proposal.categories.individualMappings.length > 0 ? <div className="table-wrap">
       <table>
         <caption>Products without a usable source category</caption>
         <thead><tr><th scope="col">Source name</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.categories.individualMappings.map((item) => <tr key={item.sourceProductIdentity}>
+        <tbody>{proposal.categories.individualMappings.slice(0, 5).map((item) => <tr key={item.sourceProductIdentity}>
           <td>{item.sourceName}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td>
         </tr>)}</tbody>
       </table>
+      {proposal.categories.individualMappings.length > 5 ? <p>Showing 5 of {proposal.categories.individualMappings.length.toLocaleString()} product category matches. All matches are included in the review; exceptions remain below.</p> : null}
     </div> : null}
 
     {proposal.names.attention.length > 0 ? <div>
@@ -274,15 +277,13 @@ function CategoryReviewControl({
   const [categoryId, setCategoryId] = React.useState("");
 
   return <div className="action-row">
-    <select
-      aria-label={`Category for ${label}`}
+    <AnimatedSelect
+      ariaLabel={`Category for ${label}`}
       disabled={disabled}
       value={categoryId}
-      onChange={(event) => setCategoryId(event.currentTarget.value)}
-    >
-      <option value="">Choose Zapna category</option>
-      {taxonomy.map((category) => <option key={category.categoryId} value={category.categoryId}>{category.displayName}</option>)}
-    </select>
+      onValueChange={setCategoryId}
+      options={[{ value: "", label: "Choose Zapna category" }, ...taxonomy.map((category) => ({ value: category.categoryId, label: category.displayName }))]}
+    />
     <button
       type="button"
       disabled={disabled || categoryId === ""}

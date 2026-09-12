@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { AnimatedSelect } from "../components/catalog-setup-ui";
 import {
   MAPPING_TARGET_FIELDS,
   type HumanConfirmedMappingProfile,
@@ -100,12 +101,12 @@ function ProposalReview(props: Readonly<{
       <tbody>{visibleRows.map((row) => <tr key={row.sourceHeader}>
         <th scope="row">{row.sourceHeader}</th>
         <td>{row.examples.length ? row.examples.join(", ") : "No populated examples"}</td>
-        <td><select aria-label={`${row.sourceHeader} meaning`} value={decisionValue(decisions[row.sourceHeader], row.sourceHeader === identity)} onChange={(event) => setDecision(row.sourceHeader, event.target.value)}>
-          <option value="">Choose meaning</option>
-          {MAPPING_TARGET_FIELDS.map((field) => <option key={field} value={field}>{fieldLabel(field)}</option>)}
-          {row.sourceHeader === identity ? <option value="__identity_only__">Product identifier only</option> : null}
-          {row.canIgnore && row.sourceHeader !== identity ? <option value="__ignore__">Ignore this column</option> : null}
-        </select></td>
+        <td><AnimatedSelect ariaLabel={`${row.sourceHeader} meaning`} disabled={props.busy} value={decisionValue(decisions[row.sourceHeader], row.sourceHeader === identity)} onValueChange={(value) => setDecision(row.sourceHeader, value)} options={[
+          { value: "", label: "Choose meaning" },
+          ...MAPPING_TARGET_FIELDS.map((field) => ({ value: field, label: fieldLabel(field) })),
+          ...(row.sourceHeader === identity ? [{ value: "__identity_only__", label: "Product identifier only" }] : []),
+          ...(row.canIgnore && row.sourceHeader !== identity ? [{ value: "__ignore__", label: "Ignore this column" }] : []),
+        ]} /></td>
         <td>{humanReason(row)}</td>
       </tr>)}</tbody>
     </table></div> : null}
@@ -116,10 +117,10 @@ function ProposalReview(props: Readonly<{
       <p>{props.proposal.sourceProductIdentity.explanation}</p>
       <p>{props.proposal.sourceProductIdentity.example}</p>
       <p><strong>{props.proposal.sourceProductIdentity.recommendation}</strong></p>
-      <label>Source Product Identity <select aria-label="Source Product Identity" value={identity} onChange={(event) => selectIdentity(event.target.value)}>
-        <option value="">Choose a stable product identifier</option>
-        {props.proposal.mappingRows.map((row) => <option key={row.sourceHeader} value={row.sourceHeader}>{row.sourceHeader}{row.sourceHeader === props.proposal.sourceProductIdentity.recommendedSourceHeader ? " — recommended" : ""}</option>)}
-      </select></label>
+      <div className="catalog-field">Source Product Identity <AnimatedSelect ariaLabel="Source Product Identity" disabled={props.busy} value={identity} onValueChange={selectIdentity} options={[
+        { value: "", label: "Choose a stable product identifier" },
+        ...props.proposal.mappingRows.map((row) => ({ value: row.sourceHeader, label: `${row.sourceHeader}${row.sourceHeader === props.proposal.sourceProductIdentity.recommendedSourceHeader ? " — recommended" : ""}` })),
+      ]} /></div>
     </fieldset>
 
     {props.problem ? <p className="error-note" role="alert">{props.problem.title}{props.problem.retryable ? " You can try saving again." : ""}</p> : null}

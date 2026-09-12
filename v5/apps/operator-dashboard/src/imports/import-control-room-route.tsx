@@ -130,6 +130,7 @@ function ConnectedImportControlRoom(props: {
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
   const [catalogEnrichmentState, setCatalogEnrichmentState] = useState<CatalogEnrichmentViewState>({});
   const [catalogPublicationState, setCatalogPublicationState] = useState<CatalogPublicationViewState>({});
+  const [reviewingAttention, setReviewingAttention] = useState(false);
   const stepUpCoordinator = useMemo(
     () => props.hostCallbacks.stepUpProofEvidenceSource
       ? createOperatorStepUpCoordinator(props.session, props.hostCallbacks.stepUpProofEvidenceSource)
@@ -436,6 +437,7 @@ function ConnectedImportControlRoom(props: {
       return;
     }
     setCatalogEnrichmentState({ proposal, accepted: result.data });
+    setReviewingAttention(false);
   }
 
   async function reviewCatalogEnrichmentAttention(review: CatalogEnrichmentAttentionReview) {
@@ -528,7 +530,7 @@ function ConnectedImportControlRoom(props: {
   return <>
     <ImportControlRoomView
       model={model}
-      setupStage={catalogEnrichmentState.accepted ? "publish" : catalogEnrichmentState.proposal ? "approval" : mappingReviewState.confirmed ? "validation" : undefined}
+      setupStage={reviewingAttention ? "approval" : catalogEnrichmentState.accepted ? "publish" : catalogEnrichmentState.proposal ? "approval" : mappingReviewState.confirmed ? "validation" : undefined}
       onIntent={(intent) => {
         if (intent.type === "refresh") setResumeAttempt((attempt) => attempt + 1);
         void controller.dispatch(intent);
@@ -544,23 +546,25 @@ function ConnectedImportControlRoom(props: {
         state: sourceSkuPreviewState,
         onPreview: (cursor?: string) => { void previewSourceSkus(cursor); }
       }}
-    />
-    {mappingReviewState.confirmed && sourceSkuPreviewState.data ? <div className="imports-page"><section className="workspace"><div className="workspace-body">
-      <CatalogEnrichmentPanel
+    >
+    {mappingReviewState.confirmed && sourceSkuPreviewState.data ? <>
+      {!catalogEnrichmentState.accepted || reviewingAttention ? <CatalogEnrichmentPanel
         enabled={Boolean(model.parseRunId && model.parseRunVersion)}
         state={catalogEnrichmentState}
         onReview={() => { void reviewCatalogEnrichment(); }}
         onAcceptReady={() => { void acceptCatalogEnrichment(); }}
         onReviewAttention={(review) => { void reviewCatalogEnrichmentAttention(review); }}
-      />
-      {catalogEnrichmentState.accepted ? <CatalogPublicationPanel
+      /> : null}
+      {catalogEnrichmentState.accepted && !reviewingAttention ? <><CatalogPublicationPanel
         enabled={Boolean(model.parseRunId && model.parseRunVersion)}
         state={catalogPublicationState}
         onPreview={() => { void previewCatalogPublication(); }}
         onApply={() => { void applyCatalogPublication(); }}
         onRollback={() => { void rollbackCatalogPublication(); }}
-      /> : null}
-    </div></section></div> : null}
+      /><button type="button" className="secondary-button" disabled={catalogPublicationState.busy} onClick={() => setReviewingAttention(true)}>{catalogPublicationState.applied ? "Review remaining products" : "Back to product review"}</button></> : null}
+      {reviewingAttention && catalogEnrichmentState.accepted ? <button type="button" className="secondary-button" onClick={() => setReviewingAttention(false)}>Return to customer preview</button> : null}
+    </> : null}
+    </ImportControlRoomView>
   </>;
 }
 

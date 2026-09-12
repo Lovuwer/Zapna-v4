@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { PreviewFrame } from "../components/catalog-setup-ui";
 import type {
   CatalogPublicationCustomerProduct,
   CatalogPublicationPreviewRow,
@@ -72,8 +73,7 @@ export function CatalogPublicationPanel({
         <button type="button" aria-pressed={viewport === "mobile"} onClick={() => setViewport("mobile")}>Mobile</button>
       </div>
     </div>
-    <div className="customer-preview-frame" data-viewport={viewport} role="region" aria-label={`${viewport === "desktop" ? "Desktop" : "Mobile"} customer catalog preview`} tabIndex={0}>
-      <div className="customer-preview-browser-bar" aria-hidden="true"><span /><span /><span /><b>Customer store preview</b></div>
+    <PreviewFrame device={viewport}>
       <div className="customer-preview-storefront">
         <div className="customer-preview-storefront-header"><strong>Your store</strong><span>{readyCount.toLocaleString()} products ready</span></div>
         {preview.customerPreview.products.length > 0
@@ -83,7 +83,7 @@ export function CatalogPublicationPanel({
           ? <p className="customer-preview-more">Showing {MAX_PREVIEW_PRODUCTS} representative products from the real {preview.customerPreview.products.length.toLocaleString()}-Product preview.</p>
           : null}
       </div>
-    </div>
+    </PreviewFrame>
 
     {massDisappearance ? <div className="publication-warning" role="alert">
       <strong>Many current products would become unavailable</strong>

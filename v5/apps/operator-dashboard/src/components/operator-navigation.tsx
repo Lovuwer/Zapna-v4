@@ -2,6 +2,7 @@
 
 import React from "react";
 import { usePathname } from "next/navigation";
+import { Brand } from "./catalog-setup-ui";
 
 const links = [
   { href: "/operator/imports", label: "Imports", marker: "01" },
@@ -14,7 +15,7 @@ export function OperatorNavigation() {
   const pathname = usePathname();
   if (pathname === "/operator/imports" || pathname.startsWith("/operator/imports/")) {
     return <header className="operator-setup-header">
-      <div className="operator-mark" aria-label="Zapna catalog setup"><span aria-hidden="true">Z/</span><span>operator</span></div>
+      <Brand />
       <div className="setup-shell-state"><span className="status-dot" aria-hidden="true" />Setup in progress</div>
     </header>;
   }

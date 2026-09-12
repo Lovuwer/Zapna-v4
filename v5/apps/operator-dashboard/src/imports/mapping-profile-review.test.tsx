@@ -96,8 +96,8 @@ describe("mapping profile review", () => {
     expect(screen.queryByText(/integer-like/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /create import run/i })).toBeNull();
 
-    const identity = screen.getByLabelText("Source Product Identity") as HTMLSelectElement;
-    expect(identity.value).toBe("ITEMCODE");
+    const identity = screen.getByLabelText("Source Product Identity");
+    expect(identity).toHaveTextContent("ITEMCODE");
     expect(screen.getByText(/recommended: item code/i)).toBeTruthy();
     expect(screen.getByText(/recognize the same product the next time/i)).toBeTruthy();
     expect(screen.getByText(/100482 every time/i)).toBeTruthy();
@@ -107,8 +107,12 @@ describe("mapping profile review", () => {
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("RATE meaning"), { target: { value: "selling_price_paise" } });
-    fireEvent.change(screen.getByLabelText("COMMENT meaning"), { target: { value: "__ignore__" } });
+    fireEvent.click(screen.getByLabelText("RATE meaning"));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Selling price" }));
+    fireEvent.click(screen.getByRole("option", { name: "Selling price" }));
+    fireEvent.click(screen.getByLabelText("COMMENT meaning"));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Ignore this column" }));
+    fireEvent.click(screen.getByRole("option", { name: "Ignore this column" }));
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
 
@@ -156,11 +160,13 @@ describe("mapping profile review", () => {
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Source Product Identity"), { target: { value: "LOCALKEY" } });
-    expect((screen.getByLabelText("LOCALKEY meaning") as HTMLSelectElement).value).toBe("__identity_only__");
-    expect(screen.getByRole("option", { name: /product identifier only/i })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Source Product Identity"));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "LOCALKEY" }));
+    fireEvent.click(screen.getByRole("option", { name: "LOCALKEY" }));
+    expect(screen.getByLabelText("LOCALKEY meaning")).toHaveTextContent("Product identifier only");
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
+
 
     expect(confirmations).toEqual([{
       sourceProductIdentity: "LOCALKEY",

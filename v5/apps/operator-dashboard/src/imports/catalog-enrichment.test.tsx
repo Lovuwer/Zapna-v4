@@ -83,6 +83,13 @@ const proposal: CatalogEnrichmentProposal = {
 };
 
 describe("catalog enrichment review", () => {
+  it("keeps safe category review representative rather than rendering the complete supermarket", () => {
+    const manyCategories = Array.from({ length: 200 }, (_, index) => ({ sourceProductIdentity: `safe-${index}`, sourceName: `Safe product ${index}`, categoryId: "sweet-corner", confidence: 0.99, status: "ready" as const }));
+    render(<CatalogEnrichmentPanel enabled state={{ proposal: { ...proposal, categories: { ...proposal.categories, individualMappings: manyCategories } } }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
+    expect(screen.getByText("Safe product 0")).toBeTruthy();
+    expect(screen.queryByText("Safe product 199")).toBeNull();
+    expect(screen.getByText(/showing 5 of 200 product category matches/i)).toBeTruthy();
+  });
   it("shows durable product preparation progress and retries failed work", () => {
     const onReview = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel
@@ -369,9 +376,9 @@ describe("catalog enrichment review", () => {
       decision: "keep_source",
     });
 
-    fireEvent.change(screen.getByRole("combobox", { name: /category for local mix/i }), {
-      target: { value: "chips-namkeens" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /category for local mix/i }));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Chips and Namkeens" }));
+    fireEvent.click(screen.getByRole("option", { name: "Chips and Namkeens" }));
     fireEvent.click(screen.getByRole("button", { name: /apply category for local mix/i }));
     expect(onReviewAttention).toHaveBeenCalledWith({
       kind: "source_category",
@@ -407,9 +414,9 @@ describe("catalog enrichment review", () => {
     };
     render(<CatalogEnrichmentPanel enabled state={{ proposal: individualAttention }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
 
-    fireEvent.change(screen.getByRole("combobox", { name: /category for mystery snack 100gm/i }), {
-      target: { value: "chips-namkeens" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /category for mystery snack 100gm/i }));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Chips and Namkeens" }));
+    fireEvent.click(screen.getByRole("option", { name: "Chips and Namkeens" }));
     fireEvent.click(screen.getByRole("button", { name: /apply category for mystery snack 100gm/i }));
     expect(onReviewAttention).toHaveBeenCalledWith({
       kind: "category",

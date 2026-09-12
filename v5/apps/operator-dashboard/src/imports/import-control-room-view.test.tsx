@@ -10,6 +10,25 @@ import type { ImportControlRoomProjection } from "./import-control-room-model";
 afterEach(cleanup);
 
 describe("import control room view", () => {
+  it("keeps the active catalog task inside one focused setup canvas", () => {
+    const view = render(<ImportControlRoomView model={model({ kind: "staged", serverVersion: 2, uploadId: "upload-1", parseRunId: "parse-1", rowCount: 3 })} setupStage="approval" onIntent={() => {}}>
+      <section aria-label="Active catalog review">Ready products and genuine exceptions</section>
+    </ImportControlRoomView>);
+    expect(view.container.querySelector(".workspace")).toContainElement(screen.getByRole("region", { name: "Active catalog review" }));
+    expect(screen.queryByText(/products are ready for mapping/)).toBeNull();
+    expect(view.container.querySelector('[aria-current="step"]')).toHaveTextContent("Review catalog");
+  });
+
+  it("uploads supermarket stock without asking the owner to choose an internal import kind", async () => {
+    const intents: unknown[] = [];
+    const view = render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={(intent) => intents.push(intent)} />);
+    const file = new File(["Item Code,Item Name,MRP,Selling Price,Stock\n1000,Milk,30,28,3"], "inventory.csv", { type: "text/csv" });
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    chooseFile(view.container, file);
+    fireEvent.click(await screen.findByRole("button", { name: "Use this table and upload" }));
+    expect(intents).toEqual([{ type: "upload", file, importKind: "stock_sheet", tableSelection: { sourceSheetName: "CSV", headerRowNumber: 1 } }]);
+  });
+
   it("renders a backend-owned empty state without fake progress", () => {
     render(<ImportControlRoomView model={model({ kind: "empty", serverVersion: 0 })} onIntent={() => {}} />);
     expect(screen.getByRole("heading", { name: "Set up your customer catalog" })).toBeTruthy();
@@ -82,13 +101,15 @@ describe("import control room view", () => {
     expect(view.getByText("Data rows 6–7")).toBeTruthy();
 
     const headerSelector = view.getByRole("combobox", { name: "Header row" });
-    fireEvent.change(headerSelector, { target: { value: "0" } });
-    expect(headerSelector).toHaveValue("0");
+    fireEvent.click(headerSelector);
+    fireEvent.pointerDown(screen.getByRole("option", { name: /Row 1 — Kottayam/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Row 1 — Kottayam/ }));
     expect(view.getByText("Header row 1")).toBeTruthy();
     expect(view.getByText("Data rows 2–7")).toBeTruthy();
 
-    fireEvent.change(headerSelector, { target: { value: "4" } });
-    expect(headerSelector).toHaveValue("4");
+    fireEvent.click(headerSelector);
+    fireEvent.pointerDown(screen.getByRole("option", { name: /Row 5 — Item Code/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Row 5 — Item Code/ }));
     expect(view.getByText("Header row 5")).toBeTruthy();
   });
 
@@ -104,19 +125,21 @@ describe("import control room view", () => {
     expect(await view.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
 
     const sheetSelector = view.getByRole("combobox", { name: "Product sheet" });
-    expect(sheetSelector).toHaveValue("1");
+    expect(sheetSelector).toHaveTextContent("Stock");
     expect(view.getByText("Sheet Stock")).toBeTruthy();
     expect(view.getByText("Coca Cola 750ml")).toBeTruthy();
     expect(view.queryByText("Total Items")).toBeNull();
 
-    fireEvent.change(sheetSelector, { target: { value: "0" } });
-    expect(sheetSelector).toHaveValue("0");
+    fireEvent.click(sheetSelector);
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Summary" }));
+    fireEvent.click(screen.getByRole("option", { name: "Summary" }));
     expect(view.getByText("Sheet Summary")).toBeTruthy();
     expect(view.getByText("Total Items")).toBeTruthy();
     expect(view.queryByText("Coca Cola 750ml")).toBeNull();
 
-    fireEvent.change(sheetSelector, { target: { value: "1" } });
-    expect(sheetSelector).toHaveValue("1");
+    fireEvent.click(sheetSelector);
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Stock" }));
+    fireEvent.click(screen.getByRole("option", { name: "Stock" }));
     expect(view.getByText("Coca Cola 750ml")).toBeTruthy();
     expect(view.queryByText("Total Items")).toBeNull();
   });
@@ -135,14 +158,15 @@ describe("import control room view", () => {
     expect(view.getByText("Choose which sheet contains products before continuing.")).toBeTruthy();
     const sheetSelector = view.getByRole("combobox", { name: "Product sheet" });
     const confirmButton = view.getByRole("button", { name: "Use this table and upload" });
-    expect(sheetSelector).toHaveValue("");
+    expect(sheetSelector).toHaveTextContent("Choose a product sheet");
     expect(view.queryByText("North Cola")).toBeNull();
     expect(view.queryByText("South Cola")).toBeNull();
     expect(confirmButton).toBeDisabled();
     expect(intents).toEqual([]);
 
-    fireEvent.change(sheetSelector, { target: { value: "1" } });
-    expect(sheetSelector).toHaveValue("1");
+    fireEvent.click(sheetSelector);
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Stock South" }));
+    fireEvent.click(screen.getByRole("option", { name: "Stock South" }));
     expect(view.getByText("Sheet Stock South")).toBeTruthy();
     expect(view.getByText("South Cola")).toBeTruthy();
     expect(view.queryByText("North Cola")).toBeNull();
@@ -150,7 +174,7 @@ describe("import control room view", () => {
     expect(intents).toEqual([]);
 
     fireEvent.click(confirmButton);
-    expect(intents).toEqual([{ type: "upload", file, importKind: "fresh_produce_sheet", tableSelection: { sourceSheetName: "Stock South", headerRowNumber: 1 } }]);
+    expect(intents).toEqual([{ type: "upload", file, importKind: "stock_sheet", tableSelection: { sourceSheetName: "Stock South", headerRowNumber: 1 } }]);
   });
 
   it("Gate J keeps backend scan, stage, and parser lifecycle names out of the primary uploaded-file UX", () => {
@@ -193,7 +217,6 @@ describe("import control room view", () => {
     expect(view.getByText("Rate")).toBeTruthy();
     expect(intents).toEqual([]);
 
-    fireEvent.click(view.getByRole("radio", { name: "Ordinary stock" }));
     fireEvent.click(view.getByRole("button", { name: "Use this table and upload" }));
     expect(intents).toEqual([{
       type: "upload",

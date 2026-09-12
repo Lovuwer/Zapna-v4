@@ -15,6 +15,34 @@ const TARGETS = [null, "item_code", "display_name", "mrp_paise", null, "stock_qu
 
 test.describe.configure({ timeout: 60_000 });
 
+test("focused setup fits laptop, tablet and mobile and keeps dropdowns keyboard usable", async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await installGolden40Boundary(page);
+  for (const [name, width, height] of [["laptop", 1366, 768], ["tablet", 820, 1180], ["mobile", 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/operator/imports");
+    const upload = page.getByRole("button", { name: "Choose a file or drop it here" });
+    await expect(upload).toBeVisible();
+    const box = await upload.boundingBox();
+    expect(box!.y + box!.height).toBeLessThan(height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: testInfo.outputPath(`catalog-upload-${name}.png`), fullPage: true });
+  }
+  await page.locator('input[type="file"]').setInputFiles({ name: "inventory.csv", mimeType: "text/csv", buffer: Buffer.from("Report\nItem Code,Item Name,Price,Stock\nA,Milk,30,2") });
+  const header = page.getByRole("combobox", { name: "Header row" });
+  await expect(header).toContainText("Row 2");
+  await header.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(header).toContainText("Row 1");
+  await expect(header).toBeFocused();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.screenshot({ path: testInfo.outputPath("catalog-table-mobile-reduced-motion.png"), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 const WORKSPACE_CAPABILITIES = [
   "upload.request",
   "upload.finalize.request",
@@ -41,12 +69,22 @@ test("golden 40 completes the real first-import UX through publication", async (
   const calls = await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
 
+  await page.getByRole("button", { name: "Back to product review" }).click();
+  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await page.getByRole("button", { name: "Return to customer preview" }).click();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
+
   await expect(page.getByText("Setup in progress", { exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Operator workspace" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Publish 6,144 products" }).click();
   await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
   await expect(page.getByText(/customers now see the reviewed catalog/i)).toBeVisible();
+
+  await page.getByRole("button", { name: "Review remaining products" }).click();
+  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
+  await page.getByRole("button", { name: "Return to customer preview" }).click();
+  await expect(page.getByText("6,144 products are live", { exact: true })).toBeVisible();
 
   expect(calls).toContain("POST /v1/uploads/stock-sheets");
   expect(calls).toContain("POST /v1/imports/parse-runs");
@@ -112,10 +150,7 @@ test("owner catalog setup resumes after browser refresh without remapping or rer
 
   await page.reload();
 
-  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
-  await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
-  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Preview customer catalog" })).toBeVisible();
 
   expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
@@ -175,7 +210,7 @@ test("catalog preparation restores persisted 202 progress after reload and resum
 
   await page.reload();
 
-  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preparing your catalog" })).toBeVisible();
   await expect(page.getByText(/300 of 6,144 products prepared and saved/i)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
   expect(calls).toContain("GET /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session");
@@ -227,8 +262,7 @@ test("Refresh retries a transient durable owner-session read after browser reloa
   await expect(page.getByText("Saved catalog setup is temporarily unavailable.")).toBeVisible();
   await page.getByRole("button", { name: "Refresh" }).click();
 
-  await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
-  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
   expect(ownerSessionAttempts).toBeGreaterThanOrEqual(2);
 });
 
@@ -268,21 +302,21 @@ async function driveToAcceptedCatalogReview(page: Page) {
 
   await page.getByRole("button", { name: "Prepare catalog" }).click();
   await expect(page.getByRole("heading", { name: "Review names, categories and Product families" })).toBeVisible();
-  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Review catalog");
+  await expect(page.locator('[aria-current="step"]')).toContainText("Review catalog");
   await expect(page.getByText("Known GTIN reuse")).toBeVisible();
   await expect(page.getByText(/Confirmed Verified catalog Product/)).toBeVisible();
   await expect(page.getByText("0", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: /Accept 6144 ready names, 6144 ready category decisions, and 4 confident families/ }).click();
-  await expect(page.getByText(/Accepted 6144 ready names, 6144 ready category decisions, and 4 confident Product families/)).toBeVisible();
-  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Preview & publish");
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
+  await expect(page.locator('[aria-current="step"]')).toContainText("Preview & publish");
 }
 
 async function driveToCatalogPreparationReady(page: Page) {
   await page.goto("/operator/imports");
   await expect(page.getByRole("heading", { name: "Upload your inventory" })).toBeVisible();
 
-  await page.getByRole("radio", { name: "Ordinary stock" }).check();
+  await expect(page.getByRole("radio")).toHaveCount(0);
   await page.locator('input[type="file"]').setInputFiles(FIXTURE);
   await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
   await expect(page.getByText("Sheet FRESH637")).toBeVisible();
@@ -299,17 +333,17 @@ async function driveToCatalogPreparationReady(page: Page) {
   await page.getByRole("button", { name: "Review mapping with AI" }).click();
 
   await expect(page.getByRole("heading", { name: "We think we understood your inventory file" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toHaveValue("Item Code");
+  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toContainText("Item Code");
   for (const ignoredHeader of ["Slno", "Tx%", "Stk. Value"]) {
-    await page.getByRole("combobox", { name: `${ignoredHeader} meaning` }).selectOption("__ignore__");
+    await page.getByRole("combobox", { name: `${ignoredHeader} meaning` }).click();
+    await page.getByRole("option", { name: "Ignore this column", exact: true }).click();
   }
   await page.getByRole("button", { name: "Confirm mapping" }).click();
 
   await expect(page.getByRole("heading", { name: "This export format is confirmed" })).toBeVisible();
   await page.getByRole("button", { name: "Preview validated Source SKUs" }).click();
-  await expect(page.getByText(/6144 rows.*6144 ready.*0 needs attention/i)).toBeVisible();
-  await expect(page.getByText("Coca-Cola Original 750 ml")).toBeVisible();
-  await expect(page.locator('.stage-list li[data-active="true"]')).toContainText("Prepare products");
+  await expect(page.getByRole("button", { name: "Prepare catalog" })).toBeVisible();
+  await expect(page.locator('[aria-current="step"]')).toContainText("Prepare products");
 }
 
 async function installGolden40Boundary(

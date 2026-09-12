@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useState, type RefObject } from "react";
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatedSelect, FileUpload, SetupProgressRail } from "../components/catalog-setup-ui";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
 import type {
   ImportControlRoomIntent,
@@ -28,6 +29,7 @@ export type ImportControlRoomViewProps = Readonly<{
   model: SafeImportControlRoomModel;
   onIntent(intent: ImportControlRoomIntent): void;
   setupStage?: "validation" | "approval" | "publish";
+  children?: ReactNode;
   mappingProfileReview?: Readonly<{
     state: MappingProfileReviewViewState;
     onSample(sample: MappingSample): void;
@@ -61,16 +63,20 @@ const stages = [
   ["06", "Preview & publish", "publish"]
 ] as const;
 
-export function ImportControlRoomView({ model, onIntent, setupStage, mappingProfileReview, sourceSkuPreview }: ImportControlRoomViewProps) {
+export function ImportControlRoomView({ model, onIntent, setupStage, children, mappingProfileReview, sourceSkuPreview }: ImportControlRoomViewProps) {
   const { projection } = model;
-  const [importKind, setImportKind] = useState<"stock_sheet" | "fresh_produce_sheet">("fresh_produce_sheet");
   const [transferError, setTransferError] = useState<string | null>(null);
   const [tableReview, setTableReview] = useState<TableReviewState | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const inspectionSequenceRef = useRef(0);
   const mappingFlowActive = Boolean(mappingProfileReview && projection.kind === "staged" && !setupStage);
-  const activeStage = setupStage ?? (mappingFlowActive ? "mapping" : stageForProjection(projection.kind));
+  const activeStage = setupStage ?? (tableReview ? "staged" : mappingFlowActive ? "mapping" : stageForProjection(projection.kind));
   const canUpload = model.actions.includes("upload");
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const previousStage = useRef(activeStage);
+  useEffect(() => {
+    if (previousStage.current !== activeStage) titleRef.current?.focus();
+    previousStage.current = activeStage;
+  }, [activeStage]);
 
   async function inspectSelected(file: File) {
     const inspectionSequence = inspectionSequenceRef.current + 1;
@@ -99,29 +105,28 @@ export function ImportControlRoomView({ model, onIntent, setupStage, mappingProf
     setTransferError(null);
     try {
       mappingProfileReview?.onSample(sample);
-      onIntent({ type: "upload", file, importKind, tableSelection: { sourceSheetName: sample.sheetName, headerRowNumber: sample.headerRowNumber } });
+      onIntent({ type: "upload", file, importKind: "stock_sheet", tableSelection: { sourceSheetName: sample.sheetName, headerRowNumber: sample.headerRowNumber } });
       setTableReview(null);
     } catch {
       setTransferError("The file could not be prepared for secure transfer.");
-    } finally {
-      if (fileRef.current) fileRef.current.value = "";
     }
   }
 
-  return <div className="imports-page">
+  return <div className="imports-page catalog-setup" data-stage={activeStage}>
     <header className="page-header">
       <div><div className="eyebrow">Catalog setup</div><h1>Set up your customer catalog</h1><p>Upload inventory, confirm what Zapna understood, review products, preview the customer store, then publish.</p></div>
       <div className="header-meta"><div>Store <strong>{model.storeLabel}</strong></div><div>Outlet <strong>{model.outletLabel}</strong></div></div>
     </header>
     <div className="control-room">
-      <aside className="rail" aria-label="Catalog setup"><div className="rail-heading"><h2>Setup</h2><span className="mono">{stages.find(([, , key]) => key === activeStage)?.[0] ?? "01"}/06</span></div><ol className="stage-list" aria-label="Catalog setup progress" tabIndex={0}>{stages.map(([index, label, key]) => <li key={key} data-active={key === activeStage}><span className="stage-index">{index}</span><span>{label}</span><span className="stage-state">{key === activeStage ? "current" : "—"}</span></li>)}</ol></aside>
+      <aside className="rail" aria-label="Catalog setup"><SetupProgressRail current={Math.max(0, stages.findIndex(([, , key]) => key === activeStage))} labels={stages.map(([, label]) => label)} /></aside>
       <section className="workspace" aria-labelledby="workspace-title">
-        <div className="workspace-top"><div><div className="eyebrow">Catalog setup</div><h2 id="workspace-title">{setupStage ? stageDisplayLabel(activeStage) : mappingFlowActive ? "Review mapping" : projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{stageDisplayLabel(activeStage)}</span></div>
+        <div className="workspace-top"><div><div className="eyebrow">Catalog setup</div><h2 ref={titleRef} tabIndex={-1} id="workspace-title">{setupStage ? stageDisplayLabel(activeStage) : mappingFlowActive ? "Review mapping" : projectionTitle(projection)}</h2></div><span className="row-tag" data-tone={toneForProjection(projection)}>{stageDisplayLabel(activeStage)}</span></div>
         <div className="workspace-body">
-          {!mappingFlowActive ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
-          {projection.kind === "empty"
-            ? <EmptyImportWorkspace canUpload={canUpload} importKind={importKind} setImportKind={setImportKind} fileRef={fileRef} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} />
-            : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} sourceSkuPreview={sourceSkuPreview} />}
+          {!mappingFlowActive && !children ? <ProjectionBanner projection={projection} protectedHandoff={model.protectedHandoff} onRetry={model.actions.includes("refresh") ? () => onIntent({ type: "refresh" }) : undefined} /> : null}
+          {children ?? (projection.kind === "empty"
+            ? <EmptyImportWorkspace canUpload={canUpload} uploading={model.busy} inspectSelected={inspectSelected} uploadSelected={uploadSelected} tableReview={tableReview} setTableReview={setTableReview} transferError={transferError} />
+            : <ProjectionDetails projection={projection} model={model} onIntent={onIntent} mappingProfileReview={mappingProfileReview} sourceSkuPreview={sourceSkuPreview} />)}
+          {children && mappingProfileReview?.state.confirmed && sourceSkuPreview ? <details className="technical-details"><summary>Inspect source products</summary><SourceSkuPreviewPanel enabled={sourceSkuPreview.enabled} profile={mappingProfileReview.state.confirmed} state={sourceSkuPreview.state} onPreview={sourceSkuPreview.onPreview} /></details> : null}
         </div>
       </section>
     </div>
@@ -141,9 +146,6 @@ function ProjectionBanner({ projection, protectedHandoff, onRetry }: { projectio
 
 function EmptyImportWorkspace(props: {
   canUpload: boolean;
-  importKind: "stock_sheet" | "fresh_produce_sheet";
-  setImportKind: (value: "stock_sheet" | "fresh_produce_sheet") => void;
-  fileRef: RefObject<HTMLInputElement | null>;
   uploading: boolean;
   inspectSelected: (file: File) => Promise<void>;
   uploadSelected: (file: File, sample: MappingSample) => Promise<void>;
@@ -155,11 +157,7 @@ function EmptyImportWorkspace(props: {
     <div className="eyebrow">Inventory file</div>
     <h3>Upload your inventory</h3>
     <p>Choose the CSV or XLSX export that contains the products you want customers to see. Zapna will show the detected table before anything is uploaded.</p>
-    <div className="upload-controls">
-      <label><span>Choose file</span><input ref={props.fileRef} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={!props.canUpload || props.uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void props.inspectSelected(file); }} /></label>
-      <label><span><input type="radio" name="import-kind" checked={props.importKind === "fresh_produce_sheet"} onChange={() => props.setImportKind("fresh_produce_sheet")} /> Fresh produce</span></label>
-      <label><span><input type="radio" name="import-kind" checked={props.importKind === "stock_sheet"} onChange={() => props.setImportKind("stock_sheet")} /> Ordinary stock</span></label>
-    </div>
+    <FileUpload disabled={!props.canUpload || props.uploading} fileName={props.tableReview?.file.name} onFile={(file) => { void props.inspectSelected(file); }} />
     {props.tableReview ? <DetectedTableReview review={props.tableReview} setReview={props.setTableReview} confirm={(sample) => props.uploadSelected(props.tableReview!.file, sample)} /> : null}
     {props.uploading ? <p className="eyebrow" aria-live="polite">Uploading inventory…</p> : null}
     {props.transferError ? <p className="error-note" role="alert">{props.transferError}</p> : null}
@@ -180,19 +178,19 @@ function DetectedTableReview({ review, setReview, confirm }: {
   return <section aria-labelledby="detected-table-title">
     <p className="section-label">Review before upload</p>
     <h3 id="detected-table-title">Detected inventory table</h3>
-    {showSheetSelector ? <label>Product sheet <select aria-label="Product sheet" value={review.selectedSheetIndex ?? ""} onChange={(event) => {
-      const selectedSheetIndex = event.target.value === "" ? null : Number(event.target.value);
+    {showSheetSelector ? <div className="catalog-field">Product sheet <AnimatedSelect ariaLabel="Product sheet" value={review.selectedSheetIndex === null ? "" : String(review.selectedSheetIndex)} onValueChange={(value) => {
+      const selectedSheetIndex = value === "" ? null : Number(value);
       setReview((current) => {
         if (!current) return current;
         const selectedSheet = selectedSheetIndex === null ? null : current.detection.sheets[selectedSheetIndex];
         return { ...current, selectedSheetIndex, headerRowIndex: selectedSheet?.detectedHeaderRowIndex ?? 0 };
       });
-    }}><option value="">Choose a product sheet</option>{review.detection.sheets.map((candidate, index) => <option key={index} value={index}>{candidate.name}</option>)}</select></label> : null}
+    }} options={[{ value: "", label: "Choose a product sheet" }, ...review.detection.sheets.map((candidate, index) => ({ value: String(index), label: candidate.name }))]} /></div> : null}
     {!sheet ? <p>Choose which sheet contains products before continuing.</p> : <>
       <p>{review.detection.sourceType === "csv" ? "CSV table" : `Sheet ${sheet.name}`}</p>
       <p>Header row {review.headerRowIndex + 1}</p>
       <p>Data rows {bounds!.start + 1}–{bounds!.end + 1}</p>
-      <label>Header row <select aria-label="Header row" value={review.headerRowIndex} onChange={(event) => setReview((current) => current ? { ...current, headerRowIndex: Number(event.target.value) } : current)}>{sheet.rows.slice(0, 25).map((row, index) => <option key={index} value={index}>Row {index + 1}{row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}</option>)}</select></label>
+      <div className="catalog-field">Header row <AnimatedSelect ariaLabel="Header row" value={String(review.headerRowIndex)} onValueChange={(value) => setReview((current) => current ? { ...current, headerRowIndex: Number(value) } : current)} options={sheet.rows.slice(0, 25).map((row, index) => ({ value: String(index), label: `Row ${index + 1}${row.some((cell) => cell.trim()) ? ` — ${row.filter(Boolean).slice(0, 3).join(" | ")}` : " — blank"}` }))} /></div>
       <div className="table-wrap"><table><caption className="sr-only">Selected inventory table preview</caption><tbody>{preview.rows.map((row, rowIndex) => {
         const sourceRowIndex = preview.startIndex + rowIndex;
         return <tr key={sourceRowIndex} data-header-row={sourceRowIndex === review.headerRowIndex}><th scope="row" className="mono">{sourceRowIndex + 1}</th>{Array.from({ length: maxColumns }, (_, cellIndex) => <td key={cellIndex}>{row[cellIndex] ?? ""}</td>)}</tr>;
