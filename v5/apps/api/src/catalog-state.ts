@@ -326,6 +326,7 @@ export class CatalogEnrichmentReviewChangedError extends Error {
 
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
+  readLatestAppliedCatalogImportId(storeId: string, outletId: string): Promise<string | null>;
   readProduct(storeId: string, outletId: string, productId: string): Promise<CatalogProductLookupResult>;
   readMappingProposal(proposalId: string): Promise<CatalogMappingProposalRecord | null>;
   readMappingProposalByParseCoordinates(storeId: string, outletId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogMappingProposalRecord | null>;
@@ -596,6 +597,13 @@ export function createCatalogState(): CatalogState {
     async readScope(storeId, outletId) {
       const record = scopes.get(scopeKey(storeId, outletId));
       return record ? cloneRecord(record) : null;
+    },
+    async readLatestAppliedCatalogImportId(storeId, outletId) {
+      const prefix = scopeKey(storeId, outletId);
+      for (const [key, record] of [...importHistory.entries()].reverse()) {
+        if (key.startsWith(prefix) && record.state === "applied") return record.importId;
+      }
+      return null;
     },
     async readProduct(storeId, outletId, productId) {
       const record = scopes.get(scopeKey(storeId, outletId));
@@ -924,7 +932,9 @@ export function createCatalogState(): CatalogState {
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       commitCanonicalState(next);
       scopes.set(key, stored);
-      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+      const importHistoryKey = historyKey(storeId, outletId, record.publicationKey);
+      importHistory.delete(importHistoryKey);
+      importHistory.set(importHistoryKey, {
         importId: record.publicationKey,
         before: null,
         after: cloneRecord(stored),
@@ -961,7 +971,9 @@ export function createCatalogState(): CatalogState {
       const stored = cloneRecord(preserveOperatorImages(current, record));
       commitCanonicalState(next);
       scopes.set(key, stored);
-      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+      const importHistoryKey = historyKey(storeId, outletId, record.publicationKey);
+      importHistory.delete(importHistoryKey);
+      importHistory.set(importHistoryKey, {
         importId: record.publicationKey,
         before,
         after: cloneRecord(stored),
@@ -1504,6 +1516,19 @@ export function createPostgresCatalogState(
       const db = await ensureSchema();
       return db.begin("read only isolation level repeatable read", (tx) =>
         readScopeWith(tx, storeId, outletId));
+    },
+    async readLatestAppliedCatalogImportId(storeId, outletId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{ import_id: string }>[]>`
+        SELECT import_id
+        FROM zapna_v5_catalog_import_history
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND state = 'applied'
+        ORDER BY created_at DESC, import_id DESC
+        LIMIT 1
+      `;
+      return rows[0]?.import_id ?? null;
     },
     async readProduct(storeId, outletId, productId) {
       const db = await ensureSchema();
@@ -2592,7 +2617,9 @@ export function createPostgresCatalogState(
           ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
             state = 'applied',
             before_scope_json = EXCLUDED.before_scope_json,
-            after_scope_json = EXCLUDED.after_scope_json
+            after_scope_json = EXCLUDED.after_scope_json,
+            created_at = now(),
+            rolled_back_at = NULL
           WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
           RETURNING import_id
         `;
@@ -2795,7 +2822,9 @@ export function createPostgresCatalogState(
           ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
             state = 'applied',
             before_scope_json = EXCLUDED.before_scope_json,
-            after_scope_json = EXCLUDED.after_scope_json
+            after_scope_json = EXCLUDED.after_scope_json,
+            created_at = now(),
+            rolled_back_at = NULL
           WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
           RETURNING import_id
         `;

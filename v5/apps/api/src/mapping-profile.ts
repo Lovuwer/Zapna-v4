@@ -776,13 +776,16 @@ export function registerMappingProfileRoutes(
         });
       }
 
-      let currentScope;
+      let currentImportId;
       try {
-        currentScope = await catalogState.readScope(request.params.storeId, request.params.outletId);
+        currentImportId = await catalogState.readLatestAppliedCatalogImportId(
+          request.params.storeId,
+          request.params.outletId,
+        );
       } catch {
         return reply.code(503).send({
           code: "catalog.persistence_unavailable",
-          title: "The current customer catalog could not be read while restoring setup progress.",
+          title: "The last applied customer catalog could not be read while restoring setup progress.",
         });
       }
 
@@ -795,7 +798,7 @@ export function registerMappingProfileRoutes(
         enrichmentProposal: enrichment.proposal,
         enrichmentReview: enrichment.review,
         enrichmentProgress: enrichment.progress,
-        currentPublication: currentScope ? { importId: currentScope.publicationKey } : null,
+        currentPublication: currentImportId ? { importId: currentImportId } : null,
       });
     },
   );

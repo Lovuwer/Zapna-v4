@@ -406,6 +406,68 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
       payload: { mappingProfileId, parseRunId: "parse-recurring", parseRunVersion: 2, enrichmentReviewId },
     });
     assert.equal(preview.statusCode, 200, preview.body);
+    const importId = preview.json().importId as string;
+    assert.match(importId, /^[0-9a-f]{64}$/i);
+
+    const publication = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-recurring",
+        parseRunVersion: 2,
+        enrichmentReviewId,
+        previewToken: preview.json().previewToken,
+      },
+    });
+    assert.equal(publication.statusCode, 201, publication.body);
+
+    const publishedState = createPostgresCatalogState(TEST_DATABASE_URL);
+    const publishedScope = await publishedState.readScope(scope.storeId, scope.outletId);
+    assert.ok(publishedScope);
+    const imageProduct = publishedScope.products.find((product) =>
+      product.images.length === 0 && product.variants.some((variant) => variant.source));
+    assert.ok(imageProduct, "published catalog must include a store listing eligible for operator imagery");
+    const imageListing = imageProduct.variants.find((variant) => variant.source);
+    assert.ok(imageListing?.source);
+    await publishedState.close();
+
+    const operatorPhoto = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const stagedImage = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/product-image-proposals`,
+      payload: {
+        productId: imageProduct.id,
+        listingId: imageListing.id,
+        originalFilename: "catalog-owner-photo.jpg",
+        contentType: "image/jpeg",
+        imageBase64: operatorPhoto.toString("base64"),
+      },
+    });
+    assert.equal(stagedImage.statusCode, 201, stagedImage.body);
+
+    const acceptedImage = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/product-image-proposals/${stagedImage.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(acceptedImage.statusCode, 200, acceptedImage.body);
+
+    const imageState = createPostgresCatalogState(TEST_DATABASE_URL);
+    const imageMutatedScope = await imageState.readScope(scope.storeId, scope.outletId);
+    assert.ok(imageMutatedScope?.publicationKey.startsWith("operator-image:"));
+    assert.equal(await imageState.readLatestAppliedCatalogImportId(scope.storeId, scope.outletId), importId);
+    await imageState.close();
+
+    await thirdApp.close();
+    thirdApp = buildTestApp(backend);
+    const resumedAfterImageAcceptance = await thirdApp.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-recurring&parseRunVersion=2`,
+    });
+    assert.equal(resumedAfterImageAcceptance.statusCode, 200, resumedAfterImageAcceptance.body);
+    assert.equal(resumedAfterImageAcceptance.json().currentPublication.importId, importId);
+    assert.match(resumedAfterImageAcceptance.json().currentPublication.importId, /^[0-9a-f]{64}$/i);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -1078,6 +1140,10 @@ function buildTestApp(sourceSkuPreviewBackend: SourceSkuPreviewBackend, catalogS
     authorizeMappingProfile: async () => ({ ok: true }),
     sourceSkuPreviewBackend,
     catalogState,
+    productImageProcessor: async (input) => ({
+      processedBytes: input.original.bytes,
+      processedContentType: input.original.contentType,
+    }),
   });
 }
 
