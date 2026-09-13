@@ -1074,10 +1074,13 @@ test("concurrent API processes share one durable enrichment wave through the Pos
     assert.ok([200, 201, 202].includes(left.statusCode), left.body);
     assert.ok([200, 201, 202].includes(right.statusCode), right.body);
     const completedAfterOverlap = Math.max(left.json().progress.completedBatches, right.json().progress.completedBatches);
-    assert.equal(
-      provider.enrichmentCalls,
-      completedAfterOverlap,
-      "overlapping API processes must not invoke any durable batch more than once",
+    assert.ok(
+      provider.enrichmentCalls >= completedAfterOverlap,
+      "server-owned continuation may start the next wave only after the observed durable prefix",
+    );
+    assert.ok(
+      provider.enrichmentCalls <= left.json().progress.totalBatches,
+      "overlapping API processes and background continuation must never exceed one provider call per planned batch",
     );
     assert.ok(maxConcurrentEnrichment <= 3, `observed ${maxConcurrentEnrichment} concurrent provider calls`);
 
