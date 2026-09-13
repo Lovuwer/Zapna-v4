@@ -92,6 +92,7 @@ export type MappingProfileProposalOutcome =
 export type OwnerImportSessionState = Readonly<{
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft: MappingSample | null;
   mappingProposal: MappingProfileProposal | null;
   mappingProfile: HumanConfirmedMappingProfile | null;
   enrichmentProposal: CatalogEnrichmentProposal | null;
@@ -101,6 +102,13 @@ export type OwnerImportSessionState = Readonly<{
 }>;
 
 export type MappingProfileReviewPort = Readonly<{
+  saveDraft(input: Readonly<{
+    scope: Readonly<{ storeId: string; outletId: string }>;
+    sample: MappingSample;
+    parseRunId: string;
+    parseRunVersion: number;
+    signal?: AbortSignal;
+  }>): Promise<MappingProfileReviewResult<MappingSample>>;
   propose(input: Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     sample: MappingSample;

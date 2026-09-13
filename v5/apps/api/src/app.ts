@@ -72,6 +72,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     ["mapping.profile.read", "mapping.suggestion.review"],
   ],
   [
+    "POST /api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session/mapping-draft",
+    ["mapping.suggestion.review"],
+  ],
+  [
     "POST /api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
     ["catalog.import.validate"],
   ],

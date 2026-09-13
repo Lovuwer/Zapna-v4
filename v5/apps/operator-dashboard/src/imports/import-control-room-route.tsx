@@ -125,6 +125,8 @@ function ConnectedImportControlRoom(props: {
 }) {
   const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.mappingProfileReviewPort, props.sourceSkuPreviewPort, props.catalogEnrichmentPort, props.catalogPublicationPort, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.parseRunId, props.parseRunVersion]);
   const [mappingSample, setMappingSample] = useState<MappingSample | null>(null);
+  const [savedMappingDraftKey, setSavedMappingDraftKey] = useState<string | null>(null);
+  const [draftSaveAttempt, setDraftSaveAttempt] = useState(0);
   const [mappingReviewState, setMappingReviewState] = useState<MappingProfileReviewViewState>({});
   const [resumeAttempt, setResumeAttempt] = useState(0);
   const [sourceSkuPreviewState, setSourceSkuPreviewState] = useState<SourceSkuPreviewViewState>({});
@@ -194,6 +196,10 @@ function ConnectedImportControlRoom(props: {
       if (!resumed.data) return;
 
       const restored = resumed.data;
+      if (restored.mappingDraft && !restored.mappingProposal && !restored.mappingProfile) {
+        setMappingSample(restored.mappingDraft);
+        setSavedMappingDraftKey(`${restored.parseRunId}:${restored.parseRunVersion}`);
+      }
       const restoredEnrichmentNeedsRetry = Boolean(
         !restored.enrichmentProposal &&
         restored.enrichmentProgress &&
@@ -290,12 +296,41 @@ function ConnectedImportControlRoom(props: {
     return () => { active = false; };
   }, [lifecycle, model.parseRunId, model.parseRunVersion, props.catalogEnrichmentPort, props.catalogPublicationPort, props.mappingProfileReviewPort, props.scope, props.sourceSkuPreviewPort, resumeAttempt]);
 
+  useEffect(() => {
+    if (!mappingSample || !model.parseRunId || !model.parseRunVersion || mappingReviewState.proposal || mappingReviewState.confirmed || lifecycle.signal.aborted) return;
+    const draftKey = `${model.parseRunId}:${model.parseRunVersion}`;
+    if (savedMappingDraftKey === draftKey) return;
+    let active = true;
+    setMappingReviewState((current) => ({ ...current, savingDraft: true, draftSaveFailed: false, busy: true, problem: undefined }));
+    void props.mappingProfileReviewPort.saveDraft({
+      scope: props.scope,
+      sample: mappingSample,
+      parseRunId: model.parseRunId,
+      parseRunVersion: model.parseRunVersion,
+      signal: lifecycle.signal,
+    }).then((result) => {
+      if (!active || lifecycle.signal.aborted) return;
+      if (!result.ok) {
+        setMappingReviewState((current) => ({ ...current, savingDraft: false, draftSaveFailed: true, busy: false, problem: result.problem }));
+        return;
+      }
+      setSavedMappingDraftKey(draftKey);
+      setMappingReviewState((current) => ({ ...current, savingDraft: false, draftSaveFailed: false, busy: false, problem: undefined }));
+    }).catch((error) => {
+      if (!active || lifecycle.signal.aborted || isAbortError(error)) return;
+      setMappingReviewState((current) => ({ ...current, savingDraft: false, draftSaveFailed: true, busy: false, problem: { code: "system.dependency_unready", title: "The detected table choice could not be saved yet.", retryable: true } }));
+    });
+    return () => { active = false; };
+  }, [draftSaveAttempt, lifecycle, mappingReviewState.confirmed, mappingReviewState.proposal, mappingSample, model.parseRunId, model.parseRunVersion, props.mappingProfileReviewPort, props.scope, savedMappingDraftKey]);
+
   function resetPublicationReview() {
     setCatalogPublicationState({});
   }
 
   function rememberMappingSample(sample: MappingSample) {
     setMappingSample(sample);
+    setSavedMappingDraftKey(null);
+    setDraftSaveAttempt(0);
     setMappingReviewState({});
     setSourceSkuPreviewState({});
     setCatalogEnrichmentState({});
@@ -303,7 +338,8 @@ function ConnectedImportControlRoom(props: {
   }
 
   async function reviewMapping(aiSampleDisclosureAcknowledged: boolean) {
-    if (!mappingSample || !model.parseRunId || !model.parseRunVersion || lifecycle.signal.aborted) {
+    const draftKey = model.parseRunId && model.parseRunVersion ? `${model.parseRunId}:${model.parseRunVersion}` : null;
+    if (!mappingSample || !model.parseRunId || !model.parseRunVersion || draftKey !== savedMappingDraftKey || lifecycle.signal.aborted) {
       setMappingReviewState({ problem: { code: "mapping.sample_unavailable", title: "Choose and upload the detected inventory table before reviewing its mapping.", retryable: false } });
       return;
     }
@@ -325,9 +361,11 @@ function ConnectedImportControlRoom(props: {
     setCatalogEnrichmentState({});
     resetPublicationReview();
     if (result.data.kind === "reused_profile") {
+      setMappingSample(null);
       setMappingReviewState({ confirmed: result.data.profile });
       return;
     }
+    setMappingSample(null);
     setMappingReviewState({ proposal: result.data.proposal });
   }
 
@@ -538,6 +576,7 @@ function ConnectedImportControlRoom(props: {
         state: mappingReviewState,
         onSample: rememberMappingSample,
         onReview: (acknowledged) => { void reviewMapping(acknowledged); },
+        onRetryDraft: () => setDraftSaveAttempt((attempt) => attempt + 1),
         onConfirm: (mappings) => { void confirmMapping(mappings); }
       }}
       sourceSkuPreview={{

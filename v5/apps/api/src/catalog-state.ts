@@ -279,6 +279,7 @@ export type CatalogOwnerImportSessionRecord = Readonly<{
   outletId: string;
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft: unknown | null;
   mappingProposalId: string | null;
   mappingProfileId: string | null;
   enrichmentProposalId: string | null;
@@ -290,6 +291,7 @@ export type CatalogOwnerImportSessionPatch = Readonly<{
   outletId: string;
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft?: unknown | null;
   mappingProposalId?: string | null;
   mappingProfileId?: string | null;
   enrichmentProposalId?: string | null;
@@ -670,6 +672,7 @@ export function createCatalogState(): CatalogState {
         outletId: patch.outletId,
         parseRunId: patch.parseRunId,
         parseRunVersion: patch.parseRunVersion,
+        mappingDraft: null,
         mappingProposalId: null,
         mappingProfileId: null,
         enrichmentProposalId: null,
@@ -677,6 +680,7 @@ export function createCatalogState(): CatalogState {
       };
       const next: CatalogOwnerImportSessionRecord = {
         ...current,
+        ...(hasOwn(patch, "mappingDraft") ? { mappingDraft: patch.mappingDraft ?? null } : {}),
         ...(hasOwn(patch, "mappingProposalId") ? { mappingProposalId: patch.mappingProposalId ?? null } : {}),
         ...(hasOwn(patch, "mappingProfileId") ? { mappingProfileId: patch.mappingProfileId ?? null } : {}),
         ...(hasOwn(patch, "enrichmentProposalId") ? { enrichmentProposalId: patch.enrichmentProposalId ?? null } : {}),
@@ -805,6 +809,7 @@ export function createCatalogState(): CatalogState {
         outletId: record.outletId,
         parseRunId: record.parseRunId,
         parseRunVersion: record.parseRunVersion,
+        mappingDraft: null,
         mappingProposalId: null,
         mappingProfileId: null,
         enrichmentProposalId: null,
@@ -1053,6 +1058,7 @@ type OwnerImportSessionRow = Readonly<{
   outlet_id: string;
   parse_run_id: string;
   parse_run_version: number;
+  mapping_draft_json: unknown | null;
   mapping_proposal_id: string | null;
   mapping_profile_id: string | null;
   enrichment_proposal_id: string | null;
@@ -1104,6 +1110,7 @@ function ownerImportSessionFromRow(row: OwnerImportSessionRow): CatalogOwnerImpo
     outletId: row.outlet_id,
     parseRunId: row.parse_run_id,
     parseRunVersion: row.parse_run_version,
+    mappingDraft: row.mapping_draft_json,
     mappingProposalId: row.mapping_proposal_id,
     mappingProfileId: row.mapping_profile_id,
     enrichmentProposalId: row.enrichment_proposal_id,
@@ -1247,6 +1254,7 @@ export function createPostgresCatalogState(
           outlet_id text NOT NULL,
           parse_run_id text NOT NULL,
           parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          mapping_draft_json jsonb,
           mapping_proposal_id text,
           mapping_profile_id text,
           enrichment_proposal_id text,
@@ -1254,6 +1262,10 @@ export function createPostgresCatalogState(
           updated_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (store_id, outlet_id, parse_run_id, parse_run_version)
         )
+      `;
+      await tx`
+        ALTER TABLE zapna_v5_owner_import_sessions
+        ADD COLUMN IF NOT EXISTS mapping_draft_json jsonb
       `;
       await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_proposals (
@@ -1685,6 +1697,7 @@ export function createPostgresCatalogState(
         outlet_id: string;
         parse_run_id: string;
         parse_run_version: number;
+        mapping_draft_json: unknown | null;
         mapping_proposal_id: string | null;
         mapping_profile_id: string | null;
         enrichment_proposal_id: string | null;
@@ -1695,6 +1708,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,
@@ -1711,6 +1725,7 @@ export function createPostgresCatalogState(
     },
     async updateOwnerImportSession(patch) {
       const db = await ensureSchema();
+      const mappingDraftProvided = hasOwn(patch, "mappingDraft");
       const mappingProposalProvided = hasOwn(patch, "mappingProposalId");
       const mappingProfileProvided = hasOwn(patch, "mappingProfileId");
       const enrichmentProposalProvided = hasOwn(patch, "enrichmentProposalId");
@@ -1720,6 +1735,7 @@ export function createPostgresCatalogState(
         outlet_id: string;
         parse_run_id: string;
         parse_run_version: number;
+        mapping_draft_json: unknown | null;
         mapping_proposal_id: string | null;
         mapping_profile_id: string | null;
         enrichment_proposal_id: string | null;
@@ -1730,6 +1746,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,
@@ -1739,6 +1756,7 @@ export function createPostgresCatalogState(
           ${patch.outletId},
           ${patch.parseRunId},
           ${patch.parseRunVersion},
+          ${patch.mappingDraft === undefined || patch.mappingDraft === null ? null : db.json(patch.mappingDraft as never)},
           ${patch.mappingProposalId ?? null},
           ${patch.mappingProfileId ?? null},
           ${patch.enrichmentProposalId ?? null},
@@ -1746,6 +1764,10 @@ export function createPostgresCatalogState(
         )
         ON CONFLICT (store_id, outlet_id, parse_run_id, parse_run_version)
         DO UPDATE SET
+          mapping_draft_json = CASE
+            WHEN ${mappingDraftProvided} THEN EXCLUDED.mapping_draft_json
+            ELSE zapna_v5_owner_import_sessions.mapping_draft_json
+          END,
           mapping_proposal_id = CASE
             WHEN ${mappingProposalProvided} THEN EXCLUDED.mapping_proposal_id
             ELSE zapna_v5_owner_import_sessions.mapping_proposal_id
@@ -1768,6 +1790,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,

@@ -6,6 +6,60 @@ const buildAuthorizedApp = () => buildApp({
   authorizeMappingProfile: async () => ({ ok: true as const }),
 });
 
+test("detected-table mapping draft survives owner-session resume before provider review", async () => {
+  const app = buildAuthorizedApp();
+  const draft = {
+    parseRunId: "parse-draft-1",
+    parseRunVersion: 3,
+    sheetName: "Stock",
+    headerRowNumber: 2,
+    headers: ["ITEMCODE", "ITEMNAME", "STOCK"],
+    rows: [["100482", "Coca-Cola 750ml", "14"]],
+    sourceProductIdentity: "ITEMCODE",
+  };
+  try {
+    const saved = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: draft,
+    });
+    assert.equal(saved.statusCode, 201, saved.body);
+    assert.deepEqual(saved.json(), {
+      sheetName: draft.sheetName,
+      headerRowNumber: draft.headerRowNumber,
+      headers: draft.headers,
+      rows: draft.rows,
+      sourceProductIdentity: draft.sourceProductIdentity,
+    });
+
+    const resumed = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?parseRunId=${draft.parseRunId}&parseRunVersion=${draft.parseRunVersion}`,
+    });
+    assert.equal(resumed.statusCode, 200, resumed.body);
+    assert.deepEqual(resumed.json().mappingDraft, saved.json());
+    assert.equal(resumed.json().mappingProposal, null);
+    assert.equal(resumed.json().mappingProfile, null);
+
+    const replay = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: draft,
+    });
+    assert.equal(replay.statusCode, 200, replay.body);
+
+    const conflict = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: { ...draft, sourceProductIdentity: "ITEMNAME" },
+    });
+    assert.equal(conflict.statusCode, 409, conflict.body);
+    assert.equal(conflict.json().code, "mapping.parse_coordinates_changed");
+  } finally {
+    await app.close();
+  }
+});
+
 test("mapping-profile routes fail closed before provider use when authorization is missing", async () => {
   const originalFetch = globalThis.fetch;
   let providerCallCount = 0;

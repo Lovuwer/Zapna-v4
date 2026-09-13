@@ -8,6 +8,7 @@ import {
   MAPPING_TARGET_FIELDS,
   type HumanConfirmedMappingProfile,
   type MappingDecision,
+  type MappingSample,
   type MappingProfileProposal,
   type MappingProfileProposalOutcome,
   type MappingProfileReviewPort,
@@ -106,6 +107,20 @@ export function createMappingProfileReviewClient(options: Readonly<{
   }
 
   return {
+    saveDraft: (input) => request(
+      `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/owner-import-session/mapping-draft`,
+      {
+        parseRunId: input.parseRunId,
+        parseRunVersion: input.parseRunVersion,
+        sheetName: input.sample.sheetName,
+        headerRowNumber: input.sample.headerRowNumber,
+        headers: input.sample.headers,
+        rows: input.sample.rows,
+        sourceProductIdentity: input.sample.sourceProductIdentity,
+      },
+      parseMappingSample,
+      input.signal,
+    ),
     propose: (input) => request(
       `/api/v1/stores/${encodeURIComponent(input.scope.storeId)}/outlets/${encodeURIComponent(input.scope.outletId)}/operator/mapping-profile-proposals`,
       {
@@ -139,6 +154,7 @@ export function createMappingProfileReviewClient(options: Readonly<{
 
 function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null {
   if (!isRecord(input) || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion)) return null;
+  const mappingDraft = input.mappingDraft === null || input.mappingDraft === undefined ? null : parseMappingSample(input.mappingDraft);
   const mappingProposal = input.mappingProposal === null ? null : parseMappingProfileProposal(input.mappingProposal);
   const mappingProfile = input.mappingProfile === null ? null : parseConfirmedMappingProfile(input.mappingProfile);
   const enrichmentProposal = input.enrichmentProposal === null ? null : parseCatalogEnrichmentProposal(input.enrichmentProposal);
@@ -150,6 +166,7 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
     ? null
     : parseCurrentPublication(input.currentPublication);
   if (
+    (input.mappingDraft !== null && input.mappingDraft !== undefined && !mappingDraft) ||
     (input.mappingProposal !== null && !mappingProposal) ||
     (input.mappingProfile !== null && !mappingProfile) ||
     (input.enrichmentProposal !== null && !enrichmentProposal) ||
@@ -160,12 +177,32 @@ function parseOwnerImportSession(input: unknown): OwnerImportSessionState | null
   return {
     parseRunId: input.parseRunId,
     parseRunVersion: input.parseRunVersion,
+    mappingDraft,
     mappingProposal,
     mappingProfile,
     enrichmentProposal,
     enrichmentReview,
     enrichmentProgress,
     currentPublication,
+  };
+}
+
+function parseMappingSample(input: unknown): MappingSample | null {
+  if (!isRecord(input) || typeof input.sheetName !== "string" || !positiveInteger(input.headerRowNumber)) return null;
+  if (!Array.isArray(input.headers)) return null;
+  const headers = input.headers;
+  if (headers.length === 0 || !headers.every((header) => typeof header === "string" && header.length > 0)) return null;
+  if (!Array.isArray(input.rows)) return null;
+  const rows = input.rows;
+  if (rows.length === 0 || rows.length > 100) return null;
+  if (!rows.every((row) => Array.isArray(row) && row.length === headers.length && row.every((value) => typeof value === "string"))) return null;
+  if (typeof input.sourceProductIdentity !== "string" || !headers.includes(input.sourceProductIdentity)) return null;
+  return {
+    sheetName: input.sheetName,
+    headerRowNumber: input.headerRowNumber,
+    headers: headers as string[],
+    rows: rows as string[][],
+    sourceProductIdentity: input.sourceProductIdentity,
   };
 }
 

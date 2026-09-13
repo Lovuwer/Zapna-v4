@@ -169,6 +169,55 @@ test("owner catalog setup resumes after browser refresh without remapping or rer
   expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/catalog-enrichment-proposals")).toHaveLength(enrichmentCallsBeforeRefresh);
 });
 
+test("detected table and Source Product Identity resume after reload before mapping proposal", async ({ page }) => {
+  const calls = await installGolden40Boundary(page);
+  await page.goto("/operator/imports");
+  await page.locator('input[type="file"]').setInputFiles(FIXTURE);
+  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toContainText("Item Code");
+  await page.getByRole("button", { name: "Use this table and upload" }).click();
+  await expect(page.getByRole("heading", { name: "File ready", exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Prepare products" }).click();
+
+  await expect(page.getByRole("heading", { name: "Review the sample-data disclosure" })).toBeVisible();
+  await expect.poll(() => calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft").length).toBe(1);
+
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: "Review the sample-data disclosure" })).toBeVisible();
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+  await expect(page.getByRole("heading", { name: "We think we understood your inventory file" })).toBeVisible();
+  await expect(page.getByText("Product identifier confirmed")).toBeVisible();
+  await expect(page.getByText("Item Code", { exact: true })).toBeVisible();
+
+  expect(calls.filter((call) => call === "POST /v1/uploads/stock-sheets")).toHaveLength(1);
+  expect(calls.filter((call) => call === "POST /v1/imports/parse-runs")).toHaveLength(1);
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft")).toHaveLength(1);
+  expect(calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals")).toHaveLength(1);
+});
+
+test("transient mapping-draft save failure can be retried without re-uploading the inventory", async ({ page }) => {
+  const calls = await installGolden40Boundary(page, { mappingDraftFailureOnce: true });
+  await page.goto("/operator/imports");
+  await page.locator('input[type="file"]').setInputFiles(FIXTURE);
+  await page.getByRole("button", { name: "Use this table and upload" }).click();
+  await expect(page.getByRole("heading", { name: "File ready", exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Prepare products" }).click();
+
+  const retryDraft = page.getByRole("button", { name: "Retry saving table choice" });
+  await expect(retryDraft).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review mapping with AI" })).toBeDisabled();
+  await retryDraft.click();
+  await expect.poll(() => calls.filter((call) => call === "POST /api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft").length).toBe(2);
+  await expect(retryDraft).toHaveCount(0);
+
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+  await expect(page.getByRole("heading", { name: "We think we understood your inventory file" })).toBeVisible();
+  expect(calls.filter((call) => call === "POST /v1/uploads/stock-sheets")).toHaveLength(1);
+  expect(calls.filter((call) => call === "POST /v1/imports/parse-runs")).toHaveLength(1);
+});
+
 test("published catalog success restores from durable server state after browser reload", async ({ page }) => {
   const calls = await installGolden40Boundary(page);
   await driveToPublicationPreview(page);
@@ -373,10 +422,12 @@ async function driveToCatalogPreparationReady(page: Page) {
 
 async function installGolden40Boundary(
   page: Page,
-  options: Readonly<{ durableEnrichmentProgress?: boolean; durableEnrichmentFailure?: boolean; partialPublication?: boolean }> = {},
+  options: Readonly<{ durableEnrichmentProgress?: boolean; durableEnrichmentFailure?: boolean; partialPublication?: boolean; mappingDraftFailureOnce?: boolean }> = {},
 ): Promise<string[]> {
   const calls: string[] = [];
   let mappingConfirmed = false;
+  let mappingDraft: ReturnType<typeof mappingDraftPayload> | null = null;
+  let mappingDraftAttempt = 0;
   let enrichmentProposed = false;
   let enrichmentAccepted = false;
   let enrichmentAttempt = 0;
@@ -489,7 +540,7 @@ async function installGolden40Boundary(
     if (request.method() === "GET" && url.pathname.endsWith("/owner-import-session")) {
       expect(url.searchParams.get("parseRunId")).toBe(PARSE_RUN_ID);
       expect(url.searchParams.get("parseRunVersion")).toBe("40");
-      if (!mappingConfirmed) {
+      if (!mappingConfirmed && !mappingDraft) {
         return fulfillJson(route, {
           code: "catalog.owner_import_session_not_found",
           title: "No saved catalog setup exists for this staged import yet.",
@@ -498,13 +549,35 @@ async function installGolden40Boundary(
       return fulfillJson(route, {
         parseRunId: PARSE_RUN_ID,
         parseRunVersion: 40,
+        mappingDraft: mappingConfirmed ? null : mappingDraft,
         mappingProposal: null,
-        mappingProfile: confirmedMapping(),
+        mappingProfile: mappingConfirmed ? confirmedMapping() : null,
         enrichmentProposal: enrichmentProposed ? enrichmentProposal(Boolean(options.partialPublication)) : null,
         enrichmentReview: enrichmentAccepted ? enrichmentAcceptance(Boolean(options.partialPublication)) : null,
         enrichmentProgress,
         currentPublication: currentPublicationImportId ? { importId: currentPublicationImportId } : null,
       });
+    }
+    if (url.pathname.endsWith("/owner-import-session/mapping-draft")) {
+      mappingDraftAttempt += 1;
+      const body = request.postDataJSON() as Record<string, unknown>;
+      expect(body).toMatchObject({
+        parseRunId: PARSE_RUN_ID,
+        parseRunVersion: 40,
+        sheetName: "FRESH637",
+        headerRowNumber: 1,
+        sourceProductIdentity: "Item Code",
+      });
+      expect(body.headers).toEqual(HEADERS);
+      expect(Array.isArray(body.rows) ? body.rows.length : 0).toBe(100);
+      if (options.mappingDraftFailureOnce && mappingDraftAttempt === 1) {
+        return fulfillJson(route, {
+          code: "system.dependency_unready",
+          title: "The detected table choice could not be saved yet.",
+        }, 503);
+      }
+      mappingDraft = mappingDraftPayload(rows);
+      return fulfillJson(route, mappingDraft, 201);
     }
     if (url.pathname.endsWith("/mapping-profile-proposals")) {
       const body = request.postDataJSON() as { headers?: unknown; rows?: unknown; parseRunId?: unknown; parseRunVersion?: unknown; sourceProductIdentity?: unknown };
@@ -520,6 +593,7 @@ async function installGolden40Boundary(
       expect(body.sourceProductIdentity).toBeUndefined();
       expect(body.mappings).toEqual(HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })));
       mappingConfirmed = true;
+      mappingDraft = null;
       return fulfillJson(route, confirmedMapping(), 201);
     }
     if (url.pathname.endsWith("/source-sku-previews")) {
@@ -761,6 +835,16 @@ function enrichmentProposal(partial = false) {
       attention: [],
     },
     references: { summary: { matching: 0, conflicts: 0 }, examples: [], conflicts: [] },
+  };
+}
+
+function mappingDraftPayload(rows: readonly (readonly string[])[]) {
+  return {
+    sheetName: "FRESH637",
+    headerRowNumber: 1,
+    headers: [...HEADERS],
+    rows: rows.slice(0, 100).map((row) => [...row]),
+    sourceProductIdentity: "Item Code",
   };
 }
 

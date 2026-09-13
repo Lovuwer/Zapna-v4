@@ -14,6 +14,8 @@ import {
 export type MappingProfileReviewViewState = Readonly<{
   proposal?: MappingProfileProposal;
   confirmed?: HumanConfirmedMappingProfile;
+  savingDraft?: boolean;
+  draftSaveFailed?: boolean;
   busy?: boolean;
   problem?: Readonly<{ code: string; title: string; retryable: boolean }>;
 }>;
@@ -22,17 +24,21 @@ export function MappingProfileReviewPanel(props: Readonly<{
   enabled: boolean;
   state: MappingProfileReviewViewState;
   onReview(aiSampleDisclosureAcknowledged: boolean): void;
+  onRetryDraft?(): void;
   onConfirm(mappings: readonly MappingDecision[]): void;
 }>) {
   if (props.state.confirmed) return <SavedProfile profile={props.state.confirmed} />;
   if (props.state.proposal) return <ProposalReview key={props.state.proposal.proposalId} proposal={props.state.proposal} busy={Boolean(props.state.busy)} problem={props.state.problem} onConfirm={props.onConfirm} />;
-  return <Disclosure enabled={props.enabled} busy={Boolean(props.state.busy)} problem={props.state.problem} onReview={props.onReview} />;
+  if (props.state.savingDraft) return <section aria-live="polite"><p className="section-label">Catalog setup</p><h4>Saving your table choice</h4><p className="muted-copy">Zapna is saving the detected table and product identifier so you can safely continue this setup after a refresh.</p></section>;
+  return <Disclosure enabled={props.enabled && !props.state.draftSaveFailed} busy={Boolean(props.state.busy)} problem={props.state.problem} draftSaveFailed={Boolean(props.state.draftSaveFailed)} onRetryDraft={props.onRetryDraft} onReview={props.onReview} />;
 }
 
 function Disclosure(props: Readonly<{
   enabled: boolean;
   busy: boolean;
   problem?: Readonly<{ title: string; retryable: boolean }>;
+  draftSaveFailed: boolean;
+  onRetryDraft?(): void;
   onReview(aiSampleDisclosureAcknowledged: boolean): void;
 }>) {
   const [acknowledged, setAcknowledged] = useState(false);
@@ -41,7 +47,8 @@ function Disclosure(props: Readonly<{
     <h4 id="ai-sample-disclosure-title">Review the sample-data disclosure</h4>
     <p className="muted-copy">Only the selected sheet headers and a small sample of rows are sent to the AI provider to independently review Zapna&apos;s deterministic mapping proposal. Store, outlet, account, and unrelated workbook data are not included.</p>
     <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> I understand what sample data will be sent</label>
-    {props.problem ? <p className="error-note" role="alert">{props.problem.title}{props.problem.retryable ? " You can try the review again." : ""}</p> : null}
+    {props.problem ? <p className="error-note" role="alert">{props.problem.title}{props.problem.retryable ? (props.draftSaveFailed ? " Retry saving this table choice before continuing." : " You can try the review again.") : ""}</p> : null}
+    {props.draftSaveFailed && props.onRetryDraft ? <div className="action-row"><button type="button" className="secondary-button" disabled={props.busy} onClick={props.onRetryDraft}>Retry saving table choice</button></div> : null}
     <div className="action-row"><button type="button" className="action-button" disabled={!props.enabled || !acknowledged || props.busy} onClick={() => props.onReview(true)}>{props.busy ? "Reviewing mapping…" : "Review mapping with AI"}</button></div>
   </section>;
 }
