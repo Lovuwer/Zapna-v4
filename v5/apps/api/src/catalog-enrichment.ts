@@ -307,10 +307,20 @@ type EnrichmentBatchPayload = Readonly<{
   fallbackIndividual: readonly ProviderIndividualCategory[];
 }>;
 
+type EnrichmentBatchOutcome = Readonly<{ ok: true }> | Readonly<{
+  ok: false;
+  problem: Readonly<{ statusCode: 502 | 503; code: string; title: string }>;
+}>;
+
+type EnrichmentBatchExecution = Readonly<{
+  record: CatalogEnrichmentBatchRecord;
+  outcome: EnrichmentBatchOutcome;
+}>;
+
 type EnrichmentPreparationWave = Readonly<{
   acquired: true;
   persistedBatches: readonly CatalogEnrichmentBatchRecord[];
-  outcomes: readonly Awaited<ReturnType<typeof runEnrichmentBatch>>[];
+  outcomes: readonly EnrichmentBatchOutcome[];
 }> | Readonly<{
   acquired: false;
   persistedBatches: readonly CatalogEnrichmentBatchRecord[];
@@ -2428,7 +2438,7 @@ async function runEnrichmentPreparationWave(input: Readonly<{
         persistedBatches,
         input.retryFailed,
       ).slice(0, ENRICHMENT_BATCH_CONCURRENCY);
-      const outcomes = await Promise.all(waveIndexes.map((batchIndex) => runEnrichmentBatch({
+      const executions = await Promise.all(waveIndexes.map((batchIndex) => runEnrichmentBatch({
         catalogState: input.catalogState,
         storeId: input.storeId,
         outletId: input.outletId,
@@ -2439,6 +2449,23 @@ async function runEnrichmentPreparationWave(input: Readonly<{
         products: input.plannedBatches[batchIndex]!,
         signal: input.signal,
       })));
+      const outcomes: EnrichmentBatchOutcome[] = [];
+      for (const execution of executions) {
+        try {
+          await input.catalogState.saveEnrichmentBatch(execution.record);
+          outcomes.push(execution.outcome);
+        } catch {
+          outcomes.push({
+            ok: false,
+            problem: {
+              statusCode: 503,
+              code: "catalog.persistence_unavailable",
+              title: "The catalog preparation batch could not be recorded safely.",
+            },
+          });
+          break;
+        }
+      }
       persistedBatches = await input.catalogState.readEnrichmentBatches(
         input.storeId,
         input.outletId,
@@ -2495,10 +2522,7 @@ async function runEnrichmentBatch(input: Readonly<{
   totalBatches: number;
   products: readonly ProductEvidence[];
   signal?: AbortSignal;
-}>): Promise<Readonly<{ ok: true }> | Readonly<{
-  ok: false;
-  problem: Readonly<{ statusCode: 502 | 503; code: string; title: string }>;
-}>> {
+}>): Promise<EnrichmentBatchExecution> {
   const baseRecord = {
     batchId: randomUUID(),
     storeId: input.storeId,
@@ -2523,34 +2547,27 @@ async function runEnrichmentBatch(input: Readonly<{
       : [];
     throwIfAborted(input.signal);
     const payload: EnrichmentBatchPayload = { provider, fallbackIndividual };
-    await input.catalogState.saveEnrichmentBatch({
-      ...baseRecord,
-      state: "completed",
-      result: payload,
-      errorCode: null,
-    });
-    return { ok: true };
+    return {
+      record: {
+        ...baseRecord,
+        state: "completed",
+        result: payload,
+        errorCode: null,
+      },
+      outcome: { ok: true },
+    };
   } catch (error) {
     if (isAbortError(error)) throw error;
     const problem = providerProblem(error);
-    try {
-      await input.catalogState.saveEnrichmentBatch({
+    return {
+      record: {
         ...baseRecord,
         state: "failed",
         result: null,
         errorCode: problem.code,
-      });
-    } catch {
-      return {
-        ok: false,
-        problem: {
-          statusCode: 503,
-          code: "catalog.persistence_unavailable",
-          title: "The failed catalog preparation batch could not be recorded safely.",
-        },
-      };
-    }
-    return { ok: false, problem };
+      },
+      outcome: { ok: false, problem },
+    };
   }
 }
 

@@ -725,6 +725,81 @@ test("concurrent API requests claim one enrichment wave instead of duplicating G
   }
 });
 
+test("concurrent batch completion never exposes a sparse durable resume prefix", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `PREFIX-${index + 1}`,
+    "",
+    `PREFIX PRODUCT ${index + 1} 100GM`,
+    "PREFIX GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const backingState = createCatalogState();
+  let releaseFirstSave = () => {};
+  let announceFirstSave = () => {};
+  const firstSaveStarted = new Promise<void>((resolve) => { announceFirstSave = resolve; });
+  const firstSaveRelease = new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+  let firstSaveObserved = false;
+  const catalogState: CatalogState = {
+    ...backingState,
+    async saveEnrichmentBatch(record) {
+      if (record.batchIndex === 0 && !firstSaveObserved) {
+        firstSaveObserved = true;
+        announceFirstSave();
+        await firstSaveRelease;
+      }
+      return backingState.saveEnrichmentBatch(record);
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const payload = { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION };
+    const firstRequest = app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`, payload });
+    await firstSaveStarted;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const visibleWhileFirstSaveBlocked = await backingState.readEnrichmentBatches(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.deepEqual(
+      visibleWhileFirstSaveBlocked.map((batch) => batch.batchIndex),
+      [],
+      "later concurrent provider results must not become durable before the lowest pending batch index",
+    );
+
+    const concurrentResume = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload,
+    });
+    assert.equal(concurrentResume.statusCode, 202, concurrentResume.body);
+    assert.equal(concurrentResume.json().retryAfterMs, 100);
+
+    releaseFirstSave();
+    const first = await firstRequest;
+    assert.equal(first.statusCode, 202, first.body);
+  } finally {
+    releaseFirstSave();
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("regression 47 rejects one invalid batch atomically and retries only unfinished work", async () => {
   const rows = Array.from({ length: 201 }, (_, index) => [
     `SKU-${index + 1}`,

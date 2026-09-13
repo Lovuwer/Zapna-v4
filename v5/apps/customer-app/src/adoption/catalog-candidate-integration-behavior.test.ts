@@ -122,13 +122,13 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
       headerRowNumber: 1,
       headers: pilotHeaders,
       rows: pilotRows.slice(0, 5),
+      sourceProductIdentity: 'Item Code',
     }, 201);
     assert.equal(proposal.sourceProductIdentity.recommendedSourceHeader, 'Item Code');
 
     const profile = await postJson(networkFetch, `${baseUrl}${operatorScope}/mapping-profiles`, {
       proposalId: proposal.proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: 'Item Code',
       mappings: PILOT_MAPPING,
     }, 201);
     const mappingProfileId = profile.mappingProfileId as string;
