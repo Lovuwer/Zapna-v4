@@ -83,6 +83,90 @@ const proposal: CatalogEnrichmentProposal = {
 };
 
 describe("catalog enrichment review", () => {
+  it("shows durable product preparation progress and retries failed work", () => {
+    const onReview = vi.fn();
+    const { container } = render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        progress: {
+          stage: "preparing_products",
+          totalProducts: 6_000,
+          completedProducts: 5_800,
+          failedProducts: 100,
+          totalBatches: 60,
+          completedBatches: 58,
+          failedBatches: 1,
+          remainingBatches: 2,
+        },
+        problem: { code: "catalog.enrichment_provider_invalid_response", title: "One preparation batch needs retry.", retryable: true },
+      }}
+      onReview={onReview}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(screen.getByRole("heading", { name: /preparing your catalog/i })).toBeTruthy();
+    expect(container.textContent).toContain("Preparing product details");
+    expect(container.textContent).toContain("5,800 of 6,000 products prepared and saved");
+    expect(container.textContent).toContain("58 of 60 preparation groups saved");
+    expect(container.textContent).toContain("100 products need another try");
+    expect(container.textContent).not.toMatch(/zapna will keep preparing your catalog/i);
+    expect(container.textContent).not.toMatch(/\bgemini\b|\bbatches?\b/i);
+    expect(container.textContent).not.toContain("One preparation batch needs retry.");
+    fireEvent.click(screen.getByRole("button", { name: /try preparation again/i }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the persisted final-check stage after every preparation group is saved", () => {
+    const { container } = render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        busy: true,
+        progress: {
+          stage: "final_checks",
+          totalProducts: 6_000,
+          completedProducts: 6_000,
+          failedProducts: 0,
+          totalBatches: 60,
+          completedBatches: 60,
+          failedBatches: 0,
+          remainingBatches: 0,
+        },
+      }}
+      onReview={() => {}}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(container.textContent).toContain("Final catalog checks");
+    expect(container.textContent).toContain("60 of 60 preparation groups saved");
+    expect(container.textContent).not.toMatch(/\bbatches?\b/i);
+  });
+
+  it("preserves specific non-preparation failures and does not offer a futile preparation retry", () => {
+    const onReview = vi.fn();
+    render(<CatalogEnrichmentPanel
+      enabled
+      state={{
+        problem: {
+          code: "auth.session_required",
+          title: "The operator session is unavailable.",
+          retryable: false,
+        },
+      }}
+      onReview={onReview}
+      onAcceptReady={() => {}}
+      onReviewAttention={() => {}}
+    />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The operator session is unavailable.");
+    expect(screen.queryByText(/completed work is saved/i)).not.toBeInTheDocument();
+    const action = screen.getByRole("button", { name: "Preparation unavailable" });
+    expect(action).toBeDisabled();
+    fireEvent.click(action);
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
   it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
     const onAcceptReady = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
@@ -258,7 +342,9 @@ describe("catalog enrichment review", () => {
     render(<CatalogEnrichmentPanel enabled state={{}} onReview={onReview} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
 
     expect(screen.getByText(/item code, gtin, price, mrp, stock/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /review catalog organization/i }));
+    expect(screen.getByRole("heading", { name: /preparing your catalog/i })).toBeTruthy();
+    expect(screen.queryByText(/gemini/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /prepare catalog/i }));
     expect(onReview).toHaveBeenCalledTimes(1);
   });
 

@@ -90,6 +90,1124 @@ test("golden 19, 20 and 42 propose safe customer names and fixed-taxonomy mappin
       sourceCategory: "LOCAL MIX",
     }]);
     assert.deepEqual(Object.keys(provider.fallbackInputs[0] ?? {}).sort(), ["allowedTaxonomy", "products"]);
+    const primaryConfig = provider.generationConfigs[0]!;
+    assert.equal(primaryConfig.responseMimeType, "application/json");
+    assert.equal(primaryConfig.responseSchema?.type, "OBJECT");
+    assert.deepEqual(primaryConfig.responseSchema?.required, ["names", "sourceCategories", "individualCategories", "families"]);
+    assert.deepEqual(
+      primaryConfig.responseSchema?.properties?.names?.items?.properties?.productRef?.enum,
+      ["p1", "p2", "p3", "p4"],
+    );
+    assert.deepEqual(
+      primaryConfig.responseSchema?.properties?.sourceCategories?.items?.properties?.sourceCategory?.enum,
+      ["BISCUIT", "COOLDRINK", "LOCAL MIX"],
+    );
+    const fallbackConfig = provider.generationConfigs[1]!;
+    assert.deepEqual(fallbackConfig.responseSchema?.required, ["individualCategories"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("regression 46 batches 6,000 unknown products into bounded provider work with durable progress", async () => {
+  const rows = Array.from({ length: 6_000 }, (_, index) => [
+    `SKU-${String(index + 1).padStart(4, "0")}`,
+    "",
+    `LOCAL PRODUCT ${index + 1} 100GM`,
+    `GROUP-${index % 25}`,
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    let response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    let lastCompleted = -1;
+    while (response.statusCode === 202) {
+      const body = response.json();
+      const progress = body.progress;
+      assert.equal(progress.totalProducts, 6_000);
+      assert.equal(
+        progress.stage,
+        progress.remainingBatches > 0 ? "preparing_products" : "final_checks",
+        response.body,
+      );
+      if (progress.completedProducts === lastCompleted) {
+        assert.ok(body.retryAfterMs > 0, response.body);
+        await new Promise((resolve) => setTimeout(resolve, body.retryAfterMs));
+      } else {
+        assert.ok(progress.completedProducts > lastCompleted, response.body);
+        lastCompleted = progress.completedProducts;
+      }
+      response = await app.inject({
+        method: "POST",
+        url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+        payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+      });
+    }
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().progress.stage, "ready_for_review");
+    assert.equal(response.json().progress.completedProducts, 6_000);
+    assert.equal(response.json().progress.completedBatches, 60);
+    assert.equal(provider.enrichmentInputs.length, 60);
+    assert.ok(provider.enrichmentInputs.every((input) => input.products.length > 0 && input.products.length <= 100));
+    assert.ok(provider.maxConcurrent <= 3, `observed ${provider.maxConcurrent} concurrent Gemini requests`);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("catalog preparation keeps advancing on the server after the client stops polling", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `SERVER-${index + 1}`,
+    "",
+    `SERVER OWNED PRODUCT ${index + 1} 100GM`,
+    "SERVER OWNED GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(first.statusCode, 202, first.body);
+    assert.equal(first.json().progress.completedProducts, 300);
+
+    await eventually(async () => {
+      const batches = await catalogState.readEnrichmentBatches(
+        "store-1",
+        "outlet-1",
+        mappingProfileId,
+        PARSE_RUN_ID,
+        PARSE_RUN_VERSION,
+      );
+      assert.equal(batches.filter((batch) => batch.state === "completed").length, 4);
+    });
+    assert.equal(provider.enrichmentInputs.length, 4, "the server should finish the untouched batch without another client request");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("graceful API close stops scheduled continuation at the last durable checkpoint", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `RESTART-${index + 1}`,
+    "",
+    `RESTART PRODUCT ${index + 1} 100GM`,
+    "RESTART GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+  let closed = false;
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const partial = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(partial.statusCode, 202, partial.body);
+    assert.equal(partial.json().progress.completedProducts, 300);
+    assert.equal(provider.enrichmentInputs.length, 3);
+
+    await app.close();
+    closed = true;
+    assert.equal(provider.enrichmentInputs.length, 3, "graceful close must not drain the scheduled unfinished batch");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (!closed) await app.close();
+  }
+});
+
+test("durable preparation resumes the saved batch plan when canonical GTIN state changes between API processes", async () => {
+  const raceGtin = "4006381333931";
+  const canonicalRaceGtin = "04006381333931";
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `PLAN-${index + 1}`,
+    index === 0 ? raceGtin : "",
+    `DURABLE PLAN PRODUCT ${index + 1} 100GM`,
+    "DURABLE PLAN GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const baseState = createCatalogState();
+  let canonicalVerified = false;
+  const catalogState: CatalogState = {
+    ...baseState,
+    async readCanonicalVariants(gtins) {
+      const current = new Map(await baseState.readCanonicalVariants(gtins));
+      if (canonicalVerified && gtins.includes(canonicalRaceGtin)) {
+        current.set(canonicalRaceGtin, {
+          canonicalVariantId: "race-canonical-variant",
+          gtin: canonicalRaceGtin,
+          verificationState: "Verified",
+          product: {
+            id: "race-canonical-product",
+            name: "Durable Plan Product 1",
+            images: [],
+            categoryId: "grocery-kitchen",
+          },
+          variant: {
+            label: "100 g",
+            unitLabel: "100 g",
+            packBaseQuantity: 100,
+          },
+        });
+      }
+      return current;
+    },
+  };
+  const backend = pagedStagedBackend(rows);
+  let firstApp: ReturnType<typeof buildApp> | null = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+  let secondApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(firstApp);
+    const partial = await firstApp.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(partial.statusCode, 202, partial.body);
+    assert.equal(partial.json().progress.completedProducts, 300);
+    assert.equal(provider.enrichmentInputs.length, 3);
+
+    await firstApp.close();
+    firstApp = null;
+    canonicalVerified = true;
+
+    secondApp = buildApp({
+      authorizeMappingProfile: async () => ({ ok: true }),
+      sourceSkuPreviewBackend: backend,
+      catalogState,
+    });
+    const resumed = await secondApp.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(resumed.statusCode, 201, resumed.body);
+    assert.equal(resumed.json().progress.completedProducts, 300);
+    assert.equal(provider.enrichmentInputs.length, 4, "completed durable batches must not replay after canonical state changes");
+    const persisted = await catalogState.readEnrichmentProposalByCoordinates(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.ok(persisted);
+    const canonicalFamily = (persisted.proposal as {
+      families: readonly {
+        canonicalProductId?: string;
+        members: readonly { sourceProductIdentity: string }[];
+      }[];
+    }).families.find((family) =>
+      family.members.some((member) => member.sourceProductIdentity === "PLAN-1"));
+    assert.ok(canonicalFamily);
+    assert.equal(canonicalFamily.canonicalProductId, "race-canonical-product",
+      "a newly Verified canonical relationship must win over stale provider grouping after durable resume");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (firstApp) await firstApp.close();
+    if (secondApp) await secondApp.close();
+  }
+});
+
+test("a newly Verified unattempted SKU does not leave phantom preparation progress after resume", async () => {
+  const raceGtin = "4006381333931";
+  const canonicalRaceGtin = "04006381333931";
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `PLAN-LAST-${index + 1}`,
+    index === 300 ? raceGtin : "",
+    `DURABLE LAST PRODUCT ${index + 1} 100GM`,
+    "DURABLE LAST GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const baseState = createCatalogState();
+  let canonicalVerified = false;
+  const catalogState: CatalogState = {
+    ...baseState,
+    async readCanonicalVariants(gtins) {
+      const current = new Map(await baseState.readCanonicalVariants(gtins));
+      if (canonicalVerified && gtins.includes(canonicalRaceGtin)) {
+        current.set(canonicalRaceGtin, {
+          canonicalVariantId: "race-last-canonical-variant",
+          gtin: canonicalRaceGtin,
+          verificationState: "Verified",
+          product: {
+            id: "race-last-canonical-product",
+            name: "Durable Last Product 301",
+            images: [],
+            categoryId: "grocery-kitchen",
+          },
+          variant: { label: "100 g", unitLabel: "100 g", packBaseQuantity: 100 },
+        });
+      }
+      return current;
+    },
+  };
+  const backend = pagedStagedBackend(rows);
+  let firstApp: ReturnType<typeof buildApp> | null = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: backend,
+    catalogState,
+  });
+  let secondApp: ReturnType<typeof buildApp> | null = null;
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(firstApp);
+    const partial = await firstApp.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(partial.statusCode, 202, partial.body);
+    assert.equal(partial.json().progress.completedProducts, 300);
+    assert.equal(provider.enrichmentInputs.length, 3);
+
+    await firstApp.close();
+    firstApp = null;
+    canonicalVerified = true;
+    secondApp = buildApp({
+      authorizeMappingProfile: async () => ({ ok: true }),
+      sourceSkuPreviewBackend: backend,
+      catalogState,
+    });
+    const resumed = await secondApp.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(resumed.statusCode, 201, resumed.body);
+    assert.equal(provider.enrichmentInputs.length, 3, "a newly Verified unfinished SKU should not be sent to Gemini");
+
+    const ownerSession = await secondApp.inject({
+      method: "GET",
+      url: `${OPERATOR_SCOPE}/owner-import-session?parseRunId=${PARSE_RUN_ID}&parseRunVersion=${PARSE_RUN_VERSION}`,
+    });
+    assert.equal(ownerSession.statusCode, 200, ownerSession.body);
+    assert.deepEqual(ownerSession.json().enrichmentProposal.progress, {
+      stage: "ready_for_review",
+      totalProducts: 300,
+      completedProducts: 300,
+      failedProducts: 0,
+      totalBatches: 3,
+      completedBatches: 3,
+      failedBatches: 0,
+      remainingBatches: 0,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (firstApp) await firstApp.close();
+    if (secondApp) await secondApp.close();
+  }
+});
+
+test("graceful API close aborts an active server-owned provider call without recording a failed batch", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `ABORT-${index + 1}`,
+    "",
+    `ABORT PRODUCT ${index + 1} 100GM`,
+    "ABORT GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubShutdownBlockingGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+  let closed = false;
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const partial = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(partial.statusCode, 202, partial.body);
+    assert.equal(partial.json().progress.completedProducts, 300);
+
+    await provider.blockingCallStarted;
+    const startedAt = Date.now();
+    await app.close();
+    closed = true;
+    assert.ok(Date.now() - startedAt < 1_000, "graceful close should abort the active provider call instead of waiting for it to time out");
+    assert.equal(provider.abortedCalls, 1);
+
+    const batches = await catalogState.readEnrichmentBatches(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.equal(batches.filter((batch) => batch.state === "completed").length, 3);
+    assert.equal(batches.filter((batch) => batch.state === "failed").length, 0, "shutdown cancellation must leave the unfinished batch retryable after restart");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    if (!closed) await app.close();
+  }
+});
+
+test("large product evidence shrinks provider batches below the ordinary 100-product target", async () => {
+  const rows = Array.from({ length: 120 }, (_, index) => [
+    `LONG-${index + 1}`,
+    "",
+    `LONG PRODUCT ${index + 1} ${"DESCRIPTOR ".repeat(8)}100GM`,
+    "LONG GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    let response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    while (response.statusCode === 202) {
+      response = await app.inject({
+        method: "POST",
+        url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+        payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+      });
+    }
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.ok(provider.enrichmentInputs.length > 1);
+    assert.equal(
+      provider.enrichmentInputs.reduce((total, input) => total + input.products.length, 0),
+      120,
+    );
+    assert.ok(
+      provider.enrichmentInputs.every((input) => input.products.length < 100),
+      `expected payload-aware batches below 100 products, got ${provider.enrichmentInputs.map((input) => input.products.length).join(",")}`,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("one oversized product stays in attention without sending oversized evidence to the provider", async () => {
+  const rows = [[
+    "OVERSIZED-1",
+    "",
+    `OVERSIZED PRODUCT ${"X".repeat(20 * 1024)} 100GM`,
+    "OVERSIZED GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const];
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(provider.enrichmentInputs.length, 0, "oversized evidence must never reach the provider");
+    assert.equal(response.json().names.summary.ready, 0);
+    assert.equal(response.json().names.summary.attention, 1);
+    assert.equal(response.json().families.summary.attentionFamilies, 1);
+    assert.equal(response.json().progress.totalProducts, 1);
+    assert.equal(response.json().progress.completedProducts, 0);
+    assert.equal(response.json().progress.remainingBatches, 0);
+    const batches = await catalogState.readEnrichmentBatches(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.equal(batches.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("one oversized product does not block safe products from durable preparation", async () => {
+  const rows = [
+    ["SAFE-1", "", "SAFE PRODUCT 100GM", "SAFE GROUP", "20.00", "18.00", "5"] as const,
+    [
+      "OVERSIZED-1",
+      "",
+      `OVERSIZED PRODUCT ${"X".repeat(20 * 1024)} 100GM`,
+      "OVERSIZED GROUP",
+      "20.00",
+      "18.00",
+      "5",
+    ] as const,
+  ];
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const response = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(provider.enrichmentInputs.length, 1);
+    assert.deepEqual(
+      provider.enrichmentInputs[0]!.products.map((product: { productRef: string }) => product.productRef),
+      ["p1"],
+      "only the safe product may be sent to the provider",
+    );
+    assert.equal(response.json().names.summary.ready, 1);
+    assert.equal(response.json().names.summary.attention, 1);
+    assert.equal(response.json().progress.totalProducts, 2);
+    assert.equal(response.json().progress.completedProducts, 1);
+    assert.equal(response.json().progress.remainingBatches, 0);
+
+    const oversizedName = response.json().names.attention.find(
+      (item: { sourceProductIdentity: string }) => item.sourceProductIdentity === "OVERSIZED-1",
+    );
+    assert.ok(oversizedName);
+    assert.match(oversizedName.reason, /too much presentation text/i);
+
+    const batches = await catalogState.readEnrichmentBatches(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0]!.expectedProducts, [{ productRef: "p1", sourceProductIdentity: "SAFE-1" }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("concurrent API requests claim one enrichment wave instead of duplicating Gemini work", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `CLAIM-${index + 1}`,
+    "",
+    `CLAIM PRODUCT ${index + 1} 100GM`,
+    "CLAIM GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const options = {
+    authorizeMappingProfile: async () => ({ ok: true as const }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  };
+  const leftApp = buildApp(options);
+  const rightApp = buildApp(options);
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(leftApp);
+    const payload = { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION };
+    const [left, right] = await Promise.all([
+      leftApp.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`, payload }),
+      rightApp.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`, payload }),
+    ]);
+
+    assert.deepEqual([left.statusCode, right.statusCode].sort(), [202, 202]);
+    assert.equal(provider.enrichmentInputs.length, 3, "one claimed wave must make exactly three provider calls");
+    assert.ok(provider.maxConcurrent <= 3, `observed ${provider.maxConcurrent} concurrent Gemini requests`);
+    const completed = Math.max(left.json().progress.completedProducts, right.json().progress.completedProducts);
+    assert.equal(completed, 300);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await Promise.all([leftApp.close(), rightApp.close()]);
+  }
+});
+
+test("regression 47 rejects one invalid batch atomically and retries only unfinished work", async () => {
+  const rows = Array.from({ length: 201 }, (_, index) => [
+    `SKU-${index + 1}`,
+    "",
+    `RETRY PRODUCT ${index + 1} 100GM`,
+    "RETRY GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  let failSecondBatch = true;
+  const callsByFirstRef = new Map<string, number>();
+  const provider = stubBoundedBatchGemini((input) => {
+    const firstRef = input.products[0]?.productRef as string;
+    callsByFirstRef.set(firstRef, (callsByFirstRef.get(firstRef) ?? 0) + 1);
+    const payload = validBatchResponse(input);
+    if (failSecondBatch && firstRef === "p101") {
+      return { ...payload, names: payload.names.slice(1) };
+    }
+    return payload;
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(first.statusCode, 502, first.body);
+    assert.deepEqual(first.json().progress, {
+      stage: "preparing_products",
+      totalProducts: 201,
+      completedProducts: 101,
+      failedProducts: 100,
+      totalBatches: 3,
+      completedBatches: 2,
+      failedBatches: 1,
+      remainingBatches: 1,
+    });
+    assert.equal(callsByFirstRef.get("p1"), 1);
+    assert.equal(callsByFirstRef.get("p101"), 1);
+    assert.equal(callsByFirstRef.get("p201"), 1);
+
+    failSecondBatch = false;
+    const retried = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(retried.statusCode, 201, retried.body);
+    assert.equal(retried.json().progress.completedProducts, 201);
+    assert.equal(retried.json().progress.failedBatches, 0);
+    assert.equal(callsByFirstRef.get("p1"), 1, "completed first batch must not rerun");
+    assert.equal(callsByFirstRef.get("p101"), 2, "failed batch must be retried exactly once");
+    assert.equal(callsByFirstRef.get("p201"), 1, "completed tail batch must not rerun");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("persistently failed batches do not block never-attempted catalog preparation", async () => {
+  const rows = Array.from({ length: 601 }, (_, index) => [
+    `ADVANCE-${index + 1}`,
+    "",
+    `ADVANCE PRODUCT ${index + 1} 100GM`,
+    "ADVANCE GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const callsByFirstRef = new Map<string, number>();
+  const persistentlyFailed = new Set(["p1", "p101", "p201"]);
+  const provider = stubBoundedBatchGemini((input) => {
+    const firstRef = String(input.products[0]?.productRef);
+    callsByFirstRef.set(firstRef, (callsByFirstRef.get(firstRef) ?? 0) + 1);
+    const payload = validBatchResponse(input);
+    if (persistentlyFailed.has(firstRef)) {
+      return { ...payload, names: payload.names.slice(1) };
+    }
+    return payload;
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const payload = { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION };
+
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload,
+    });
+    assert.equal(first.statusCode, 502, first.body);
+    assert.equal(first.json().progress.failedBatches, 3);
+
+    await eventually(async () => {
+      const batches = await catalogState.readEnrichmentBatches(
+        "store-1",
+        "outlet-1",
+        mappingProfileId,
+        PARSE_RUN_ID,
+        PARSE_RUN_VERSION,
+      );
+      assert.equal(batches.filter((batch) => batch.state === "completed").length, 4);
+      assert.equal(batches.filter((batch) => batch.state === "failed").length, 3);
+    });
+    assert.equal(callsByFirstRef.get("p1"), 1, "failed batch 1 must yield to never-attempted work");
+    assert.equal(callsByFirstRef.get("p101"), 1, "failed batch 2 must yield to never-attempted work");
+    assert.equal(callsByFirstRef.get("p201"), 1, "failed batch 3 must yield to never-attempted work");
+    assert.equal(callsByFirstRef.get("p301"), 1);
+    assert.equal(callsByFirstRef.get("p401"), 1);
+    assert.equal(callsByFirstRef.get("p501"), 1);
+    assert.equal(callsByFirstRef.get("p601"), 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("provider categories outside the fixed taxonomy reject the whole batch before durable completion", async () => {
+  const rows = [["BAD-TAXONOMY", "", "BAD TAXONOMY PRODUCT 100GM", "BAD GROUP", "20.00", "18.00", "5"]] as const;
+  let validTaxonomy = false;
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      sourceCategories: payload.sourceCategories.map((category: Record<string, unknown>) => ({
+        ...category,
+        categoryId: validTaxonomy ? "grocery-kitchen" : "invented-category",
+      })),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const first = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(first.statusCode, 502, first.body);
+    assert.equal(first.json().code, "catalog.enrichment_provider_invalid_response");
+    assert.deepEqual(first.json().progress, {
+      stage: "preparing_products",
+      totalProducts: 1,
+      completedProducts: 0,
+      failedProducts: 1,
+      totalBatches: 1,
+      completedBatches: 0,
+      failedBatches: 1,
+      remainingBatches: 1,
+    });
+
+    validTaxonomy = true;
+    const retry = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(retry.statusCode, 201, retry.body);
+    assert.equal(retry.json().progress.completedProducts, 1);
+    assert.equal(provider.enrichmentInputs.length, 2, "only the failed batch should retry");
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("batch boundaries do not become Product-family boundaries", async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => [
+    `SKU-${index + 1}`,
+    "",
+    index === 0 ? "COLA ORIGINAL 500ML" : index === 100 ? "COLA ORIGINAL 1L" : `UNIQUE PRODUCT ${index + 1} 100GM`,
+    "DRINKS",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      families: input.products.map((product: { productRef: string; sourceName: string }) => {
+        const cola = product.sourceName.startsWith("COLA ORIGINAL");
+        return {
+          displayName: cola ? "Cola Original" : product.sourceName,
+          confidence: 0.99,
+          members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+        };
+      }),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 2);
+    const colaFamily = [...proposed.json().families.examples, ...proposed.json().families.attention]
+      .find((family: { displayName: string }) => family.displayName === "Cola Original");
+    assert.ok(colaFamily);
+    assert.equal(colaFamily.members.length, 2);
+    assert.deepEqual(
+      colaFamily.members.map((member: { sourceProductIdentity: string }) => member.sourceProductIdentity).sort(),
+      ["SKU-1", "SKU-101"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("GM pack aliases reconcile the same Product family across provider batches", async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => [
+    `GM-${index + 1}`,
+    "",
+    index === 0 ? "GOOD DAY 100GM" : index === 100 ? "GOOD DAY 200GM" : `UNIQUE GM PRODUCT ${index + 1} 100GM`,
+    "BISCUIT",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      families: input.products.map((product: { productRef: string; sourceName: string }) => ({
+        displayName: product.sourceName.startsWith("GOOD DAY") ? "Good Day" : product.sourceName,
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+      })),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 2);
+    assert.equal(proposed.json().families.summary.proposedProducts, 100);
+    assert.equal(proposed.json().families.summary.additionalVariants, 1);
+    const goodDay = proposed.json().families.examples
+      .find((family: { displayName: string }) => family.displayName === "Good Day");
+    assert.ok(goodDay);
+    assert.deepEqual(
+      goodDay.members.map((member: { sourceProductIdentity: string }) => member.sourceProductIdentity).sort(),
+      ["GM-1", "GM-101"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("long identity tokens stay out of typo reconciliation even below the legacy key-length limit", async () => {
+  const longIdentity = `${"A".repeat(250)}B${"A".repeat(260)}`;
+  const oneCharacterShorterIdentity = `${"A".repeat(510)}`;
+  const rows = [
+    ["LONG-1", "", `${longIdentity} 100G`, "LONG GROUP", "20.00", "18.00", "5"],
+    ["LONG-2", "", `${oneCharacterShorterIdentity} 200G`, "LONG GROUP", "20.00", "18.00", "5"],
+  ] as const;
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      names: input.products.map((product: { productRef: string }) => ({
+        productRef: product.productRef,
+        displayName: product.productRef === "p1" ? "Long Identity One 100 g" : "Long Identity Two 200 g",
+        confidence: 0.99,
+      })),
+      families: input.products.map((product: { productRef: string; sourceName: string }) => ({
+        displayName: product.productRef === "p1" ? "Long Identity One" : "Long Identity Two",
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: product.sourceName.endsWith("100G") ? "100 g" : "200 g" }],
+      })),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 1, "the long products still fit inside one bounded provider batch");
+    assert.equal(proposed.json().families.summary.confidentFamilies, 0, "suppressed typo matching must not leave long singleton families Ready");
+    assert.equal(proposed.json().families.summary.attentionFamilies, 2);
+    assert.equal(proposed.json().families.attention.length, 2);
+    const families = proposed.json().families.attention;
+    assert.equal(families.length, 2, "long tokens must not receive unbounded one-character typo indexing");
+    assert.deepEqual(
+      families.map((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+        family.members.map((member) => member.sourceProductIdentity)),
+      [["LONG-1"], ["LONG-2"]],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("near-provider-limit identities with few typo variants stay out of typo reconciliation", async () => {
+  const longStableToken = "7".repeat(14_000);
+  const rows = [
+    ["LONG-LOW-VARIANT-1", "", `${longStableToken} PRODUCTX 100G`, "LONG GROUP", "20.00", "18.00", "5"],
+    ["LONG-LOW-VARIANT-2", "", `${longStableToken} PRODUTX 200G`, "LONG GROUP", "20.00", "18.00", "5"],
+  ] as const;
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    return {
+      ...payload,
+      names: input.products.map((product: { productRef: string }) => ({
+        productRef: product.productRef,
+        displayName: product.productRef === "p1" ? "Long Low Variant One 100 g" : "Long Low Variant Two 200 g",
+        confidence: 0.99,
+      })),
+      families: input.products.map((product: { productRef: string; sourceName: string }) => ({
+        displayName: product.productRef === "p1" ? "Long Low Variant One" : "Long Low Variant Two",
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: product.sourceName.endsWith("100G") ? "100 g" : "200 g" }],
+      })),
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 2, "near-limit products should remain one bounded provider input each");
+    assert.equal(proposed.json().families.summary.confidentFamilies, 0, "suppressed typo matching must not leave near-limit singleton families Ready");
+    assert.equal(proposed.json().families.summary.attentionFamilies, 2);
+    assert.equal(proposed.json().families.attention.length, 2);
+    const families = proposed.json().families.attention;
+    assert.equal(families.length, 2, "near-limit identities must not duplicate full-length typo lookup keys");
+    assert.deepEqual(
+      families.map((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+        family.members.map((member) => member.sourceProductIdentity)),
+      [["LONG-LOW-VARIANT-1"], ["LONG-LOW-VARIANT-2"]],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
+test("cross-batch family reconciliation does not chain non-transitive spelling cleanup", async () => {
+  const rows = Array.from({ length: 102 }, (_, index) => [
+    `CHAIN-${index + 1}`,
+    "",
+    index === 0
+      ? "BRAND PRODUCT 100G"
+      : index === 100
+        ? "BRAND PROODUCT 200G"
+        : index === 101
+          ? "BRAND PROOODUCT 300G"
+          : `UNIQUE CHAIN FILLER ${index + 1} 100GM`,
+    "CHAIN GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini((input) => {
+    const payload = validBatchResponse(input);
+    const chained = input.products.filter((product: { sourceName: string }) =>
+      product.sourceName.startsWith("BRAND PRO"));
+    const chainedRefs = new Set(chained.map((product: { productRef: string }) => product.productRef));
+    return {
+      ...payload,
+      families: [
+        ...payload.families.filter((family: { members: readonly { productRef: string }[] }) =>
+          !family.members.some((member) => chainedRefs.has(member.productRef))),
+        ...(chained.length > 0 ? [{
+          displayName: "Brand Product",
+          confidence: 0.99,
+          members: chained.map((product: { productRef: string; sourceName: string }) => ({
+            productRef: product.productRef,
+            variantLabel: product.sourceName,
+          })),
+        }] : []),
+      ],
+    };
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const catalogState = createCatalogState();
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const proposed = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
+    });
+    assert.equal(proposed.statusCode, 201, proposed.body);
+    assert.equal(provider.enrichmentInputs.length, 2);
+
+    const persisted = await catalogState.readEnrichmentProposalByCoordinates(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.ok(persisted);
+    const families = (persisted.proposal as { families: readonly { members: readonly { sourceProductIdentity: string }[] }[] }).families;
+    const chainFamilies = families.filter((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+      family.members.some((member) => member.sourceProductIdentity === "CHAIN-1" || member.sourceProductIdentity === "CHAIN-101" || member.sourceProductIdentity === "CHAIN-102"));
+    assert.equal(chainFamilies.length, 2, "A~B and B~C must not imply A~C across provider batches");
+    assert.ok(chainFamilies.some((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+      family.members.length === 1 && family.members[0]!.sourceProductIdentity === "CHAIN-1"));
+    assert.ok(chainFamilies.some((family: { members: readonly { sourceProductIdentity: string }[] }) =>
+      family.members.map((member) => member.sourceProductIdentity).sort().join(",") === "CHAIN-101,CHAIN-102"));
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -906,15 +2024,15 @@ test("golden 17 bulk-accepts an obvious pack family and publishes distinct sella
         displayName: "Coca-Cola Original",
         confidence: 0.99,
         members: [
-          { productRef: "p1", variantLabel: "250 ml", packBaseQuantity: 250 },
-          { productRef: "p2", variantLabel: "750 ml", packBaseQuantity: 750 },
-          { productRef: "p3", variantLabel: "1.25 L", packBaseQuantity: 1250 },
+          { productRef: "p1", variantLabel: "250 ml" },
+          { productRef: "p2", variantLabel: "750 ml" },
+          { productRef: "p3", variantLabel: "1.25 L" },
         ],
       },
       {
         displayName: "Coca-Cola Zero",
         confidence: 0.99,
-        members: [{ productRef: "p4", variantLabel: "750 ml", packBaseQuantity: 750 }],
+        members: [{ productRef: "p4", variantLabel: "750 ml" }],
       },
     ],
   }));
@@ -1613,6 +2731,234 @@ function stagedBackend(
   };
 }
 
+function pagedStagedBackend(rows: readonly (readonly string[])[]): SourceSkuPreviewBackend {
+  return {
+    readParseRunSummary: async ({ parseRunId, storeId, outletId }) => {
+      assert.equal(parseRunId, PARSE_RUN_ID);
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      return {
+        ok: true,
+        data: {
+          parseRunId,
+          version: PARSE_RUN_VERSION,
+          state: "staged",
+          stagedRowCount: rows.length,
+          createdAt: "2026-08-30T00:00:00.000Z",
+        },
+      };
+    },
+    listParseRows: async ({ parseRunId, storeId, outletId, pageSize, cursor }) => {
+      assert.equal(parseRunId, PARSE_RUN_ID);
+      assert.equal(storeId, "store-1");
+      assert.equal(outletId, "outlet-1");
+      assert.equal(pageSize, 100);
+      const start = cursor ? Number(cursor) : 0;
+      assert.ok(Number.isSafeInteger(start) && start >= 0);
+      const page = rows.slice(start, start + pageSize);
+      const next = start + page.length;
+      return {
+        ok: true,
+        data: {
+          items: page.map((values, offset) => {
+            const index = start + offset;
+            return {
+              stagedRowId: `staged-${index + 1}`,
+              sourceSheetName: "Stock",
+              sourceColumns: HEADERS,
+              rowNumber: index + 2,
+              rowHash: `hash-${index + 1}`,
+              normalizedValues: Object.fromEntries(values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value])),
+              rawValues: Object.fromEntries(values.map((value, columnIndex) => [`column:${columnIndex + 1}`, value])),
+              issueCodes: [],
+            };
+          }),
+          ...(next < rows.length ? { nextCursor: String(next) } : {}),
+        },
+      };
+    },
+  };
+}
+
+function validBatchResponse(input: Record<string, any>) {
+  return {
+    names: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      productRef: product.productRef,
+      displayName: product.sourceName,
+      confidence: 0.99,
+    })),
+    sourceCategories: input.sourceCategories.map((sourceCategory: string) => ({
+      sourceCategory,
+      categoryId: "grocery-kitchen",
+      confidence: 0.99,
+    })),
+    individualCategories: input.products
+      .filter((product: { sourceCategory?: string }) => !product.sourceCategory)
+      .map((product: { productRef: string }) => ({
+        productRef: product.productRef,
+        categoryId: "grocery-kitchen",
+        confidence: 0.99,
+      })),
+    families: input.products.map((product: { productRef: string; sourceName: string }) => ({
+      displayName: product.sourceName,
+      confidence: 0.99,
+      members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+    })),
+  };
+}
+
+async function eventually(assertion: () => void | Promise<void>, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let failure: unknown;
+  while (Date.now() < deadline) {
+    try {
+      await assertion();
+      return;
+    } catch (error) {
+      failure = error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  throw failure ?? new Error("condition did not become true before timeout");
+}
+
+function stubShutdownBlockingGemini(): {
+  fetch: typeof globalThis.fetch;
+  blockingCallStarted: Promise<void>;
+  readonly abortedCalls: number;
+  restoreEnvironment(): void;
+} {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  let enrichmentCalls = 0;
+  let abortedCalls = 0;
+  let markBlockingCallStarted!: () => void;
+  const blockingCallStarted = new Promise<void>((resolve) => {
+    markBlockingCallStarted = resolve;
+  });
+
+  const fetchImpl = async (_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request = JSON.parse(String(init?.body ?? "{}")) as {
+      contents?: readonly { parts?: readonly { text?: string }[] }[];
+    };
+    const input = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as Record<string, any>;
+    if (Array.isArray(input.headers)) {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({
+          mappings: HEADERS.map((sourceHeader, index) => ({
+            sourceHeader,
+            targetField: TARGETS[index],
+            confidence: 0.99,
+            explanation: "The source column matches this confirmed field.",
+          })),
+          uncertainties: [],
+        }) }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+
+    enrichmentCalls += 1;
+    if (enrichmentCalls <= 3) {
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(validBatchResponse(input)) }] } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+
+    markBlockingCallStarted();
+    return new Promise<Response>((resolve, reject) => {
+      const signal = init?.signal ?? undefined;
+      const timeout = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(validBatchResponse(input)) }] } }],
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }, 2_000);
+      const onAbort = () => {
+        clearTimeout(timeout);
+        signal?.removeEventListener("abort", onAbort);
+        abortedCalls += 1;
+        reject(signal?.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+
+  return {
+    fetch: fetchImpl as typeof globalThis.fetch,
+    blockingCallStarted,
+    get abortedCalls() { return abortedCalls; },
+    restoreEnvironment() {
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    },
+  };
+}
+
+function stubBoundedBatchGemini(
+  responder: (input: Record<string, any>) => Record<string, any> = validBatchResponse,
+): {
+  fetch: typeof globalThis.fetch;
+  enrichmentInputs: Record<string, any>[];
+  maxConcurrent: number;
+  restoreEnvironment(): void;
+} {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  const enrichmentInputs: Record<string, any>[] = [];
+  let active = 0;
+  const state = {
+    fetch: async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body ?? "{}")) as {
+        contents?: readonly { parts?: readonly { text?: string }[] }[];
+      };
+      const input = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as Record<string, any>;
+      if (Array.isArray(input.headers)) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            mappings: HEADERS.map((sourceHeader, index) => ({
+              sourceHeader,
+              targetField: TARGETS[index],
+              confidence: 0.99,
+              explanation: "The source column matches this confirmed field.",
+            })),
+            uncertainties: [],
+          }) }] } }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      enrichmentInputs.push(structuredClone(input));
+      active += 1;
+      state.maxConcurrent = Math.max(state.maxConcurrent, active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      try {
+        const payload = responder(input);
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      } finally {
+        active -= 1;
+      }
+    },
+    enrichmentInputs,
+    maxConcurrent: 0,
+    restoreEnvironment() {
+      if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = originalApiKey;
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    },
+  };
+  return state;
+}
+
 function stubGeminiWithResponder(
   responder: (input: Record<string, any>) => Record<string, unknown>,
 ): { fetch: typeof globalThis.fetch; restoreEnvironment(): void } {
@@ -1655,6 +3001,7 @@ function stubGemini(): {
   fetch: typeof globalThis.fetch;
   enrichmentInputs: Record<string, any>[];
   fallbackInputs: Record<string, any>[];
+  generationConfigs: Record<string, any>[];
   restoreEnvironment(): void;
 } {
   const originalApiKey = process.env.GEMINI_API_KEY;
@@ -1663,16 +3010,20 @@ function stubGemini(): {
   process.env.GEMINI_MODEL = "gemini-test";
   const enrichmentInputs: Record<string, any>[] = [];
   const fallbackInputs: Record<string, any>[] = [];
+  const generationConfigs: Record<string, any>[] = [];
 
   return {
     enrichmentInputs,
     fallbackInputs,
+    generationConfigs,
     fetch: async (_url, init) => {
       const request = JSON.parse(String(init?.body ?? "{}")) as {
         contents?: readonly { parts?: readonly { text?: string }[] }[];
+        generationConfig?: Record<string, any>;
       };
       const input = JSON.parse(request.contents?.[0]?.parts?.[0]?.text ?? "{}") as Record<string, any>;
       const isMapping = Array.isArray(input.headers);
+      if (!isMapping) generationConfigs.push(structuredClone(request.generationConfig ?? {}));
       const payload = isMapping
         ? {
             mappings: HEADERS.map((sourceHeader, index) => ({

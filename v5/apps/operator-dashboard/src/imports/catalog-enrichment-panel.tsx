@@ -21,19 +21,50 @@ export function CatalogEnrichmentPanel({
   onReviewAttention(review: CatalogEnrichmentAttentionReview): void;
 }>) {
   const proposal = state.proposal;
+  const progress = state.progress ?? proposal?.progress;
   const readyNames = proposal?.names.summary.ready ?? 0;
   const readyCategories = proposal?.categories.summary.ready ?? 0;
   const readyFamilies = proposal?.families.summary.confidentFamilies ?? 0;
 
   if (!proposal) {
+    const failedProducts = progress?.failedProducts ?? 0;
+    const stageCopy = progress
+      ? progress.stage === "preparing_products"
+        ? "Preparing product details"
+        : progress.stage === "final_checks"
+          ? "Final catalog checks"
+          : "Catalog preparation complete"
+      : null;
+    const hasDurablePreparationFailure = Boolean(state.problem && progress && failedProducts > 0);
+    const problemCopy = hasDurablePreparationFailure
+      ? `We couldn't finish preparing ${failedProducts.toLocaleString()} product${failedProducts === 1 ? "" : "s"}. Everything already completed is saved. Try again to continue from the saved progress.`
+      : state.problem?.title;
+    const actionLabel = state.busy
+      ? "Preparing products…"
+      : state.problem
+        ? hasDurablePreparationFailure
+          ? "Try preparation again"
+          : state.problem.retryable
+            ? "Try again"
+            : "Preparation unavailable"
+        : progress
+          ? "Continue preparation"
+          : "Prepare catalog";
     return <section aria-labelledby="catalog-enrichment-title">
-      <p className="section-label">Customer presentation</p>
-      <h2 id="catalog-enrichment-title">Organize names, categories and Product families</h2>
-      <p className="muted-copy">Gemini reviews only trusted product names, source categories and pack-family evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay server-owned and are not part of this review.</p>
-      {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
+      <p className="section-label">Catalog preparation</p>
+      <h2 id="catalog-enrichment-title">Preparing your catalog</h2>
+      <p className="muted-copy">Zapna prepares customer-facing names, categories and pack families from trusted product evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay unchanged.</p>
+      {progress ? <div className="workspace-grid" aria-live="polite" aria-label="Catalog preparation progress">
+        {stageCopy ? <div><p><strong>{stageCopy}</strong></p></div> : null}
+        <div><p><strong>{progress.completedProducts.toLocaleString()}</strong> of <strong>{progress.totalProducts.toLocaleString()}</strong> products prepared and saved</p></div>
+        {progress.totalBatches > 0 ? <div><p><strong>{progress.completedBatches.toLocaleString()}</strong> of <strong>{progress.totalBatches.toLocaleString()}</strong> preparation groups saved</p></div> : null}
+        {failedProducts > 0 ? <div><p><strong>{failedProducts.toLocaleString()}</strong> product{failedProducts === 1 ? "" : "s"} need another try. Everything already prepared is saved.</p></div> : null}
+      </div> : null}
+      {!state.problem && (state.busy || progress) ? <p className="muted-copy">You can leave or close this page. Zapna will keep preparing your catalog, and saved progress will be here when you return.</p> : null}
+      {state.problem && problemCopy ? <p className="error-note" role="alert">{problemCopy}</p> : null}
       <div className="action-row">
-        <button type="button" className="action-button" disabled={!enabled || state.busy} onClick={onReview}>
-          {state.busy ? "Reviewing…" : "Review catalog organization"}
+        <button type="button" className="action-button" disabled={!enabled || state.busy || Boolean(state.problem && !state.problem.retryable)} onClick={onReview}>
+          {actionLabel}
         </button>
       </div>
     </section>;
@@ -49,6 +80,7 @@ export function CatalogEnrichmentPanel({
     <p className="section-label">Customer presentation</p>
     <h2 id="catalog-enrichment-title">Review names, categories and Product families</h2>
     <p className="muted-copy">Ready proposals can be accepted together. Uncertain names, categories and Product families stay out of bulk acceptance and remain visible for individual review.</p>
+    {progress ? <p className="muted-copy" aria-live="polite">Catalog preparation complete. Prepared and saved {progress.completedProducts.toLocaleString()} of {progress.totalProducts.toLocaleString()} products{progress.totalBatches > 0 ? ` across ${progress.completedBatches.toLocaleString()} preparation groups` : ""}.</p> : null}
 
     <div className="workspace-grid">
       <div><p className="section-label">Names</p><p><strong>{proposal.names.summary.ready}</strong> ready · <strong>{proposal.names.summary.attention}</strong> attention</p></div>
