@@ -297,6 +297,18 @@ function proposalPayload() {
     taxonomy: [
       { categoryId: "chips-namkeens", displayName: "Chips and Namkeens", parentCategoryId: "snacks-drinks" },
     ],
+    products: {
+      summary: { ready: 1, attention: 2, excluded: 0 },
+      readyExamples: [{
+        sourceProductIdentity: "1001",
+        sourceName: "COCACOLA PET 750ML",
+        displayName: "Coca-Cola Original",
+        categoryId: "cold-drinks-juices",
+        familyName: "Coca-Cola Original",
+        variantLabel: "750 ml",
+      }],
+      excludedExamples: [],
+    },
     names: {
       summary: { ready: 2, attention: 1 },
       examples: [

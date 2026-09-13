@@ -725,6 +725,81 @@ test("concurrent API requests claim one enrichment wave instead of duplicating G
   }
 });
 
+test("concurrent batch completion never exposes a sparse durable resume prefix", async () => {
+  const rows = Array.from({ length: 301 }, (_, index) => [
+    `PREFIX-${index + 1}`,
+    "",
+    `PREFIX PRODUCT ${index + 1} 100GM`,
+    "PREFIX GROUP",
+    "20.00",
+    "18.00",
+    "5",
+  ] as const);
+  const provider = stubBoundedBatchGemini();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = provider.fetch;
+  const backingState = createCatalogState();
+  let releaseFirstSave = () => {};
+  let announceFirstSave = () => {};
+  const firstSaveStarted = new Promise<void>((resolve) => { announceFirstSave = resolve; });
+  const firstSaveRelease = new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+  let firstSaveObserved = false;
+  const catalogState: CatalogState = {
+    ...backingState,
+    async saveEnrichmentBatch(record) {
+      if (record.batchIndex === 0 && !firstSaveObserved) {
+        firstSaveObserved = true;
+        announceFirstSave();
+        await firstSaveRelease;
+      }
+      return backingState.saveEnrichmentBatch(record);
+    },
+  };
+  const app = buildApp({
+    authorizeMappingProfile: async () => ({ ok: true }),
+    sourceSkuPreviewBackend: pagedStagedBackend(rows),
+    catalogState,
+  });
+
+  try {
+    const mappingProfileId = await createConfirmedProfile(app);
+    const payload = { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION };
+    const firstRequest = app.inject({ method: "POST", url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`, payload });
+    await firstSaveStarted;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const visibleWhileFirstSaveBlocked = await backingState.readEnrichmentBatches(
+      "store-1",
+      "outlet-1",
+      mappingProfileId,
+      PARSE_RUN_ID,
+      PARSE_RUN_VERSION,
+    );
+    assert.deepEqual(
+      visibleWhileFirstSaveBlocked.map((batch) => batch.batchIndex),
+      [],
+      "later concurrent provider results must not become durable before the lowest pending batch index",
+    );
+
+    const concurrentResume = await app.inject({
+      method: "POST",
+      url: `${OPERATOR_SCOPE}/catalog-enrichment-proposals`,
+      payload,
+    });
+    assert.equal(concurrentResume.statusCode, 202, concurrentResume.body);
+    assert.equal(concurrentResume.json().retryAfterMs, 100);
+
+    releaseFirstSave();
+    const first = await firstRequest;
+    assert.equal(first.statusCode, 202, first.body);
+  } finally {
+    releaseFirstSave();
+    globalThis.fetch = originalFetch;
+    provider.restoreEnvironment();
+    await app.close();
+  }
+});
+
 test("regression 47 rejects one invalid batch atomically and retries only unfinished work", async () => {
   const rows = Array.from({ length: 201 }, (_, index) => [
     `SKU-${index + 1}`,
@@ -1232,6 +1307,9 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
       payload: { mappingProfileId, parseRunId: PARSE_RUN_ID, parseRunVersion: PARSE_RUN_VERSION },
     });
     assert.equal(proposalResponse.statusCode, 201);
+    assert.deepEqual(proposalResponse.json().products.summary, { ready: 3, attention: 1, excluded: 0 });
+    assert.equal(proposalResponse.json().products.readyExamples.length, 3);
+    assert.equal(proposalResponse.json().products.excludedExamples.length, 0);
 
     const accepted = await app.inject({
       method: "POST",
@@ -1250,6 +1328,13 @@ test("bulk acceptance publishes only reviewed presentation metadata while source
     });
     assert.equal(publication.statusCode, 201);
     assert.deepEqual(publication.json().summary, { total: 4, published: 3, unpublished: 1 });
+
+    const ownerSession = await app.inject({
+      method: "GET",
+      url: `${OPERATOR_SCOPE}/owner-import-session?parseRunId=${PARSE_RUN_ID}&parseRunVersion=${PARSE_RUN_VERSION}`,
+    });
+    assert.equal(ownerSession.statusCode, 200, ownerSession.body);
+    assert.match(ownerSession.json().currentPublication.importId, /^[0-9a-f]{64}$/);
 
     const browse = await app.inject({
       method: "GET",
@@ -3113,6 +3198,7 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
       headerRowNumber: 1,
       headers: HEADERS,
       rows: [ROWS[0]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposalResponse.statusCode, 201);
@@ -3123,7 +3209,6 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>): Promise
     payload: {
       proposalId: proposalResponse.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
         targetField: TARGETS[index],

@@ -32,6 +32,10 @@ describe("catalog publication client", () => {
     });
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer token-1");
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("X-Device-Binding-Proof")).toBe("proof-1");
+    expect(preview.data.customerPreview).toMatchObject({
+      readyListingCount: 1,
+      products: [{ name: "Coca-Cola Original", soldOut: false }],
+    });
 
     const applied = await client.apply({ scope, preview: preview.data, enrichmentReviewId: "review-1" });
     expect(applied).toEqual({ ok: true, data: { importId: HASH } });
@@ -92,6 +96,29 @@ function previewPayload() {
       validationFailures: 1,
       quarantinedConflicts: 1,
       anomalies: 1,
+    },
+    customerPreview: {
+      readyListingCount: 1,
+      products: [{
+        id: "product-1",
+        name: "Coca-Cola Original",
+        images: [],
+        categoryId: "snacks-drinks",
+        subcategoryId: "cold-drinks-juices",
+        etaMins: 0,
+        soldOut: false,
+        variants: [{
+          id: "listing-1",
+          label: "750 ml",
+          price: 4200,
+          mrp: 4500,
+          displayPrice: "₹42",
+          displayOriginalPrice: "₹45",
+          displayDiscount: "7% OFF",
+          unitLabel: "750 ml",
+          inStock: true,
+        }],
+      }],
     },
     rows: [{
       sourceRowNumber: 2,

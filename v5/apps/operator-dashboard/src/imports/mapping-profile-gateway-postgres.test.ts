@@ -96,6 +96,7 @@ describe("mapping profile gateway durable owner session", () => {
           headerRowNumber: 1,
           headers,
           rows: [["SKU-1", "Cola 750ml", "42", "14"]],
+          sourceProductIdentity: "ITEMCODE",
         }),
       }));
       expect(proposal.status).toBe(201);
@@ -107,7 +108,6 @@ describe("mapping profile gateway durable owner session", () => {
         body: JSON.stringify({
           proposalId,
           humanConfirmed: true,
-          sourceProductIdentity: "ITEMCODE",
           mappings: headers.map((sourceHeader, index) => ({ sourceHeader, targetField: targets[index] })),
         }),
       }));
@@ -137,6 +137,7 @@ describe("mapping profile gateway durable owner session", () => {
           headerRowNumber: 1,
           headers: [...headers, "BRAND"],
           rows: [["SKU-1", "Cola 750ml", "43", "12", ""]],
+          sourceProductIdentity: "ITEMCODE",
         }),
       }));
       expect(recurring.status).toBe(200);

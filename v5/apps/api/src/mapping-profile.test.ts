@@ -6,6 +6,60 @@ const buildAuthorizedApp = () => buildApp({
   authorizeMappingProfile: async () => ({ ok: true as const }),
 });
 
+test("detected-table mapping draft survives owner-session resume before provider review", async () => {
+  const app = buildAuthorizedApp();
+  const draft = {
+    parseRunId: "parse-draft-1",
+    parseRunVersion: 3,
+    sheetName: "Stock",
+    headerRowNumber: 2,
+    headers: ["ITEMCODE", "ITEMNAME", "STOCK"],
+    rows: [["100482", "Coca-Cola 750ml", "14"]],
+    sourceProductIdentity: "ITEMCODE",
+  };
+  try {
+    const saved = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: draft,
+    });
+    assert.equal(saved.statusCode, 201, saved.body);
+    assert.deepEqual(saved.json(), {
+      sheetName: draft.sheetName,
+      headerRowNumber: draft.headerRowNumber,
+      headers: draft.headers,
+      rows: draft.rows,
+      sourceProductIdentity: draft.sourceProductIdentity,
+    });
+
+    const resumed = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session?parseRunId=${draft.parseRunId}&parseRunVersion=${draft.parseRunVersion}`,
+    });
+    assert.equal(resumed.statusCode, 200, resumed.body);
+    assert.deepEqual(resumed.json().mappingDraft, saved.json());
+    assert.equal(resumed.json().mappingProposal, null);
+    assert.equal(resumed.json().mappingProfile, null);
+
+    const replay = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: draft,
+    });
+    assert.equal(replay.statusCode, 200, replay.body);
+
+    const conflict = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/owner-import-session/mapping-draft",
+      payload: { ...draft, sourceProductIdentity: "ITEMNAME" },
+    });
+    assert.equal(conflict.statusCode, 409, conflict.body);
+    assert.equal(conflict.json().code, "mapping.parse_coordinates_changed");
+  } finally {
+    await app.close();
+  }
+});
+
 test("mapping-profile routes fail closed before provider use when authorization is missing", async () => {
   const originalFetch = globalThis.fetch;
   let providerCallCount = 0;
@@ -24,7 +78,8 @@ test("mapping-profile routes fail closed before provider use when authorization 
         sheetName: "Stock",
         headerRowNumber: 1,
         headers: ["ITMCODE", "ITMDESC"],
-        rows: [["100482", "Coca-Cola 750ml"]]
+        rows: [["100482", "Coca-Cola 750ml"]],
+        sourceProductIdentity: "ITMCODE"
       }
     });
 
@@ -55,7 +110,8 @@ test("mapping review requires AI sample disclosure before provider use", async (
         sheetName: "Stock",
         headerRowNumber: 1,
         headers: ["ITMCODE", "ITMDESC", "NRPRICE", "BALQTY"],
-        rows: [["100482", "Coca-Cola 750ml", "42", "14"]]
+        rows: [["100482", "Coca-Cola 750ml", "42", "14"]],
+        sourceProductIdentity: "ITMCODE"
       }
     });
 
@@ -119,13 +175,15 @@ test("golden 06 and 41 create a bounded independently-reviewed mapping proposal"
         sheetName: "Stock",
         headerRowNumber: 5,
         headers: ["ITMCODE", "ITMDESC", "NRPRICE", "MAXPRICE", "BALQTY", "GRPCODE"],
-        rows
+        rows,
+        sourceProductIdentity: "ITMCODE"
       }
     });
 
     assert.equal(response.statusCode, 201);
     const body = response.json();
     assert.equal(typeof body.proposalId, "string");
+    assert.equal(body.sourceProductIdentity.sourceHeader, "ITMCODE");
     assert.deepEqual(
       body.mappingRows.map((row: { sourceHeader: string; suggestedField: string | null }) => [row.sourceHeader, row.suggestedField]),
       [
@@ -206,7 +264,8 @@ test("Gemini review must account for every supplied source header", async () => 
         sheetName: "Stock",
         headerRowNumber: 1,
         headers: ["ITMCODE", "ITMDESC"],
-        rows: [["100482", "Coca-Cola 750ml"]]
+        rows: [["100482", "Coca-Cola 750ml"]],
+        sourceProductIdentity: "ITMCODE"
       }
     });
 
@@ -262,7 +321,8 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
         rows: [
           ["100482", "8901234567890", "Coca-Cola 750ml", "42", "promo", "14"],
           ["100483", "8901234567891", "Pepsi 1L", "72", "", "32"]
-        ]
+        ],
+        sourceProductIdentity: "ITEMCODE"
       }
     });
     assert.equal(proposalResponse.statusCode, 201);
@@ -289,7 +349,6 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
       payload: {
         proposalId: proposal.proposalId,
         humanConfirmed: false,
-        sourceProductIdentity: "ITEMCODE",
         mappings: decisions
       }
     });
@@ -302,7 +361,6 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
       payload: {
         proposalId: proposal.proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ITEMCODE",
         mappings: decisions
       }
     });
@@ -335,7 +393,6 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
       payload: {
         proposalId: proposal.proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ITEMCODE",
         mappings: decisions
       }
     });
@@ -348,7 +405,6 @@ test("golden 07 and 08 require human confirmation while allowing edits and ignor
       payload: {
         proposalId: proposal.proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ITEMCODE",
         mappings: decisions.map((decision) => decision.sourceHeader === "RATE"
           ? { ...decision, targetField: "mrp_paise" }
           : decision)
@@ -397,12 +453,45 @@ test("golden 09 rejects duplicate normalized headers before provider review", as
         sheetName: "Stock",
         headerRowNumber: 1,
         headers: ["ITEM CODE", "ITEM_CODE", "ITEMNAME", "BALQTY"],
-        rows: [["100482", "100482", "Coca-Cola 750ml", "14"]]
+        rows: [["100482", "100482", "Coca-Cola 750ml", "14"]],
+        sourceProductIdentity: "ITEM CODE"
       }
     });
 
     assert.equal(response.statusCode, 422);
     assert.equal(response.json().code, "mapping.duplicate_normalized_header");
+    assert.equal(providerCallCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await app.close();
+  }
+});
+
+test("source product identity must be chosen from the detected table before provider review", async () => {
+  const originalFetch = globalThis.fetch;
+  let providerCallCount = 0;
+  globalThis.fetch = async () => {
+    providerCallCount += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const app = buildAuthorizedApp();
+
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: true,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+        headers: ["ITEMCODE", "ITEMNAME"],
+        rows: [["100482", "Coca-Cola 750ml"]],
+        sourceProductIdentity: "NOT_A_SOURCE_COLUMN"
+      }
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().code, "mapping.invalid_sample");
     assert.equal(providerCallCount, 0);
   } finally {
     globalThis.fetch = originalFetch;
@@ -442,6 +531,7 @@ test("Unicode and symbol-only source headers remain distinct during mapping revi
           ["100483", "72", "Pepsi 1L"],
           ["100484", "40", "Sprite 750ml"],
         ],
+        sourceProductIdentity: "????",
       },
     });
     assert.equal(response.statusCode, 201, response.body);
@@ -484,12 +574,14 @@ test("a human may choose another explicitly stable source field when Item Code a
         sheetName: "Products",
         headerRowNumber: 3,
         headers: ["LOCALKEY", "ITEMNAME", "NRPRICE", "BALQTY"],
-        rows: [["A-100", "Store-made Bread", "38", "11"], ["A-101", "Store-made Bun", "12", "18"]]
+        rows: [["A-100", "Store-made Bread", "38", "11"], ["A-101", "Store-made Bun", "12", "18"]],
+        sourceProductIdentity: "LOCALKEY"
       }
     });
     assert.equal(proposalResponse.statusCode, 201);
     const proposal = proposalResponse.json();
     assert.equal(proposal.sourceProductIdentity.recommendedSourceHeader, null);
+    assert.equal(proposal.sourceProductIdentity.sourceHeader, "LOCALKEY");
 
     const confirmed = await app.inject({
       method: "POST",
@@ -497,7 +589,6 @@ test("a human may choose another explicitly stable source field when Item Code a
       payload: {
         proposalId: proposal.proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "LOCALKEY",
         mappings: [
           { sourceHeader: "LOCALKEY", targetField: null },
           { sourceHeader: "ITEMNAME", targetField: "display_name" },

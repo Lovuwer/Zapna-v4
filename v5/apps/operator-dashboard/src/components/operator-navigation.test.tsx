@@ -15,19 +15,18 @@ describe("operator navigation", () => {
     usePathname.mockReturnValue("/operator/imports");
   });
 
-  it("links to imports, catalogue images, persisted orders, and pilot settings", () => {
+  it("uses the focused catalog-setup shell on the first-import route", () => {
     render(<OperatorNavigation />);
-    expect(screen.getAllByRole("link")).toHaveLength(4);
-    expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("href")).toBe("/operator/imports");
-    expect(screen.getByRole("link", { name: /Catalogue/ }).getAttribute("href")).toBe("/operator/catalog");
-    expect(screen.getByRole("link", { name: /Orders/ }).getAttribute("href")).toBe("/operator/orders");
-    expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("/operator/settings");
-    expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("banner")).toBeTruthy();
+    expect(screen.getByText("Setup in progress")).toBeTruthy();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
   });
 
-  it("marks the current order route instead of hard-coding imports", () => {
+  it("keeps the permanent workspace navigation on live operator routes", () => {
     usePathname.mockReturnValue("/operator/orders");
     render(<OperatorNavigation />);
+    expect(screen.getAllByRole("link")).toHaveLength(4);
+    expect(screen.getByRole("link", { name: /Catalogue/ }).getAttribute("href")).toBe("/operator/catalog");
     expect(screen.getByRole("link", { name: /Orders/ }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("aria-current")).toBeNull();
   });

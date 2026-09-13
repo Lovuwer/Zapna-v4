@@ -157,12 +157,12 @@ async function createConfirmedProfile(app: ReturnType<typeof buildApp>, operator
     headerRowNumber: 1,
     headers: HEADERS,
     rows: [["SAMPLE", "8901234567890", "Sample Drink 750ml", "50", "40", "8", "Sample"]],
+    sourceProductIdentity: "ITEMCODE",
   } });
   assert.equal(proposal.statusCode, 201, proposal.body);
   const profile = await app.inject({ method: "POST", url: `${operator}/mapping-profiles`, payload: {
     proposalId: proposal.json().proposalId,
     humanConfirmed: true,
-    sourceProductIdentity: "ITEMCODE",
     mappings: HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })),
   } });
   assert.equal(profile.statusCode, 201, profile.body);

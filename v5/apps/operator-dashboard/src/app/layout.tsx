@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Providers from "./providers";
 import { OperatorNavigation } from "../components/operator-navigation";
 import "./globals.css";
+import "./catalog-setup.css";
 
 export const metadata: Metadata = {
   title: "Imports | Zapna Operator",
-  description: "Operator import control room"
+  description: "Prepare and publish your supermarket catalog"
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

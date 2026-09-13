@@ -1,0 +1,4 @@
+# Local verification output, never runtime or acceptance authority.
+apps/operator-dashboard/test-results/
+*.log
+*.err

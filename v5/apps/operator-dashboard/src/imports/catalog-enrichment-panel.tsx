@@ -1,8 +1,10 @@
 "use client";
 
 import React from "react";
+import { AnimatedSelect, Disclosure } from "../components/catalog-setup-ui";
 import type {
   CatalogEnrichmentAttentionReview,
+  CatalogEnrichmentProposal,
   CatalogEnrichmentTaxonomyCategory,
   CatalogEnrichmentViewState,
 } from "./catalog-enrichment";
@@ -22,9 +24,6 @@ export function CatalogEnrichmentPanel({
 }>) {
   const proposal = state.proposal;
   const progress = state.progress ?? proposal?.progress;
-  const readyNames = proposal?.names.summary.ready ?? 0;
-  const readyCategories = proposal?.categories.summary.ready ?? 0;
-  const readyFamilies = proposal?.families.summary.confidentFamilies ?? 0;
 
   if (!proposal) {
     const failedProducts = progress?.failedProducts ?? 0;
@@ -77,117 +76,92 @@ export function CatalogEnrichmentPanel({
   );
 
   return <section aria-labelledby="catalog-enrichment-title">
-    <p className="section-label">Customer presentation</p>
-    <h2 id="catalog-enrichment-title">Review names, categories and Product families</h2>
-    <p className="muted-copy">Ready proposals can be accepted together. Uncertain names, categories and Product families stay out of bulk acceptance and remain visible for individual review.</p>
+    <p className="section-label">Catalog review</p>
+    <h2 id="catalog-enrichment-title">Review products</h2>
+    <p className="muted-copy">Ready products can continue together. Products that need attention stay in the exception queue, and invalid source rows remain Excluded.</p>
     {progress ? <p className="muted-copy" aria-live="polite">Catalog preparation complete. Prepared and saved {progress.completedProducts.toLocaleString()} of {progress.totalProducts.toLocaleString()} products{progress.totalBatches > 0 ? ` across ${progress.completedBatches.toLocaleString()} preparation groups` : ""}.</p> : null}
 
-    <div className="workspace-grid">
+    <CatalogReviewSummary proposal={proposal} />
+
+    {proposal.products.readyExamples.length > 0 ? <section className="catalog-ready-examples" aria-labelledby="ready-product-examples-title">
+      <p className="section-label">Representative Ready products</p>
+      <h3 id="ready-product-examples-title">What customers will recognise</h3>
+      <ul>{proposal.products.readyExamples.map((product) => <li key={product.sourceProductIdentity}>
+        <strong>{product.displayName}</strong><span>{product.variantLabel} · {product.familyName}</span><small>Source: {product.sourceName}</small>
+      </li>)}</ul>
+    </section> : null}
+
+    <CatalogAttentionQueue proposal={proposal} busy={Boolean(state.busy)} onReviewAttention={onReviewAttention} />
+
+    {proposal.products.excludedExamples.length > 0 ? <section className="catalog-excluded-examples" aria-labelledby="excluded-product-examples-title">
+      <p className="section-label">Excluded source rows</p>
+      <h3 id="excluded-product-examples-title">Invalid source evidence stays out</h3>
+      <ul>{proposal.products.excludedExamples.map((product) => <li key={`${product.sourceRowNumber}:${product.sourceProductIdentity ?? "missing"}`}>
+        <strong>Row {product.sourceRowNumber}{product.sourceName ? ` · ${product.sourceName}` : ""}</strong><span>{product.issueCodes.join(", ")}</span>
+      </li>)}</ul>
+    </section> : null}
+
+    <div className="action-row catalog-review-primary-action">
+      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || proposal.products.summary.ready === 0} onClick={onAcceptReady}>
+        Continue with {proposal.products.summary.ready.toLocaleString()} Ready product{proposal.products.summary.ready === 1 ? "" : "s"}
+      </button>
+    </div>
+
+    {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
+    {state.accepted ? <p role="status">Accepted {state.accepted.accepted.names} ready names, {state.accepted.accepted.categories} ready category decisions, and {state.accepted.accepted.families} confident Product families. {state.accepted.attention.names + state.accepted.attention.categories + state.accepted.attention.families} exceptions remain for review.</p> : null}
+
+    <Disclosure title="Inspect prepared examples and evidence">
+      <CatalogDecisionBreakdown proposal={proposal} />
+      <CatalogInspectionEvidence proposal={proposal} verifiedReuseMembers={verifiedReuseMembers} />
+    </Disclosure>
+
+    <div className="action-row catalog-review-secondary-action">
+      <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
+    </div>
+  </section>;
+}
+
+function CatalogReviewSummary({ proposal }: { proposal: CatalogEnrichmentProposal }) {
+  return <div className="workspace-grid catalog-review-summary catalog-outcome-summary" aria-label="Catalog product outcomes">
+    <div data-outcome="ready"><p className="section-label">Ready</p><p><strong>{proposal.products.summary.ready.toLocaleString()}</strong> product{proposal.products.summary.ready === 1 ? "" : "s"}</p><small>Safe to continue with the reviewed customer presentation.</small></div>
+    <div data-outcome="attention"><p className="section-label">Needs attention</p><p><strong>{proposal.products.summary.attention.toLocaleString()}</strong> product{proposal.products.summary.attention === 1 ? "" : "s"}</p><small>Resolve only these exceptions; Ready products stay preserved.</small></div>
+    <div data-outcome="excluded"><p className="section-label">Excluded</p><p><strong>{proposal.products.summary.excluded.toLocaleString()}</strong> row{proposal.products.summary.excluded === 1 ? "" : "s"}</p><small>Invalid source evidence remains hidden from customers.</small></div>
+  </div>;
+}
+
+function CatalogDecisionBreakdown({ proposal }: { proposal: CatalogEnrichmentProposal }) {
+  return <>
+    <div className="workspace-grid catalog-review-summary" aria-label="Catalog decision breakdown">
       <div><p className="section-label">Names</p><p><strong>{proposal.names.summary.ready}</strong> ready · <strong>{proposal.names.summary.attention}</strong> attention</p></div>
       <div><p className="section-label">Categories</p><p><strong>{proposal.categories.summary.ready}</strong> ready · <strong>{proposal.categories.summary.attention}</strong> attention</p></div>
     </div>
-
-    <div className="workspace-grid" aria-label="Product family summary">
+    <div className="workspace-grid catalog-review-summary" aria-label="Product family summary">
       <div><p><strong>{proposal.families.summary.sourceSkus}</strong> Source SKUs</p></div>
       <div><p><strong>{proposal.families.summary.proposedProducts}</strong> proposed Products</p></div>
       <div><p><strong>{proposal.families.summary.additionalVariants}</strong> additional Variant{proposal.families.summary.additionalVariants === 1 ? "" : "s"}</p></div>
       <div><p><strong>{proposal.families.summary.confidentFamilies}</strong> confident famil{proposal.families.summary.confidentFamilies === 1 ? "y" : "ies"}</p></div>
       <div><p><strong>{proposal.families.summary.attentionFamilies}</strong> famil{proposal.families.summary.attentionFamilies === 1 ? "y" : "ies"} needing attention</p></div>
     </div>
+  </>;
+}
 
-    {verifiedReuseMembers.length > 0 ? <div>
-      <p className="section-label">Known GTIN reuse</p>
-      <p className="muted-copy">These source products are already tied to a confirmed Verified catalog Product. Their exact GTIN evidence remains visible in the preceding source-product review.</p>
-      <ul>{verifiedReuseMembers.map(({ familyName, member }) => <li key={`${familyName}:${member.sourceProductIdentity}`}>
-        <strong>{member.sourceName}</strong> · {member.variantLabel} · Confirmed Verified catalog Product
-      </li>)}</ul>
-    </div> : null}
-
-    {proposal.references.examples.length > 0 ? <div>
-      <p className="section-label">Matching Open Food Facts evidence</p>
-      <p className="muted-copy"><strong>{proposal.references.summary.matching}</strong> matching external reference{proposal.references.summary.matching === 1 ? "" : "s"}. These candidates support presentation review but do not become canonical authority.</p>
-      <ul>{proposal.references.examples.map((reference) => {
-        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity]
-          .filter((value): value is string => Boolean(value))
-          .join(" · ");
-        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}>
-          <strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · {candidate}</> : null}{reference.reason ? <>. {reference.reason}</> : null}
-        </li>;
-      })}</ul>
-    </div> : null}
-
-    {proposal.references.conflicts.length > 0 ? <div>
-      <p className="section-label">Open Food Facts conflicts</p>
-      <p className="muted-copy">These external candidates conflicted with trusted store or Verified Zapna evidence, so Zapna kept the trusted evidence instead of applying them automatically.</p>
-      <ul>{proposal.references.conflicts.map((reference) => {
-        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity]
-          .filter((value): value is string => Boolean(value))
-          .join(" · ");
-        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}>
-          <strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · OFF candidate: {candidate}</> : null}. {reference.reason ?? "The OFF candidate needs review before it can be reused."}
-        </li>;
-      })}</ul>
-    </div> : null}
-
-    {proposal.families.examples.length > 0 ? <div className="table-wrap">
-      <table>
-        <caption>Representative proposed Product families</caption>
-        <thead><tr><th scope="col">Product</th><th scope="col">Variants</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.families.examples.map((family) => <tr key={family.familyRef}>
-          <td>{family.displayName}</td>
-          <td>{family.members.map((member) => member.variantLabel).join(" · ")}</td>
-          <td>{family.status === "ready" ? "Ready" : "Attention"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div> : null}
-
-    {proposal.names.examples.length > 0 ? <div className="table-wrap">
-      <table>
-        <caption>Representative before and after customer names</caption>
-        <thead><tr><th scope="col">Source name</th><th scope="col">Customer name</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.names.examples.map((item) => <tr key={item.sourceProductIdentity}>
-          <td>{item.sourceName}</td><td>{item.displayName}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div> : null}
-
-    {proposal.categories.sourceCategoryMappings.length > 0 ? <div className="table-wrap">
-      <table>
-        <caption>Source category mappings</caption>
-        <thead><tr><th scope="col">Source category</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.categories.sourceCategoryMappings.map((item) => <tr key={item.sourceCategory}>
-          <td>{item.sourceCategory}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div> : null}
-
-    {proposal.categories.individualMappings.length > 0 ? <div className="table-wrap">
-      <table>
-        <caption>Products without a usable source category</caption>
-        <thead><tr><th scope="col">Source name</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead>
-        <tbody>{proposal.categories.individualMappings.map((item) => <tr key={item.sourceProductIdentity}>
-          <td>{item.sourceName}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div> : null}
-
+function CatalogAttentionQueue({
+  proposal,
+  busy,
+  onReviewAttention,
+}: {
+  proposal: CatalogEnrichmentProposal;
+  busy: boolean;
+  onReviewAttention(review: CatalogEnrichmentAttentionReview): void;
+}) {
+  return <div className="catalog-attention-queue" aria-label="Catalog exceptions">
     {proposal.names.attention.length > 0 ? <div>
       <p className="section-label">Name exceptions</p>
       <ul>{proposal.names.attention.map((item) => <li key={item.sourceProductIdentity}>
         <strong>{item.sourceName}</strong> → {item.displayName}: {item.reason ?? "Needs review."}
         <div className="action-row">
-          <button
-            type="button"
-            disabled={state.busy || !item.canAcceptProposal}
-            aria-label={`Use proposed name for ${item.sourceName}`}
-            onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "accept_proposal" })}
-          >Use proposed name</button>
-          <button
-            type="button"
-            disabled={state.busy}
-            aria-label={`Keep source name for ${item.sourceName}`}
-            onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "keep_source" })}
-          >Keep source name</button>
+          <button type="button" disabled={busy || !item.canAcceptProposal} aria-label={`Use proposed name for ${item.sourceName}`} onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "accept_proposal" })}>Use proposed name</button>
+          <button type="button" disabled={busy} aria-label={`Keep source name for ${item.sourceName}`} onClick={() => onReviewAttention({ kind: "name", sourceProductIdentity: item.sourceProductIdentity, decision: "keep_source" })}>Keep source name</button>
         </div>
       </li>)}</ul>
     </div> : null}
@@ -199,16 +173,11 @@ export function CatalogEnrichmentPanel({
         const label = "sourceCategory" in item ? item.sourceCategory : item.sourceName;
         return <li key={key}>
           <strong>{label}</strong>: {item.reason ?? "Needs review."}
-          <CategoryReviewControl
-            disabled={Boolean(state.busy)}
-            label={label}
-            taxonomy={proposal.taxonomy}
-            onApply={(categoryId) => onReviewAttention(
-              "sourceCategory" in item
-                ? { kind: "source_category", sourceCategory: item.sourceCategory, categoryId }
-                : { kind: "category", sourceProductIdentity: item.sourceProductIdentity, categoryId },
-            )}
-          />
+          <CategoryReviewControl disabled={busy} label={label} taxonomy={proposal.taxonomy} onApply={(categoryId) => onReviewAttention(
+            "sourceCategory" in item
+              ? { kind: "source_category", sourceCategory: item.sourceCategory, categoryId }
+              : { kind: "category", sourceProductIdentity: item.sourceProductIdentity, categoryId },
+          )} />
         </li>;
       })}</ul>
     </div> : null}
@@ -219,45 +188,57 @@ export function CatalogEnrichmentPanel({
         <strong>{family.displayName}</strong>: {family.members.map((member) => member.variantLabel).join(" · ")}. {family.reason ?? "Needs review."}
         {family.members.length > 1 ? <ul>{family.members.map((member) => <li key={member.sourceProductIdentity}>
           <span>{member.sourceName}</span>
-          {member.canSeparate ? <button
-            type="button"
-            disabled={state.busy}
-            aria-label={`Keep ${member.sourceName} separate from ${family.displayName}`}
-            onClick={() => onReviewAttention({
-              kind: "family_member",
-              familyRef: family.familyRef,
-              sourceProductIdentity: member.sourceProductIdentity,
-              decision: "keep_separate",
-            })}
-          >Keep this SKU separate</button> : <span>Confirmed canonical family member</span>}
+          {member.canSeparate ? <button type="button" disabled={busy} aria-label={`Keep ${member.sourceName} separate from ${family.displayName}`} onClick={() => onReviewAttention({ kind: "family_member", familyRef: family.familyRef, sourceProductIdentity: member.sourceProductIdentity, decision: "keep_separate" })}>Keep this SKU separate</button> : <span>Confirmed canonical family member</span>}
         </li>)}</ul> : null}
         <div className="action-row">
-          <button
-            type="button"
-            disabled={state.busy || !family.canAcceptProposal}
-            aria-label={`Use proposed grouping for ${family.displayName}`}
-            onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "accept_proposal" })}
-          >Use proposed grouping</button>
-          <button
-            type="button"
-            disabled={state.busy}
-            aria-label={`Keep ${family.displayName} separate`}
-            onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "keep_separate" })}
-          >Keep separate</button>
+          <button type="button" disabled={busy || !family.canAcceptProposal} aria-label={`Use proposed grouping for ${family.displayName}`} onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "accept_proposal" })}>Use proposed grouping</button>
+          <button type="button" disabled={busy} aria-label={`Keep ${family.displayName} separate`} onClick={() => onReviewAttention({ kind: "family", familyRef: family.familyRef, decision: "keep_separate" })}>Keep separate</button>
         </div>
       </li>)}</ul>
     </div> : null}
+  </div>;
+}
 
-    {state.problem ? <p className="error-note" role="alert">{state.problem.title}</p> : null}
-    {state.accepted ? <p role="status">Accepted {state.accepted.accepted.names} ready names, {state.accepted.accepted.categories} ready category decisions, and {state.accepted.accepted.families} confident Product families. {state.accepted.attention.names + state.accepted.attention.categories + state.accepted.attention.families} exceptions remain for review.</p> : null}
+function CatalogInspectionEvidence({
+  proposal,
+  verifiedReuseMembers,
+}: {
+  proposal: CatalogEnrichmentProposal;
+  verifiedReuseMembers: readonly { familyName: string; member: CatalogEnrichmentProposal["families"]["examples"][number]["members"][number] }[];
+}) {
+  return <>
+    {verifiedReuseMembers.length > 0 ? <div>
+      <p className="section-label">Known GTIN reuse</p>
+      <p className="muted-copy">These source products are already tied to a confirmed Verified catalog Product. Their exact GTIN evidence remains visible in the preceding source-product review.</p>
+      <ul>{verifiedReuseMembers.map(({ familyName, member }) => <li key={`${familyName}:${member.sourceProductIdentity}`}><strong>{member.sourceName}</strong> · {member.variantLabel} · Confirmed Verified catalog Product</li>)}</ul>
+    </div> : null}
 
-    <div className="action-row">
-      <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
-      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || (readyNames === 0 && readyCategories === 0 && readyFamilies === 0)} onClick={onAcceptReady}>
-        Accept {readyNames} ready names, {readyCategories} ready category decisions, and {readyFamilies} confident families
-      </button>
-    </div>
-  </section>;
+    {proposal.references.examples.length > 0 ? <div>
+      <p className="section-label">Matching Open Food Facts evidence</p>
+      <p className="muted-copy"><strong>{proposal.references.summary.matching}</strong> matching external reference{proposal.references.summary.matching === 1 ? "" : "s"}. These candidates support presentation review but do not become canonical authority.</p>
+      <ul>{proposal.references.examples.map((reference) => {
+        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity].filter((value): value is string => Boolean(value)).join(" · ");
+        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}><strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · {candidate}</> : null}{reference.reason ? <>. {reference.reason}</> : null}</li>;
+      })}</ul>
+    </div> : null}
+
+    {proposal.references.conflicts.length > 0 ? <div>
+      <p className="section-label">Open Food Facts conflicts</p>
+      <p className="muted-copy">These external candidates conflicted with trusted store or Verified Zapna evidence, so Zapna kept the trusted evidence instead of applying them automatically.</p>
+      <ul>{proposal.references.conflicts.map((reference) => {
+        const candidate = [reference.metadata.brand, reference.metadata.name, reference.metadata.quantity].filter((value): value is string => Boolean(value)).join(" · ");
+        return <li key={`${reference.sourceProductIdentity}:${reference.gtin}`}><strong>{reference.sourceProductIdentity}</strong> · GTIN {reference.gtin}{candidate ? <> · OFF candidate: {candidate}</> : null}. {reference.reason ?? "The OFF candidate needs review before it can be reused."}</li>;
+      })}</ul>
+    </div> : null}
+
+    {proposal.families.examples.length > 0 ? <div className="table-wrap"><table><caption>Representative proposed Product families</caption><thead><tr><th scope="col">Product</th><th scope="col">Variants</th><th scope="col">Review</th></tr></thead><tbody>{proposal.families.examples.map((family) => <tr key={family.familyRef}><td>{family.displayName}</td><td>{family.members.map((member) => member.variantLabel).join(" · ")}</td><td>{family.status === "ready" ? "Ready" : "Attention"}</td></tr>)}</tbody></table></div> : null}
+
+    {proposal.names.examples.length > 0 ? <div className="table-wrap"><table><caption>Representative before and after customer names</caption><thead><tr><th scope="col">Source name</th><th scope="col">Customer name</th><th scope="col">Review</th></tr></thead><tbody>{proposal.names.examples.map((item) => <tr key={item.sourceProductIdentity}><td>{item.sourceName}</td><td>{item.displayName}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td></tr>)}</tbody></table></div> : null}
+
+    {proposal.categories.sourceCategoryMappings.length > 0 ? <div className="table-wrap"><table><caption>Source category mappings</caption><thead><tr><th scope="col">Source category</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead><tbody>{proposal.categories.sourceCategoryMappings.slice(0, 5).map((item) => <tr key={item.sourceCategory}><td>{item.sourceCategory}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td></tr>)}</tbody></table>{proposal.categories.sourceCategoryMappings.length > 5 ? <p>Showing 5 of {proposal.categories.sourceCategoryMappings.length.toLocaleString()} source category matches. All matches are included in the review; exceptions remain above.</p> : null}</div> : null}
+
+    {proposal.categories.individualMappings.length > 0 ? <div className="table-wrap"><table><caption>Products without a usable source category</caption><thead><tr><th scope="col">Source name</th><th scope="col">Zapna category</th><th scope="col">Review</th></tr></thead><tbody>{proposal.categories.individualMappings.slice(0, 5).map((item) => <tr key={item.sourceProductIdentity}><td>{item.sourceName}</td><td>{item.categoryId ?? "Uncategorized"}</td><td>{item.status === "ready" ? "Ready" : "Attention"}</td></tr>)}</tbody></table>{proposal.categories.individualMappings.length > 5 ? <p>Showing 5 of {proposal.categories.individualMappings.length.toLocaleString()} product category matches. All matches are included in the review; exceptions remain above.</p> : null}</div> : null}
+  </>;
 }
 
 function CategoryReviewControl({
@@ -274,15 +255,13 @@ function CategoryReviewControl({
   const [categoryId, setCategoryId] = React.useState("");
 
   return <div className="action-row">
-    <select
-      aria-label={`Category for ${label}`}
+    <AnimatedSelect
+      ariaLabel={`Category for ${label}`}
       disabled={disabled}
       value={categoryId}
-      onChange={(event) => setCategoryId(event.currentTarget.value)}
-    >
-      <option value="">Choose Zapna category</option>
-      {taxonomy.map((category) => <option key={category.categoryId} value={category.categoryId}>{category.displayName}</option>)}
-    </select>
+      onValueChange={setCategoryId}
+      options={[{ value: "", label: "Choose Zapna category" }, ...taxonomy.map((category) => ({ value: category.categoryId, label: category.displayName }))]}
+    />
     <button
       type="button"
       disabled={disabled || categoryId === ""}

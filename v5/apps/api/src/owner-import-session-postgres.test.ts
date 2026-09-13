@@ -49,6 +49,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-1", "Cola 750ml", "42", "14", "promo"]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(proposal.statusCode, 201, proposal.body);
@@ -114,6 +115,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: [...HEADERS, "BRAND"],
         rows: [["SKU-1", "Cola 750ml", "43", "12", "changed note", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(recurring.statusCode, 200, recurring.body);
@@ -131,6 +133,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: ["ALTID", "ALTNAME"],
         rows: [["ALT-1", "Alternate product"]],
+        sourceProductIdentity: "ALTID",
       };
       const [left, right] = await Promise.all([
         concurrentMappingA.inject({ method: "POST", url: `${operator}/mapping-profile-proposals`, payload: concurrentPayload }),
@@ -153,6 +156,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: ["ALTID", "ALTNAME", "ALTVALUE"],
         rows: [["ALT-2", "Alternate product", "55"]],
+        sourceProductIdentity: "ALTID",
       },
     });
     assert.equal(conflictingConfirmationProposal.statusCode, 201, conflictingConfirmationProposal.body);
@@ -183,7 +187,6 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
       const baseConfirmation = {
         proposalId: conflictingConfirmationProposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ALTID",
       };
       const [left, right] = await Promise.all([
         conflictingConfirmationA.inject({
@@ -279,6 +282,7 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-A1", "ATTENTION Cola 750ml", "44", "8", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(attentionMapping.statusCode, 200, attentionMapping.body);
@@ -402,6 +406,68 @@ test("owner import setup survives API recreation, remains scoped, and reuses a m
       payload: { mappingProfileId, parseRunId: "parse-recurring", parseRunVersion: 2, enrichmentReviewId },
     });
     assert.equal(preview.statusCode, 200, preview.body);
+    const importId = preview.json().importId as string;
+    assert.match(importId, /^[0-9a-f]{64}$/i);
+
+    const publication = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/catalog-publications`,
+      payload: {
+        mappingProfileId,
+        parseRunId: "parse-recurring",
+        parseRunVersion: 2,
+        enrichmentReviewId,
+        previewToken: preview.json().previewToken,
+      },
+    });
+    assert.equal(publication.statusCode, 201, publication.body);
+
+    const publishedState = createPostgresCatalogState(TEST_DATABASE_URL);
+    const publishedScope = await publishedState.readScope(scope.storeId, scope.outletId);
+    assert.ok(publishedScope);
+    const imageProduct = publishedScope.products.find((product) =>
+      product.images.length === 0 && product.variants.some((variant) => variant.source));
+    assert.ok(imageProduct, "published catalog must include a store listing eligible for operator imagery");
+    const imageListing = imageProduct.variants.find((variant) => variant.source);
+    assert.ok(imageListing?.source);
+    await publishedState.close();
+
+    const operatorPhoto = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const stagedImage = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/product-image-proposals`,
+      payload: {
+        productId: imageProduct.id,
+        listingId: imageListing.id,
+        originalFilename: "catalog-owner-photo.jpg",
+        contentType: "image/jpeg",
+        imageBase64: operatorPhoto.toString("base64"),
+      },
+    });
+    assert.equal(stagedImage.statusCode, 201, stagedImage.body);
+
+    const acceptedImage = await thirdApp.inject({
+      method: "POST",
+      url: `${operator}/product-image-proposals/${stagedImage.json().proposalId}/accept`,
+      payload: { acceptProcessedImage: true },
+    });
+    assert.equal(acceptedImage.statusCode, 200, acceptedImage.body);
+
+    const imageState = createPostgresCatalogState(TEST_DATABASE_URL);
+    const imageMutatedScope = await imageState.readScope(scope.storeId, scope.outletId);
+    assert.ok(imageMutatedScope?.publicationKey.startsWith("operator-image:"));
+    assert.equal(await imageState.readLatestAppliedCatalogImportId(scope.storeId, scope.outletId), importId);
+    await imageState.close();
+
+    await thirdApp.close();
+    thirdApp = buildTestApp(backend);
+    const resumedAfterImageAcceptance = await thirdApp.inject({
+      method: "GET",
+      url: `${operator}/owner-import-session?parseRunId=parse-recurring&parseRunVersion=2`,
+    });
+    assert.equal(resumedAfterImageAcceptance.statusCode, 200, resumedAfterImageAcceptance.body);
+    assert.equal(resumedAfterImageAcceptance.json().currentPublication.importId, importId);
+    assert.match(resumedAfterImageAcceptance.json().currentPublication.importId, /^[0-9a-f]{64}$/i);
   } finally {
     globalThis.fetch = originalFetch;
     provider.restoreEnvironment();
@@ -441,6 +507,7 @@ test("an older enrichment acceptance cannot regain durable authority after a con
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -590,6 +657,7 @@ test("publication cannot commit an accepted revision after attention review adva
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -744,6 +812,7 @@ test("legacy revision-zero enrichment reviews resume as stale instead of strandi
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [["SKU-P1", "Cola 750ml", "42", "14", ""]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -865,6 +934,7 @@ test("regression 48 resumes committed enrichment batches after API recreation an
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [rows[0]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -982,6 +1052,7 @@ test("concurrent API processes share one durable enrichment wave through the Pos
         headerRowNumber: 1,
         headers: HEADERS,
         rows: [rows[0]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(mappingProposal.statusCode, 201, mappingProposal.body);
@@ -1069,6 +1140,10 @@ function buildTestApp(sourceSkuPreviewBackend: SourceSkuPreviewBackend, catalogS
     authorizeMappingProfile: async () => ({ ok: true }),
     sourceSkuPreviewBackend,
     catalogState,
+    productImageProcessor: async (input) => ({
+      processedBytes: input.original.bytes,
+      processedContentType: input.original.contentType,
+    }),
   });
 }
 
@@ -1076,7 +1151,6 @@ function confirmation(proposalId: string) {
   return {
     proposalId,
     humanConfirmed: true,
-    sourceProductIdentity: "ITEMCODE",
     mappings: HEADERS.map((sourceHeader, index) => ({ sourceHeader, targetField: TARGETS[index] })),
   };
 }

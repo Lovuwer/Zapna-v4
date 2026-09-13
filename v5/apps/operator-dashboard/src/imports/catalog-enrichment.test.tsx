@@ -16,6 +16,16 @@ const proposal: CatalogEnrichmentProposal = {
     { categoryId: "chips-namkeens", displayName: "Chips and Namkeens", parentCategoryId: "snacks-drinks" },
     { categoryId: "sweet-corner", displayName: "Sweet Corner", parentCategoryId: "snacks-drinks" },
   ],
+  products: {
+    summary: { ready: 2, attention: 2, excluded: 1 },
+    readyExamples: [
+      { sourceProductIdentity: "1001", sourceName: "COCACOLA PET 750ML", displayName: "Coca-Cola 750 ml", categoryId: "cold-drinks-juices", familyName: "Coca-Cola Original", variantLabel: "750 ml" },
+      { sourceProductIdentity: "1004", sourceName: "MYSORE PAK 200GM", displayName: "Mysore Pak 200 gm", categoryId: "sweet-corner", familyName: "Mysore Pak", variantLabel: "200 gm" },
+    ],
+    excludedExamples: [
+      { sourceRowNumber: 8, sourceProductIdentity: null, sourceName: "BROKEN ROW", issueCodes: ["catalog_import.missing_required_field"] },
+    ],
+  },
   names: {
     summary: { ready: 2, attention: 1 },
     examples: [
@@ -82,7 +92,19 @@ const proposal: CatalogEnrichmentProposal = {
   },
 };
 
+function openPreparedEvidence() {
+  fireEvent.click(screen.getByRole("button", { name: /inspect prepared examples and evidence/i }));
+}
+
 describe("catalog enrichment review", () => {
+  it("keeps safe category review representative rather than rendering the complete supermarket", () => {
+    const manyCategories = Array.from({ length: 200 }, (_, index) => ({ sourceProductIdentity: `safe-${index}`, sourceName: `Safe product ${index}`, categoryId: "sweet-corner", confidence: 0.99, status: "ready" as const }));
+    render(<CatalogEnrichmentPanel enabled state={{ proposal: { ...proposal, categories: { ...proposal.categories, individualMappings: manyCategories } } }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
+    openPreparedEvidence();
+    expect(screen.getByText("Safe product 0")).toBeTruthy();
+    expect(screen.queryByText("Safe product 199")).toBeNull();
+    expect(screen.getByText(/showing 5 of 200 product category matches/i)).toBeTruthy();
+  });
   it("shows durable product preparation progress and retries failed work", () => {
     const onReview = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel
@@ -167,20 +189,26 @@ describe("catalog enrichment review", () => {
     expect(onReview).not.toHaveBeenCalled();
   });
 
-  it("shows before/after examples, ready and attention counts, and bulk acceptance", () => {
+  it("shows product outcomes before decision details and continues only the Ready subset", () => {
     const onAcceptReady = vi.fn();
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
 
-    expect(screen.getByRole("heading", { name: /review names, categories and product families/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /review products/i })).toBeTruthy();
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent("2 products");
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent("Needs attention");
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent("Excluded");
+    expect(screen.getByText("What customers will recognise")).toBeTruthy();
+    expect(screen.getByText(/row 8 · broken row/i)).toBeTruthy();
+    openPreparedEvidence();
     expect(screen.getByText("COCACOLA PET 750ML")).toBeTruthy();
-    expect(screen.getByText("Coca-Cola 750 ml")).toBeTruthy();
+    expect(screen.getAllByText("Coca-Cola 750 ml").length).toBeGreaterThan(0);
     expect(container.textContent).toContain("2 ready");
     expect(container.textContent).toContain("1 attention");
     expect(screen.getByText("COOLDRINK")).toBeTruthy();
     expect(screen.getByText("cold-drinks-juices")).toBeTruthy();
     expect(screen.getByText("Uncategorized")).toBeTruthy();
     expect(screen.getByText(/adds or changes source meaning/i)).toBeTruthy();
-    expect(screen.getByText(/uncertain names, categories and product families stay out of bulk acceptance/i)).toBeTruthy();
+    expect(screen.getByText(/products that need attention stay in the exception queue/i)).toBeTruthy();
     expect(container.textContent).toContain("4 Source SKUs");
     expect(container.textContent).toContain("3 proposed Products");
     expect(container.textContent).toContain("1 additional Variant");
@@ -189,8 +217,23 @@ describe("catalog enrichment review", () => {
     expect(screen.getByText("Coca-Cola Original")).toBeTruthy();
     expect(screen.getByText(/250 ml · 750 ml/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /accept 2 ready names/i }));
+    fireEvent.click(screen.getByRole("button", { name: /continue with 2 ready products/i }));
     expect(onAcceptReady).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts product outcomes and genuine exceptions before the Ready continuation and secondary evidence", () => {
+    render(<CatalogEnrichmentPanel enabled state={{ proposal }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
+
+    const outcome = screen.getByLabelText("Catalog product outcomes");
+    const accept = screen.getByRole("button", { name: /continue with 2 ready products/i });
+    const nameExceptions = screen.getByText("Name exceptions");
+    const inspect = screen.getByRole("button", { name: /inspect prepared examples and evidence/i });
+
+    expect(inspect).toHaveAttribute("aria-expanded", "false");
+    expect(outcome.compareDocumentPosition(nameExceptions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(nameExceptions.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(accept.compareDocumentPosition(inspect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/source: cocacola pet 750ml/i)).toBeTruthy();
   });
 
   it("surfaces conflicting Open Food Facts evidence instead of silently applying it", () => {
@@ -225,6 +268,7 @@ describe("catalog enrichment review", () => {
       />,
     );
 
+    openPreparedEvidence();
     expect(screen.getByText(/open food facts conflicts/i)).toBeTruthy();
     expect(screen.getByText(/1002/)).toBeTruthy();
     expect(screen.getByText(/nutella/i)).toBeTruthy();
@@ -262,6 +306,7 @@ describe("catalog enrichment review", () => {
       />,
     );
 
+    openPreparedEvidence();
     expect(screen.getByText(/matching open food facts evidence/i)).toBeTruthy();
     expect(container.textContent).toContain("1 matching external reference");
     expect(screen.getByText(/1001/)).toBeTruthy();
@@ -285,6 +330,7 @@ describe("catalog enrichment review", () => {
 
     const { container } = render(<CatalogEnrichmentPanel enabled state={{ proposal: proposalWithVerifiedReuse }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={() => {}} />);
 
+    openPreparedEvidence();
     expect(screen.getByText(/known gtin reuse/i)).toBeTruthy();
     expect(container.textContent).toContain("COCACOLA PET 750ML");
     expect(container.textContent).toContain("Confirmed Verified catalog Product");
@@ -316,7 +362,7 @@ describe("catalog enrichment review", () => {
     });
   });
 
-  it("keeps ordinary name acceptance available even when every category needs attention", () => {
+  it("does not call a product Ready when its category still needs attention", () => {
     const onAcceptReady = vi.fn();
     const namesReadyCategoriesUncertain: CatalogEnrichmentProposal = {
       ...proposal,
@@ -328,13 +374,18 @@ describe("catalog enrichment review", () => {
         ],
         individualMappings: [],
       },
+      products: {
+        ...proposal.products,
+        summary: { ready: 0, attention: 4, excluded: proposal.products.summary.excluded },
+        readyExamples: [],
+      },
     };
     render(<CatalogEnrichmentPanel enabled state={{ proposal: namesReadyCategoriesUncertain }} onReview={() => {}} onAcceptReady={onAcceptReady} onReviewAttention={() => {}} />);
 
-    const accept = screen.getByRole("button", { name: /accept 2 ready names/i });
-    expect(accept).toBeEnabled();
+    const accept = screen.getByRole("button", { name: /continue with 0 ready products/i });
+    expect(accept).toBeDisabled();
     fireEvent.click(accept);
-    expect(onAcceptReady).toHaveBeenCalledTimes(1);
+    expect(onAcceptReady).not.toHaveBeenCalled();
   });
 
   it("explains that commerce truth is excluded before review", () => {
@@ -369,9 +420,9 @@ describe("catalog enrichment review", () => {
       decision: "keep_source",
     });
 
-    fireEvent.change(screen.getByRole("combobox", { name: /category for local mix/i }), {
-      target: { value: "chips-namkeens" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /category for local mix/i }));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Chips and Namkeens" }));
+    fireEvent.click(screen.getByRole("option", { name: "Chips and Namkeens" }));
     fireEvent.click(screen.getByRole("button", { name: /apply category for local mix/i }));
     expect(onReviewAttention).toHaveBeenCalledWith({
       kind: "source_category",
@@ -407,9 +458,9 @@ describe("catalog enrichment review", () => {
     };
     render(<CatalogEnrichmentPanel enabled state={{ proposal: individualAttention }} onReview={() => {}} onAcceptReady={() => {}} onReviewAttention={onReviewAttention} />);
 
-    fireEvent.change(screen.getByRole("combobox", { name: /category for mystery snack 100gm/i }), {
-      target: { value: "chips-namkeens" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /category for mystery snack 100gm/i }));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Chips and Namkeens" }));
+    fireEvent.click(screen.getByRole("option", { name: "Chips and Namkeens" }));
     fireEvent.click(screen.getByRole("button", { name: /apply category for mystery snack 100gm/i }));
     expect(onReviewAttention).toHaveBeenCalledWith({
       kind: "category",

@@ -109,6 +109,7 @@ test("golden 40: sanitized real pilot export completes the first import into nat
         headerRowNumber: 1,
         headers: pilotHeaders,
         rows: pilotRows.slice(0, 5),
+        sourceProductIdentity: "Item Code",
       },
     });
     assert.equal(proposal.statusCode, 201, proposal.body);
@@ -124,7 +125,6 @@ test("golden 40: sanitized real pilot export completes the first import into nat
       payload: {
         proposalId: proposal.json().proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "Item Code",
         mappings: [
           { sourceHeader: "Slno", targetField: null },
           { sourceHeader: "Item Code", targetField: "item_code" },
@@ -1646,6 +1646,7 @@ test("golden 30 material mapped-column drift requires a fresh deterministic Gemi
         headerRowNumber: 1,
         headers: driftedHeaders,
         rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "40.00", "8", "Coca-Cola"]],
+        sourceProductIdentity: "ITEMCODE",
       },
     });
     assert.equal(proposal.statusCode, 201, proposal.body);
@@ -1660,7 +1661,6 @@ test("golden 30 material mapped-column drift requires a fresh deterministic Gemi
       payload: {
         proposalId: proposal.json().proposalId,
         humanConfirmed: false,
-        sourceProductIdentity: "ITEMCODE",
         mappings: driftedHeaders.map((sourceHeader) => ({
           sourceHeader,
           targetField: sourceHeader === "ONHAND"
@@ -1678,7 +1678,6 @@ test("golden 30 material mapped-column drift requires a fresh deterministic Gemi
       payload: {
         proposalId: proposal.json().proposalId,
         humanConfirmed: true,
-        sourceProductIdentity: "ITEMCODE",
         mappings: driftedHeaders.map((sourceHeader) => ({
           sourceHeader,
           targetField: sourceHeader === "ONHAND"
@@ -2708,6 +2707,7 @@ async function createConfirmedProfile(
       headerRowNumber: 1,
       headers: HEADERS,
       rows: [["100482", "8901234567890", "Coca-Cola 750ml", "45.00", "42.00", "17"]],
+      sourceProductIdentity: "ITEMCODE",
     },
   });
   assert.equal(proposalResponse.statusCode, 201);
@@ -2718,7 +2718,6 @@ async function createConfirmedProfile(
     payload: {
       proposalId: proposalResponse.json().proposalId,
       humanConfirmed: true,
-      sourceProductIdentity: "ITEMCODE",
       mappings: HEADERS.map((sourceHeader, index) => ({
         sourceHeader,
         targetField: TARGETS[index],

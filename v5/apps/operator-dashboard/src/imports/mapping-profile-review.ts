@@ -23,6 +23,7 @@ export type MappingSample = Readonly<{
   headerRowNumber: number;
   headers: readonly string[];
   rows: readonly (readonly string[])[];
+  sourceProductIdentity: string;
 }>;
 
 export type MappingReviewRow = Readonly<{
@@ -41,6 +42,7 @@ export type MappingProfileProposal = Readonly<{
   proposalId: string;
   mappingRows: readonly MappingReviewRow[];
   sourceProductIdentity: Readonly<{
+    sourceHeader: string;
     recommendedSourceHeader: string | null;
     recommendation: string;
     explanation: string;
@@ -90,14 +92,23 @@ export type MappingProfileProposalOutcome =
 export type OwnerImportSessionState = Readonly<{
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft: MappingSample | null;
   mappingProposal: MappingProfileProposal | null;
   mappingProfile: HumanConfirmedMappingProfile | null;
   enrichmentProposal: CatalogEnrichmentProposal | null;
   enrichmentReview: CatalogEnrichmentAcceptance | null;
   enrichmentProgress: CatalogEnrichmentProgress | null;
+  currentPublication: Readonly<{ importId: string }> | null;
 }>;
 
 export type MappingProfileReviewPort = Readonly<{
+  saveDraft(input: Readonly<{
+    scope: Readonly<{ storeId: string; outletId: string }>;
+    sample: MappingSample;
+    parseRunId: string;
+    parseRunVersion: number;
+    signal?: AbortSignal;
+  }>): Promise<MappingProfileReviewResult<MappingSample>>;
   propose(input: Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     sample: MappingSample;
@@ -116,7 +127,6 @@ export type MappingProfileReviewPort = Readonly<{
     scope: Readonly<{ storeId: string; outletId: string }>;
     proposalId: string;
     humanConfirmed: boolean;
-    sourceProductIdentity: string;
     mappings: readonly MappingDecision[];
     signal?: AbortSignal;
   }>): Promise<MappingProfileReviewResult<HumanConfirmedMappingProfile>>;

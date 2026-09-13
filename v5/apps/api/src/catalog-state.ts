@@ -279,6 +279,7 @@ export type CatalogOwnerImportSessionRecord = Readonly<{
   outletId: string;
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft: unknown | null;
   mappingProposalId: string | null;
   mappingProfileId: string | null;
   enrichmentProposalId: string | null;
@@ -290,6 +291,7 @@ export type CatalogOwnerImportSessionPatch = Readonly<{
   outletId: string;
   parseRunId: string;
   parseRunVersion: number;
+  mappingDraft?: unknown | null;
   mappingProposalId?: string | null;
   mappingProfileId?: string | null;
   enrichmentProposalId?: string | null;
@@ -324,6 +326,7 @@ export class CatalogEnrichmentReviewChangedError extends Error {
 
 export type CatalogState = Readonly<{
   readScope(storeId: string, outletId: string): Promise<CatalogScopeRecord | null>;
+  readLatestAppliedCatalogImportId(storeId: string, outletId: string): Promise<string | null>;
   readProduct(storeId: string, outletId: string, productId: string): Promise<CatalogProductLookupResult>;
   readMappingProposal(proposalId: string): Promise<CatalogMappingProposalRecord | null>;
   readMappingProposalByParseCoordinates(storeId: string, outletId: string, parseRunId: string, parseRunVersion: number): Promise<CatalogMappingProposalRecord | null>;
@@ -595,6 +598,13 @@ export function createCatalogState(): CatalogState {
       const record = scopes.get(scopeKey(storeId, outletId));
       return record ? cloneRecord(record) : null;
     },
+    async readLatestAppliedCatalogImportId(storeId, outletId) {
+      const prefix = scopeKey(storeId, outletId);
+      for (const [key, record] of [...importHistory.entries()].reverse()) {
+        if (key.startsWith(prefix) && record.state === "applied") return record.importId;
+      }
+      return null;
+    },
     async readProduct(storeId, outletId, productId) {
       const record = scopes.get(scopeKey(storeId, outletId));
       if (!record) return { scopeExists: false, product: null };
@@ -670,6 +680,7 @@ export function createCatalogState(): CatalogState {
         outletId: patch.outletId,
         parseRunId: patch.parseRunId,
         parseRunVersion: patch.parseRunVersion,
+        mappingDraft: null,
         mappingProposalId: null,
         mappingProfileId: null,
         enrichmentProposalId: null,
@@ -677,6 +688,7 @@ export function createCatalogState(): CatalogState {
       };
       const next: CatalogOwnerImportSessionRecord = {
         ...current,
+        ...(hasOwn(patch, "mappingDraft") ? { mappingDraft: patch.mappingDraft ?? null } : {}),
         ...(hasOwn(patch, "mappingProposalId") ? { mappingProposalId: patch.mappingProposalId ?? null } : {}),
         ...(hasOwn(patch, "mappingProfileId") ? { mappingProfileId: patch.mappingProfileId ?? null } : {}),
         ...(hasOwn(patch, "enrichmentProposalId") ? { enrichmentProposalId: patch.enrichmentProposalId ?? null } : {}),
@@ -805,6 +817,7 @@ export function createCatalogState(): CatalogState {
         outletId: record.outletId,
         parseRunId: record.parseRunId,
         parseRunVersion: record.parseRunVersion,
+        mappingDraft: null,
         mappingProposalId: null,
         mappingProfileId: null,
         enrichmentProposalId: null,
@@ -919,7 +932,9 @@ export function createCatalogState(): CatalogState {
       const next = nextCanonicalState(storeId, outletId, canonicalDecisions);
       commitCanonicalState(next);
       scopes.set(key, stored);
-      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+      const importHistoryKey = historyKey(storeId, outletId, record.publicationKey);
+      importHistory.delete(importHistoryKey);
+      importHistory.set(importHistoryKey, {
         importId: record.publicationKey,
         before: null,
         after: cloneRecord(stored),
@@ -956,7 +971,9 @@ export function createCatalogState(): CatalogState {
       const stored = cloneRecord(preserveOperatorImages(current, record));
       commitCanonicalState(next);
       scopes.set(key, stored);
-      importHistory.set(historyKey(storeId, outletId, record.publicationKey), {
+      const importHistoryKey = historyKey(storeId, outletId, record.publicationKey);
+      importHistory.delete(importHistoryKey);
+      importHistory.set(importHistoryKey, {
         importId: record.publicationKey,
         before,
         after: cloneRecord(stored),
@@ -1053,6 +1070,7 @@ type OwnerImportSessionRow = Readonly<{
   outlet_id: string;
   parse_run_id: string;
   parse_run_version: number;
+  mapping_draft_json: unknown | null;
   mapping_proposal_id: string | null;
   mapping_profile_id: string | null;
   enrichment_proposal_id: string | null;
@@ -1104,6 +1122,7 @@ function ownerImportSessionFromRow(row: OwnerImportSessionRow): CatalogOwnerImpo
     outletId: row.outlet_id,
     parseRunId: row.parse_run_id,
     parseRunVersion: row.parse_run_version,
+    mappingDraft: row.mapping_draft_json,
     mappingProposalId: row.mapping_proposal_id,
     mappingProfileId: row.mapping_profile_id,
     enrichmentProposalId: row.enrichment_proposal_id,
@@ -1247,6 +1266,7 @@ export function createPostgresCatalogState(
           outlet_id text NOT NULL,
           parse_run_id text NOT NULL,
           parse_run_version integer NOT NULL CHECK (parse_run_version > 0),
+          mapping_draft_json jsonb,
           mapping_proposal_id text,
           mapping_profile_id text,
           enrichment_proposal_id text,
@@ -1254,6 +1274,10 @@ export function createPostgresCatalogState(
           updated_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (store_id, outlet_id, parse_run_id, parse_run_version)
         )
+      `;
+      await tx`
+        ALTER TABLE zapna_v5_owner_import_sessions
+        ADD COLUMN IF NOT EXISTS mapping_draft_json jsonb
       `;
       await tx`
         CREATE TABLE IF NOT EXISTS zapna_v5_enrichment_proposals (
@@ -1493,6 +1517,19 @@ export function createPostgresCatalogState(
       return db.begin("read only isolation level repeatable read", (tx) =>
         readScopeWith(tx, storeId, outletId));
     },
+    async readLatestAppliedCatalogImportId(storeId, outletId) {
+      const db = await ensureSchema();
+      const rows = await db<Readonly<{ import_id: string }>[]>`
+        SELECT import_id
+        FROM zapna_v5_catalog_import_history
+        WHERE store_id = ${storeId}
+          AND outlet_id = ${outletId}
+          AND state = 'applied'
+        ORDER BY created_at DESC, import_id DESC
+        LIMIT 1
+      `;
+      return rows[0]?.import_id ?? null;
+    },
     async readProduct(storeId, outletId, productId) {
       const db = await ensureSchema();
       const rows = await db<ProductLookupRow[]>`
@@ -1685,6 +1722,7 @@ export function createPostgresCatalogState(
         outlet_id: string;
         parse_run_id: string;
         parse_run_version: number;
+        mapping_draft_json: unknown | null;
         mapping_proposal_id: string | null;
         mapping_profile_id: string | null;
         enrichment_proposal_id: string | null;
@@ -1695,6 +1733,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,
@@ -1711,6 +1750,7 @@ export function createPostgresCatalogState(
     },
     async updateOwnerImportSession(patch) {
       const db = await ensureSchema();
+      const mappingDraftProvided = hasOwn(patch, "mappingDraft");
       const mappingProposalProvided = hasOwn(patch, "mappingProposalId");
       const mappingProfileProvided = hasOwn(patch, "mappingProfileId");
       const enrichmentProposalProvided = hasOwn(patch, "enrichmentProposalId");
@@ -1720,6 +1760,7 @@ export function createPostgresCatalogState(
         outlet_id: string;
         parse_run_id: string;
         parse_run_version: number;
+        mapping_draft_json: unknown | null;
         mapping_proposal_id: string | null;
         mapping_profile_id: string | null;
         enrichment_proposal_id: string | null;
@@ -1730,6 +1771,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,
@@ -1739,6 +1781,7 @@ export function createPostgresCatalogState(
           ${patch.outletId},
           ${patch.parseRunId},
           ${patch.parseRunVersion},
+          ${patch.mappingDraft === undefined || patch.mappingDraft === null ? null : db.json(patch.mappingDraft as never)},
           ${patch.mappingProposalId ?? null},
           ${patch.mappingProfileId ?? null},
           ${patch.enrichmentProposalId ?? null},
@@ -1746,6 +1789,10 @@ export function createPostgresCatalogState(
         )
         ON CONFLICT (store_id, outlet_id, parse_run_id, parse_run_version)
         DO UPDATE SET
+          mapping_draft_json = CASE
+            WHEN ${mappingDraftProvided} THEN EXCLUDED.mapping_draft_json
+            ELSE zapna_v5_owner_import_sessions.mapping_draft_json
+          END,
           mapping_proposal_id = CASE
             WHEN ${mappingProposalProvided} THEN EXCLUDED.mapping_proposal_id
             ELSE zapna_v5_owner_import_sessions.mapping_proposal_id
@@ -1768,6 +1815,7 @@ export function createPostgresCatalogState(
           outlet_id,
           parse_run_id,
           parse_run_version,
+          mapping_draft_json,
           mapping_proposal_id,
           mapping_profile_id,
           enrichment_proposal_id,
@@ -2569,7 +2617,9 @@ export function createPostgresCatalogState(
           ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
             state = 'applied',
             before_scope_json = EXCLUDED.before_scope_json,
-            after_scope_json = EXCLUDED.after_scope_json
+            after_scope_json = EXCLUDED.after_scope_json,
+            created_at = now(),
+            rolled_back_at = NULL
           WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
           RETURNING import_id
         `;
@@ -2772,7 +2822,9 @@ export function createPostgresCatalogState(
           ON CONFLICT (store_id, outlet_id, import_id) DO UPDATE SET
             state = 'applied',
             before_scope_json = EXCLUDED.before_scope_json,
-            after_scope_json = EXCLUDED.after_scope_json
+            after_scope_json = EXCLUDED.after_scope_json,
+            created_at = now(),
+            rolled_back_at = NULL
           WHERE zapna_v5_catalog_import_history.state = 'rolled_back'
           RETURNING import_id
         `;

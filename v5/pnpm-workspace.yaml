@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+overrides:
+  # 2.2.27 recursively calls Element.matches(':fullscreen') under jsdom 26
+  # when accessible popup positioning checks top-layer elements.
+  nwsapi: 2.2.22

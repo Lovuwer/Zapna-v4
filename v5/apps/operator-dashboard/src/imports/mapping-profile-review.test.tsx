@@ -69,13 +69,14 @@ describe("mapping profile review", () => {
         { sourceHeader: "CLOSING STOCK", examples: ["14", "32"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "This looks like current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true }
       ],
       sourceProductIdentity: {
+        sourceHeader: "ITEMCODE",
         recommendedSourceHeader: "ITEMCODE",
         recommendation: "Recommended: Item Code",
         explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
         example: "If Coca-Cola has item code 100482 every time your software exports it, choose Item Code."
       }
     };
-    const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
+    const confirmations: Array<{ mappings: readonly MappingDecision[] }> = [];
 
     render(<ImportControlRoomView
       model={{ ...model, actions: ["start_mapping", "create_import_run"] as const }}
@@ -84,32 +85,38 @@ describe("mapping profile review", () => {
         state: { proposal },
         onSample: () => {},
         onReview: () => {},
-        onConfirm: (sourceProductIdentity, mappings) => confirmations.push({ sourceProductIdentity, mappings })
+        onConfirm: (mappings) => confirmations.push({ mappings })
       }}
     />);
 
     expect(screen.getByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
-    expect(screen.getByText(/100482, 100483/)).toBeTruthy();
+    expect(screen.getAllByText(/matched 4 of 6 columns/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/100482, 100483/)).toBeNull();
     expect(screen.getByText(/ai review suggests selling price/i)).toBeTruthy();
     expect(screen.queryByText("selling_price_paise")).toBeNull();
     expect(screen.queryByText(/integer-like/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /create import run/i })).toBeNull();
 
-    const identity = screen.getByLabelText("Source Product Identity") as HTMLSelectElement;
-    expect(identity.value).toBe("ITEMCODE");
-    expect(screen.getByText(/recommended: item code/i)).toBeTruthy();
+    expect(screen.queryByLabelText("Source Product Identity")).toBeNull();
+    expect(screen.getByText(/product identifier confirmed/i)).toBeTruthy();
+    expect(screen.getByText("ITEMCODE")).toBeTruthy();
     expect(screen.getByText(/recognize the same product the next time/i)).toBeTruthy();
-    expect(screen.getByText(/100482 every time/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /review all columns/i }));
+    expect(screen.getByText(/100482, 100483/)).toBeTruthy();
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
     expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("RATE meaning"), { target: { value: "selling_price_paise" } });
-    fireEvent.change(screen.getByLabelText("COMMENT meaning"), { target: { value: "__ignore__" } });
+    fireEvent.click(screen.getByLabelText("RATE meaning"));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Selling price" }));
+    fireEvent.click(screen.getByRole("option", { name: "Selling price" }));
+    fireEvent.click(screen.getByLabelText("COMMENT meaning"));
+    fireEvent.pointerDown(screen.getByRole("option", { name: "Ignore this column" }));
+    fireEvent.click(screen.getByRole("option", { name: "Ignore this column" }));
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
 
     expect(confirmations).toEqual([{
-      sourceProductIdentity: "ITEMCODE",
       mappings: [
         { sourceHeader: "ITEMCODE", targetField: "item_code" },
         { sourceHeader: "BARCODE", targetField: "barcode" },
@@ -121,7 +128,7 @@ describe("mapping profile review", () => {
     }]);
   });
 
-  it("allows another explicitly selected stable field to be used only as Source Product Identity", () => {
+  it("keeps the earlier selected stable field as identity-only during mapping review", () => {
     const proposal: MappingProfileProposal = {
       proposalId: "proposal-local",
       mappingRows: [
@@ -131,13 +138,14 @@ describe("mapping profile review", () => {
         { sourceHeader: "BALQTY", examples: ["11", "18"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "Current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true }
       ],
       sourceProductIdentity: {
+        sourceHeader: "LOCALKEY",
         recommendedSourceHeader: null,
         recommendation: "Choose a stable product identifier",
         explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
         example: "Choose a column whose value stays the same for the same sellable product across exports."
       }
     };
-    const confirmations: Array<{ sourceProductIdentity: string; mappings: readonly MappingDecision[] }> = [];
+    const confirmations: Array<{ mappings: readonly MappingDecision[] }> = [];
 
     render(<ImportControlRoomView
       model={model}
@@ -146,20 +154,19 @@ describe("mapping profile review", () => {
         state: { proposal },
         onSample: () => {},
         onReview: () => {},
-        onConfirm: (sourceProductIdentity, mappings) => confirmations.push({ sourceProductIdentity, mappings })
+        onConfirm: (mappings) => confirmations.push({ mappings })
       }}
     />);
 
     const confirm = screen.getByRole("button", { name: /confirm mapping/i });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Source Product Identity"), { target: { value: "LOCALKEY" } });
-    expect((screen.getByLabelText("LOCALKEY meaning") as HTMLSelectElement).value).toBe("__identity_only__");
-    expect(screen.getByRole("option", { name: /product identifier only/i })).toBeTruthy();
+    expect(screen.queryByLabelText("Source Product Identity")).toBeNull();
+    expect(screen.getByText(/product identifier confirmed/i)).toBeTruthy();
+    expect(screen.getByLabelText("LOCALKEY meaning")).toHaveTextContent("Product identifier only");
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
 
+
     expect(confirmations).toEqual([{
-      sourceProductIdentity: "LOCALKEY",
       mappings: [
         { sourceHeader: "LOCALKEY", targetField: null },
         { sourceHeader: "ITEMNAME", targetField: "display_name" },
