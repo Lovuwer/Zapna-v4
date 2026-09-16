@@ -67,16 +67,16 @@ The first-run journey should get the owner to visible product value quickly. Inv
 
 ## Entry And Identity
 
-### Pilot invitation entry
+### Future protected invitation entry
 
-The current pilot entry is invitation-led.
+The intended protected pilot/product entry remains invitation-led once production identity/session infrastructure is in scope. It is **not** required by the current Issue #83 pilot first-catalog proof, whose temporary authless-but-server-owned entry is defined by V5-004.
 
 Primary screen:
 
 - Zapna brand mark.
 - `Welcome to Zapna`.
 - Copy states that the owner has been invited to set up the named supermarket.
-- Mobile number verification is the only required first action.
+- Mobile number verification is the first protected-entry action once this identity flow is enabled.
 
 ### Future self-service entry
 
@@ -87,10 +87,11 @@ store` switch so both entry treatments can be compared in the same runnable
 artifact. The invitation path remains the default pilot state; this prototype
 switch is a design exploration and does not mean public self-service has shipped.
 
-After identity verification, invitation and future self-service flows converge into the same onboarding engine. The implementation must not create two divergent long-lived setup experiences.
+After identity verification, invitation and future self-service flows converge into the same onboarding engine. The implementation must not create two divergent long-lived setup experiences. This future protected-entry rule does not add an authentication prerequisite to the current V5-004 proof.
 
 ### OTP
 
+- OTP belongs to the protected-entry flow and is deferred for the current V5-004 pilot first-catalog proof.
 - Mobile field first, then a focused 6-digit code state.
 - Use one clear primary action.
 - Resend/correction are secondary.

@@ -26,7 +26,7 @@ The acceptance authority for this specification is the real pilot first-catalog 
 
 1. As an Owner, I want to open the configured pilot Operator runtime without completing production authentication setup, so that catalog behavior can be proven before identity infrastructure is finished.
 2. As an Owner, I want the runtime to be fixed to my already-created pilot supermarket, so that the browser cannot choose or impersonate another store.
-3. As an Owner, I want to upload my supermarket's real CSV/XLSX once, so that Zapna proves the path on the source format I actually use.
+3. As an Owner, I want to upload my supermarket's real CSV/XLSX once without Zapna-specific preprocessing or manually splitting it into AI-sized chunks, so that Zapna proves the path on the source format I actually use.
 4. As an Owner, I want Zapna to detect the product table and ask only for genuine mapping decisions, so that I do not have to understand parser internals.
 5. As an Owner, I want to explicitly confirm the Source Product Identity, so that later Source SKUs are tied to a stable store-scoped identity.
 6. As an Owner, I want the confirmed Mapping Profile to determine which source columns matter, so that unrelated workbook columns do not enter the catalog path.
@@ -43,20 +43,23 @@ The acceptance authority for this specification is the real pilot first-catalog 
 17. As an Owner, I want customer preview to use the same server-authored Product, Variant, Store Listing, price, stock, and availability facts as the Customer app, so that preview cannot lie about publication.
 18. As an Owner, I want to publish the Ready subset while unresolved products remain unpublished, so that safe catalog progress is not blocked by exceptions.
 19. As a Customer, I want the published supermarket products to appear through the real catalog source, so that the pilot proof exercises the real customer experience rather than a demo projection.
-20. As a Customer, I want category browse, search, PDP, variant selection, price/MRP, stock/sold-out state, and exact listing identity to reflect the published supermarket facts, so that catalog behavior is consistent end to end.
-21. As a Zapna operator, I want beginning, middle, and end products from the real source file traceable to the customer projection, so that silent truncation or first-batch-only success is detectable.
+20. As a Customer, I want applicable categories/PLPs/PDP/Product+Variants, search/filter/sort behavior, imagery/placeholders, price/MRP, stock/sold-out state, and exact variant/listing identity to reflect the published supermarket facts, so that catalog behavior is consistent end to end.
+21. As an acceptance reviewer, I want beginning, middle, and end products from the real source file traceable to the customer projection, so that silent truncation or first-batch-only success is detectable.
 22. As a platform maintainer, I want Core to expose only mapping-approved source values rather than generic raw rows, so that storage representation remains local to Core.
 23. As a platform maintainer, I want the Source SKU path to perform one logical trusted projection of the parse run rather than drain a public paginated parser interface, so that supermarket-scale imports do not depend on public read-rate budgets.
 24. As a platform maintainer, I want pilot authentication simplification isolated from domain authority, so that later production auth can replace the pilot entry without rewriting catalog semantics.
 25. As a platform maintainer, I want every newly discovered real-world failure class captured by a small deterministic regression before rerunning the pilot proof, so that the proof leaves the codebase stronger.
+26. As an Owner, I want to be told before first-time AI-assisted mapping that Zapna uses AI to understand the inventory format and may send a bounded sample of column names and representative product data, so that provider disclosure matches the actual bounded request.
+27. As an acceptance reviewer, I want the real proof to contain at least one genuine Needs attention/Excluded case or a deliberately selected real-like exception, so that partial publication is demonstrated rather than inferred from an all-green run.
+28. As an Owner, I want any deferred controls still visible in the production shell to be clearly unavailable/non-actionable, so that the pilot does not pretend unsupported operations succeeded.
 
 ## Implementation Decisions
 
 1. **Core owns source evidence.** Parsing produces source sheets, row coordinates, row state, parser issues, row hashes, layout identity, and cell evidence. V5 must not reverse-engineer Core's persisted raw-row keys or header de-duplication rules.
 2. **V5 owns Mapping Profile meaning.** The confirmed V5 Mapping Profile decides which source columns represent item code, barcode, display-name source, price, MRP, stock, and any explicitly selected stable source field. Core does not need to adopt V5's Mapping Profile model to serve source evidence.
-3. **Introduce one narrow trusted Core→V5 source-projection interface.** Its input is the exact tenant/store/outlet scope, parse-run identity/version, and the canonical one-based `column:N` references required by the confirmed Mapping Profile. Its output contains only those requested source values plus safe row evidence needed to account for the import.
-4. **The projection is complete for eligible rows.** It includes both staged rows and parser-error rows belonging to the selected parse run. Each returned row carries a stable staged-row identifier, source sheet, source row number, row state, row hash, parser issue codes, and values keyed by the requested canonical source references.
-5. **The projection returns reconciliation evidence.** The response carries parse-run/source-layout identity and total, staged, and parser-error counts so V5 can prove that its Source SKU review accounts for the complete parse-run evidence rather than only successfully staged rows.
+3. **Introduce one narrow trusted Core→V5 source-projection interface.** Trusted server context supplies the exact actor/tenant/store/outlet authority; the request supplies the parse-run identity/version and canonical one-based `column:N` references required by the confirmed Mapping Profile. Payload data cannot widen or replace server-owned scope. The output contains only those requested source values plus safe row evidence needed to account for the import.
+4. **The projection is complete for eligible rows.** It includes both staged rows and parser-error rows belonging to the selected parse run. Each returned row carries Core's persistent row-evidence identifier (`staged_row_id`, which also exists for parser-error rows), source sheet, source row number, row state, row hash, parser issue codes, and values keyed by the requested canonical source references.
+5. **The projection returns reconciliation evidence.** The response carries parse-run/source-layout identity, authoritative total/staged/parser-error counts, and the projected-row count so V5 can prove that its Source SKU review accounts for the eligible row evidence. V5 must not assume `row_count_total = row_count_staged + row_count_error`; ignored blank/source rows may be represented in the parser totals without becoming projected Source SKU evidence.
 6. **The projection does not expose a generic raw object.** It does not return arbitrary unrequested columns, Core's persisted header-key representation, or the full workbook row merely because V5 might need it later.
 7. **The projection is one logical operation at the V5 seam.** Core may internally optimize, stream, or chunk the read, but V5 must not implement supermarket-scale preparation by repeatedly paging the public parser-row interface.
 8. **The public parser-row interface remains a public parser read.** Issue #83 does not raise or weaken its rate-limit/security policy merely to make bulk V5 preparation fit through it.
@@ -71,6 +74,8 @@ The acceptance authority for this specification is the real pilot first-catalog 
 17. **Partial publication remains required.** Ready products may publish while Needs attention and Excluded products remain unpublished; publication cannot invent missing source facts to force a product through.
 18. **Preview and Customer app share publication facts.** The Owner preview must be a read-only projection of the same server-authored Product, Variant, and Store Listing facts the Customer app reads, not a separate spreadsheet/demo model.
 19. **No production topology is added merely for the proof.** New queues, parser microservices, caches, route registries, or deployment abstractions are out unless an observed requirement proves they are needed.
+20. **First-time AI disclosure remains binding.** Before the first provider request for an unknown/new Mapping Profile, the Operator journey states that Zapna uses AI to understand the inventory format and that a bounded sample of column names and representative product data may be sent to the configured provider. The actual mapping request remains bounded; the complete workbook is not routinely sent.
+21. **Deferred controls cannot fake success.** Deferred V5-003 options may remain visible for product continuity, but while they are out of scope they must be clearly unavailable/non-actionable and must not persist fake state or block catalog publication.
 
 ## Testing Decisions
 
@@ -82,9 +87,13 @@ The acceptance authority for this specification is the real pilot first-catalog 
 6. Pilot runtime tests must prove that no browser-authored tenant/store/outlet/actor can widen configured scope and that missing real authority is rejected rather than patched over by synthetic capabilities.
 7. Durable preparation tests continue to prove bounded batching, persistence, idempotent retry, browser refresh, API-process restart, and provider-failure recovery.
 8. Publication tests prove that only Ready products become customer-visible and unresolved products stay unpublished.
-9. The final acceptance test for this spec is the real pilot first-catalog proof through production Operator and Customer applications. Automated fixtures, mocked Gemini, API-only calls, or direct database inspection remain supporting evidence only.
-10. The real proof records safe counts, Mapping Profile identity/revision, preparation progress/retries, Ready / Needs attention / Excluded counts, published count, restart/resume result, and sampled source-to-customer verification without committing the private workbook or secrets.
-11. Any real-world failure discovered by the proof gets the smallest deterministic regression at the highest useful seam before the proof is repeated.
+9. First-time mapping tests prove the Gate U disclosure appears before the first provider request and that the request contains only the bounded mapping sample described to the Owner.
+10. The final acceptance test for this spec is the real pilot first-catalog proof through production Operator and Customer applications, real API/Postgres state, and the configured real Gemini provider wherever the accepted catalog contract requires provider work. Automated fixtures, mocked Gemini, API-only calls, or direct database inspection remain supporting evidence only.
+11. The real proof must include at least one genuine Needs attention/Excluded case or a deliberately selected real-like exception, and must show that Ready products publish while that unresolved evidence stays unpublished.
+12. The Customer-app proof covers applicable categories/PLPs/PDP/Product+Variants, search/filter/sort behavior, imagery/placeholders, price/MRP/stock/sold-out state, and exact variant/listing identity through the real catalog source.
+13. If deferred controls are visible during the proof, the acceptance test confirms they are unavailable/non-actionable rather than pretending to succeed.
+14. The real proof records safe counts, Mapping Profile identity/revision, preparation progress/retries, Ready / Needs attention / Excluded counts, published count, restart/resume result, sampled source-to-customer verification, and final PASS/FAIL without committing the private workbook or secrets.
+15. Any real-world failure discovered by the proof gets the smallest deterministic regression at the highest useful seam before the proof is repeated.
 
 ## Out of Scope
 
@@ -103,5 +112,6 @@ The acceptance authority for this specification is the real pilot first-catalog 
 
 - V5-002 remains the business authority for catalog/import semantics. V5-003 remains the Operator UX/design authority. This specification governs only the narrow Issue #83 pilot first-catalog proof and resolves the Core↔V5 source-evidence seam needed to make that proof trustworthy. It must not be used to redefine the full Phase 1 Owner Run.
 - The existing Core profile-source-values primitive is the preferred implementation foundation because it already projects only requested canonical source references under exact tenant/store/outlet/parse-run scope and accepts staged plus parser-error rows. The spec intentionally defines behavior rather than requiring a particular internal implementation.
+- The new Core→V5 seam is justified by an observed #83 failure, not speculative architecture: supermarket-scale Source SKU preparation through the public parser-row path required many paginated reads, hit the route's read budget, encouraged privileged raw-row access/storage reconstruction in V5, and failed to account cleanly for parser-error rows. The codebase-design review found that the existing profile-source-values projection is the deeper module to extend rather than layering another raw-data path.
 - The pilot first-catalog proof may use a local pilot composition, but local convenience must not create demo catalog state, fixture-only routes, manual database repair, or weaker tenant/store/outlet isolation.
 - When this spec is accepted, the next Matt workflow phase is `to-tickets`; implementation does not begin directly from this document.
