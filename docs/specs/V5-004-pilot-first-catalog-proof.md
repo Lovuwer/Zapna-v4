@@ -92,7 +92,7 @@ The acceptance authority for this specification is the real pilot first-catalog 
 11. The real proof must include at least one genuine Needs attention/Excluded case or a deliberately selected real-like exception, and must show that Ready products publish while that unresolved evidence stays unpublished.
 12. The Customer-app proof covers applicable categories/PLPs/PDP/Product+Variants, search/filter/sort behavior, imagery/placeholders, price/MRP/stock/sold-out state, and exact variant/listing identity through the real catalog source.
 13. If deferred controls are visible during the proof, the acceptance test confirms they are unavailable/non-actionable rather than pretending to succeed.
-14. The real proof records safe counts, Mapping Profile identity/revision, preparation progress/retries, Ready / Needs attention / Excluded counts, published count, restart/resume result, sampled source-to-customer verification, and final PASS/FAIL without committing the private workbook or secrets.
+14. The real proof records the detected row count and valid Source SKU count, plus Mapping Profile identity/revision, projection/reconciliation counts where useful, preparation progress/retries, Ready / Needs attention / Excluded counts, published count, restart/resume result, sampled source-to-customer verification, and final PASS/FAIL without committing the private workbook or secrets.
 15. Any real-world failure discovered by the proof gets the smallest deterministic regression at the highest useful seam before the proof is repeated.
 
 ## Out of Scope
