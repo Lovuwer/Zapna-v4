@@ -8,6 +8,10 @@ Zapna v5 uses one shared domain language across the catalog and commerce phases.
 The legal seller, inventory owner, invoice issuer, refund-liability owner, and direct recipient of customer funds.
 _Avoid_: Marketplace seller, Zapna merchant
 
+**Outlet**:
+One physical/operational location of a Supermarket. Phase 1 is intentionally one-outlet, but imports, stock, availability, publication, and customer projections remain bound to the exact server-owned outlet scope so future multi-outlet support cannot leak commerce state between locations.
+_Avoid_: Store as an interchangeable stock scope
+
 **Zapna**:
 The software orchestrator. Zapna does not become the seller of record merely because it presents a catalog or coordinates ordering.
 _Avoid_: Seller of record
@@ -31,6 +35,10 @@ _Avoid_: Third-party logistics provider
 **Source SKU**:
 One stable sellable item identity from a supermarket's POS, ERP, or inventory export. A source SKU preserves the supermarket's own item code, barcode when present, source name, price, stock, and other source facts.
 _Avoid_: Canonical product, customer product
+
+**Source SKU materialization**:
+The deterministic step after a Mapping Profile is confirmed that turns immutable parsed source evidence into snapshot-scoped Source SKU candidates with provenance and validation outcomes. Parsing rows are evidence, not Source SKUs; normalized commerce values remain derived from and traceable to the original source facts.
+_Avoid_: Parsing, enrichment, raw-row transport
 
 **Source product identity**:
 The store-scoped identifier Zapna uses to recognize the same Source SKU across recurring imports. Item Code is preferred when stable; a barcode or another explicitly chosen stable source field may be used instead.
@@ -57,11 +65,11 @@ A sellable pack that has no trustworthy global identifier and therefore remains 
 _Avoid_: Unverified global product
 
 **Mapping Profile**:
-A supermarket-scoped remembered interpretation of one stable export shape: selected sheet/header strategy, source identity field, source-column mappings, and source-category mappings.
+A supermarket-scoped remembered interpretation of one stable export shape: selected sheet/header strategy, source identity field, source-column mappings, and source-category mappings. In one-outlet Phase 1 it is persisted and applied under the exact server-owned Supermarket/Outlet import scope; cross-outlet reuse is not implied by the current contract.
 _Avoid_: One import run
 
 **Import Snapshot**:
-One submitted inventory export interpreted as a complete inventory snapshot for the selected supermarket scope. It produces a reviewable set of proposed catalog, price, stock, and availability changes before application.
+One submitted inventory export interpreted as a complete inventory snapshot for the selected supermarket/outlet scope. It produces a reviewable set of proposed catalog, price, stock, and availability changes before application.
 _Avoid_: Incremental event stream
 
 **Parsing**:

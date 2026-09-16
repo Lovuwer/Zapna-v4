@@ -257,7 +257,7 @@ Passing this gate is necessary supporting evidence but is never sufficient Phase
 
 Phase 1 must not require production platform machinery merely to satisfy the above behavior.
 
-Pass only if the slice does not recreate v4 queue/service/deployment topology without a demonstrated need. Keep parsing/import work in-process where practical, use Postgres for initial persistence/search needs, and add new seams only after real variation or operational requirements exist. Durable enrichment progress/retry is a demonstrated Owner Run requirement, but it does not by itself justify recreating v4 worker/service topology.
+Pass only if the slice does not create queue/service/deployment topology without a demonstrated V5 need. Keep parsing/import work in-process where practical, use Postgres for initial persistence/search needs, and add new seams only after real variation or operational requirements exist. Durable enrichment progress/retry is a demonstrated Owner Run requirement, but it does not by itself justify a separate worker/service topology.
 
 ## Gate U — AI sample-data disclosure
 

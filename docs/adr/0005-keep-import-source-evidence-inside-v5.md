@@ -1,0 +1,3 @@
+# Keep import source evidence inside V5
+
+V5-001 requires a self-contained V5 architecture, and V5-002 requires CSV/XLSX table detection, deterministic parsing, Mapping Profile confirmation, and Source SKU materialization as one coherent import behavior. Keeping upload/table detection/parsing/source evidence/Source SKU materialization behind one V5 TypeScript import module preserves locality, keeps parser representation private, and avoids an unnecessary network seam inside that behavior. The binding product behavior and acceptance contract live in `docs/specs/V5-004-pilot-first-catalog-proof.md`.

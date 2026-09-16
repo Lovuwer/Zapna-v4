@@ -2,18 +2,16 @@
 
 Zapna v5 is an isolated TypeScript reboot focused on proving the supermarket commerce loop with the least architecture necessary.
 
-v4 is intentionally left untouched. This directory copies only product code that is useful as migration source material and ports backend behavior vertically rather than translating Go line-for-line.
+V5 architecture and implementation are derived from current V5 requirements, current V5 specs/domain language, and current V5 code. Historical implementations are not design or implementation source material.
 
-## What is cloned in the foundation
+## Foundation product surfaces
 
-- `apps/customer-app` — existing Expo customer experience.
-- `apps/operator-dashboard` — existing Next.js operator experience.
-- `packages/api-client-ts` — existing frontend integration knowledge and generated contract types.
-- `packages/tsconfig` — shared TypeScript configuration required by the cloned packages.
+- `apps/customer-app` — V5 Expo customer experience.
+- `apps/operator-dashboard` — V5 Next.js operator experience.
+- `packages/api-client-ts` — V5 frontend integration contracts and generated types.
+- `packages/tsconfig` — shared V5 TypeScript configuration.
 
-These cloned trees are **migration source snapshots**, not blanket architectural approvals. They still contain v4-specific assumptions and dormant paths such as production auth/configuration. A copied path becomes part of the v5 design only when its vertical slice deliberately keeps or rewrites it. Until then, v5 must not add infrastructure merely to satisfy those legacy assumptions.
-
-Everything else remains in v4 until a vertical slice proves it is required.
+Existing V5 code is not automatically architectural authority either: each vertical slice follows the current V5 specs and keeps interfaces/modules only when they still fit the required behavior.
 
 ## Backend seam
 
@@ -45,7 +43,7 @@ enabled. The API never needs a live Open Food Facts request for product lookup:
 ZAPNA_V5_OFF_INDEX_PATH=./data/open-food-facts.sqlite pnpm dev:api
 ```
 
-## Migration order
+## Delivery order
 
 1. Catalog import -> publish -> customer browse.
 2. Cart.
@@ -54,4 +52,4 @@ ZAPNA_V5_OFF_INDEX_PATH=./data/open-food-facts.sqlite pnpm dev:api
 5. Stock reflection/reconciliation.
 6. Only then add authentication, serviceability, payments, jobs, or other infrastructure when the slice needs them.
 
-See `docs/MIGRATION_PLAN.md` and `docs/SALVAGE_MANIFEST.md` for the decision record.
+See `docs/MIGRATION_PLAN.md` for the current delivery plan. `docs/SALVAGE_MANIFEST.md` is retained only as a non-authoritative historical warning.

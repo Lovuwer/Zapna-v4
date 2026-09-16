@@ -12,9 +12,9 @@ The implementation target is the real Zapna Operator web product, not a fixture-
 
 The current implementation milestone intentionally proves **one thing only**: an Owner of an already-created pilot supermarket can use the production Operator experience to turn a real supermarket inventory export into a real published customer catalog.
 
-For this milestone, the Owner starts from an already-provisioned pilot store/outlet, signs in through the existing protected Operator runtime, and completes this narrow path:
+For this milestone, the Owner starts from an already-provisioned pilot Supermarket and Outlet and opens the configured pilot Operator runtime. Production authentication, device/session bootstrap, and related identity hardening are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact Supermarket/Outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
 
-`sign in -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
+`open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> review and explicitly confirm the first Mapping Profile, resolving only genuine mapping exceptions in detail -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
 
 This slice does **not** require productionizing the rest of the prototype before the catalog proof can pass. Store creation, public self-service signup, location/serviceability setup, fulfilment configuration, pickup admission, Razorpay Route, printer transport, team provisioning, new-order notification delivery/preferences, account-menu work, recurring inventory, and broader Operator-workspace behavior are deferred unless a separate issue explicitly brings them into scope.
 
@@ -23,6 +23,8 @@ Where deferred prototype options remain visible in the production shell, they mu
 The prototype remains the executable UX reference for visual hierarchy, copy, interaction patterns, and the intended future product. It is **not** a mandate to build every demonstrated backend now. Production work should deepen or compose the existing Operator modules and generated-client interfaces at their current seams rather than create parallel catalog/import authority or speculative backend abstractions.
 
 Passing this milestone proves the first real catalog-publication vertical slice. It does **not** by itself claim that every later recurring-inventory or Phase 2 gate is complete; those remain governed by their own issues and the V5-002 acceptance documents.
+
+V5-004 defines the binding Issue #83 pilot first-catalog proof, including the V5-owned import/source-evidence composition and the temporary authless-but-server-owned pilot entry. It is only a bounded subset of the full Phase 1 Owner Run and does not change the future protected-entry direction described later in this specification.
 
 The full V5-003 product contract below remains the intended direction. This section only narrows the **current implementation milestone**; it does not delete or redefine future product decisions.
 
@@ -65,16 +67,16 @@ The first-run journey should get the owner to visible product value quickly. Inv
 
 ## Entry And Identity
 
-### Pilot invitation entry
+### Future protected invitation entry
 
-The current pilot entry is invitation-led.
+The intended protected pilot/product entry remains invitation-led once production identity/session infrastructure is in scope. It is **not** required by the current Issue #83 pilot first-catalog proof, whose temporary authless-but-server-owned entry is defined by V5-004.
 
 Primary screen:
 
 - Zapna brand mark.
 - `Welcome to Zapna`.
 - Copy states that the owner has been invited to set up the named supermarket.
-- Mobile number verification is the only required first action.
+- Mobile number verification is the first protected-entry action once this identity flow is enabled.
 
 ### Future self-service entry
 
@@ -85,10 +87,11 @@ store` switch so both entry treatments can be compared in the same runnable
 artifact. The invitation path remains the default pilot state; this prototype
 switch is a design exploration and does not mean public self-service has shipped.
 
-After identity verification, invitation and future self-service flows converge into the same onboarding engine. The implementation must not create two divergent long-lived setup experiences.
+After identity verification, invitation and future self-service flows converge into the same onboarding engine. The implementation must not create two divergent long-lived setup experiences. This future protected-entry rule does not add an authentication prerequisite to the current V5-004 proof.
 
 ### OTP
 
+- OTP belongs to the protected-entry flow and is deferred for the current V5-004 pilot first-catalog proof.
 - Mobile field first, then a focused 6-digit code state.
 - Use one clear primary action.
 - Resend/correction are secondary.
@@ -123,13 +126,14 @@ The target value-first order is:
 2. Confirm customer-facing store name and essential contact.
 3. Upload inventory early.
 4. Detect/confirm the product table and Source Product Identity.
-5. Begin server-owned catalog preparation.
-6. While preparation continues, configure outlet location, delivery area, operating hours, commercial terms, and basic order behavior.
-7. Review Ready / Needs attention / Excluded outcomes.
-8. Preview the actual customer store.
-9. Complete any legally required activation details that have not already been satisfied.
-10. Publish Ready products.
-11. Enter the live Operator workspace.
+5. Review the proposed Mapping Profile as a summary and explicitly confirm it; only uncertain mappings require detailed exception work.
+6. Begin server-owned catalog preparation.
+7. While preparation continues, configure outlet location, delivery area, operating hours, commercial terms, and basic order behavior.
+8. Review Ready / Needs attention / Excluded outcomes.
+9. Preview the actual customer store.
+10. Complete any legally required activation details that have not already been satisfied.
+11. Publish Ready products.
+12. Enter the live Operator workspace.
 
 The product may vary exact screen ordering when server state makes a later step ready earlier, but it must preserve the principle that the owner reaches visible catalog value quickly and is not forced through unrelated administration first.
 
