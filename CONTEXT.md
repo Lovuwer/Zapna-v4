@@ -65,7 +65,7 @@ A sellable pack that has no trustworthy global identifier and therefore remains 
 _Avoid_: Unverified global product
 
 **Mapping Profile**:
-A supermarket-scoped remembered interpretation of one stable export shape: selected sheet/header strategy, source identity field, source-column mappings, and source-category mappings. In one-outlet Phase 1 it is persisted and applied under the exact server-owned supermarket/store/outlet import scope; cross-outlet reuse is not implied by the current contract.
+A supermarket-scoped remembered interpretation of one stable export shape: selected sheet/header strategy, source identity field, source-column mappings, and source-category mappings. In one-outlet Phase 1 it is persisted and applied under the exact server-owned Supermarket/Outlet import scope; cross-outlet reuse is not implied by the current contract.
 _Avoid_: One import run
 
 **Import Snapshot**:

@@ -12,7 +12,7 @@ The implementation target is the real Zapna Operator web product, not a fixture-
 
 The current implementation milestone intentionally proves **one thing only**: an Owner of an already-created pilot supermarket can use the production Operator experience to turn a real supermarket inventory export into a real published customer catalog.
 
-For this milestone, the Owner starts from an already-provisioned pilot store/outlet and opens the configured pilot Operator runtime. Production OTP/Kratos, device binding, and protected-session bootstrap are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact tenant/store/outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
+For this milestone, the Owner starts from an already-provisioned pilot Supermarket and Outlet and opens the configured pilot Operator runtime. Production OTP/Kratos, device binding, and protected-session bootstrap are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact Supermarket/Outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
 
 `open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
 
@@ -24,7 +24,7 @@ The prototype remains the executable UX reference for visual hierarchy, copy, in
 
 Passing this milestone proves the first real catalog-publication vertical slice. It does **not** by itself claim that every later recurring-inventory or Phase 2 gate is complete; those remain governed by their own issues and the V5-002 acceptance documents.
 
-V5-004 defines the binding Issue #83 pilot first-catalog proof, including the Core→V5 source-evidence seam and the temporary authless-but-server-owned pilot entry. It is only a bounded subset of the full Phase 1 Owner Run and does not change the future protected-entry direction described later in this specification.
+V5-004 defines the binding Issue #83 pilot first-catalog proof, including the V5-owned import/source-evidence composition and the temporary authless-but-server-owned pilot entry. It is only a bounded subset of the full Phase 1 Owner Run and does not change the future protected-entry direction described later in this specification.
 
 The full V5-003 product contract below remains the intended direction. This section only narrows the **current implementation milestone**; it does not delete or redefine future product decisions.
 
