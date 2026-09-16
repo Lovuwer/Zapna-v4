@@ -1034,15 +1034,17 @@ async function detectTables(
   bytes: Buffer,
 ): Promise<ImportSnapshotDetection> {
   const tables = await readSourceTables(contentType, bytes);
-  const analyzed = tables.map((table) => {
-    const { headerIndex, score } = analyzeSourceTable(table.rows);
+  const analyzed = tables.flatMap((table) => {
+    const analysis = analyzeSourceTable(table.rows);
+    if (!analysis) return [];
+    const { headerIndex, score } = analysis;
     const headers = trimTrailingEmpty(
       table.rows[headerIndex]!.map((value) => value.trim()),
     );
     const detectedRowCount = table.rows
       .slice(headerIndex + 1)
       .filter((row) => row.some((value) => value.trim() !== "")).length;
-    return {
+    return [{
       score,
       table: {
         sheetName: table.sheetName,
@@ -1050,7 +1052,7 @@ async function detectTables(
         headers,
         detectedRowCount,
       } satisfies DetectedTable,
-    };
+    }];
   });
   if (analyzed.length === 0) {
     throw new UnsupportedImportFile(
@@ -1068,7 +1070,7 @@ async function detectTables(
 
 function analyzeSourceTable(
   rows: readonly (readonly string[])[],
-): Readonly<{ headerIndex: number; score: number }> {
+): Readonly<{ headerIndex: number; score: number }> | null {
   const candidates = rows
     .slice(0, HEADER_SCAN_LIMIT)
     .map((row, index) => ({
@@ -1077,12 +1079,7 @@ function analyzeSourceTable(
     }))
     .sort((left, right) => right.score - left.score || left.index - right.index);
   const best = candidates[0];
-  if (!best || best.score <= 0) {
-    throw new UnsupportedImportFile(
-      "import_snapshot.no_table_detected",
-      "No inventory table header was detected in this file.",
-    );
-  }
+  if (!best || best.score <= 0) return null;
   return { headerIndex: best.index, score: best.score };
 }
 
@@ -1285,6 +1282,12 @@ async function prepareTableSelection(
   summary: ImportSnapshotSummary;
   evidence: readonly SourceEvidenceRow[];
 }>> {
+  if (!current.detection.tables.some((table) => table.sheetName === sheetName)) {
+    throw new InvalidImportSelection(
+      "import_snapshot.table_not_found",
+      "Choose one of the detected workbook tables.",
+    );
+  }
   const tables = await readSourceTables(current.file.contentType, bytes);
   const table = tables.find((candidate) => candidate.sheetName === sheetName);
   if (!table) {
@@ -1765,13 +1768,11 @@ function fileMetadataMatches(
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".xlsx")) {
     return contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" &&
-      bytes.length >= 4 &&
-      bytes[0] === 0x50 &&
-      bytes[1] === 0x4b;
+      hasZipRecordSignature(bytes);
   }
   if (lower.endsWith(".csv")) {
     return isCsvContentType(contentType) &&
-      !(bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b);
+      !looksLikeZipArchive(bytes);
   }
   return false;
 }
@@ -1863,6 +1864,27 @@ function validateXlsxArchive(bytes: Buffer): void {
   for (const entry of entries) validateZipEntryExpansion(bytes, entry);
 }
 
+function hasZipRecordSignature(bytes: Buffer): boolean {
+  if (bytes.length < 4) return false;
+  const signature = bytes.readUInt32LE(0);
+  return signature === 0x04034b50 ||
+    signature === 0x02014b50 ||
+    signature === 0x06054b50;
+}
+
+function looksLikeZipArchive(bytes: Buffer): boolean {
+  if (!hasZipRecordSignature(bytes) || bytes.length < 22) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const endOffset = findZipEndOrNull(view);
+  if (endOffset === null) return false;
+  const entryCount = view.getUint16(endOffset + 10, true);
+  if (entryCount === 0) return view.getUint32(0, true) === 0x06054b50;
+  const centralOffset = view.getUint32(endOffset + 16, true);
+  return centralOffset >= 0 &&
+    centralOffset + 46 <= view.byteLength &&
+    view.getUint32(centralOffset, true) === 0x02014b50;
+}
+
 function validateZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): void {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const localOffset = entry.localHeaderOffset;
@@ -1899,11 +1921,18 @@ function validateZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): voi
 }
 
 function findZipEnd(view: DataView): number {
+  const offset = findZipEndOrNull(view);
+  if (offset !== null) return offset;
+  throw unsafeXlsx("XLSX ZIP file");
+}
+
+function findZipEndOrNull(view: DataView): number | null {
+  if (view.byteLength < 22) return null;
   const minimumOffset = Math.max(0, view.byteLength - 65_557);
   for (let offset = view.byteLength - 22; offset >= minimumOffset; offset -= 1) {
     if (view.getUint32(offset, true) === 0x06054b50) return offset;
   }
-  throw unsafeXlsx("XLSX ZIP file");
+  return null;
 }
 
 function unsafeXlsx(detail: string): UnsupportedImportFile {
