@@ -1,0 +1,3 @@
+# Keep import source evidence inside V5
+
+During Issue #83 design, routing V5 Source SKU materialization through a legacy parser-row/raw-value path proved to be the wrong architecture: it added a network/data-plane dependency, leaked parser representation into V5, and weakened locality around parser-error evidence. The later V5 architecture rule made the correction explicit: V5 must not depend on or extend V4 architecture. The chosen direction is therefore to keep upload/table detection/parsing/source evidence/Source SKU materialization behind V5's own TypeScript import module. The binding product behavior and acceptance contract live in `docs/specs/V5-004-pilot-first-catalog-proof.md`; this ADR records only why the legacy bridge was rejected.

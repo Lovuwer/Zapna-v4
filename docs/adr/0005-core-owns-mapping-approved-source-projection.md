@@ -1,3 +1,0 @@
-# Keep mapping-approved source evidence inside Core
-
-During Issue #83 design, the public parser-row path proved to be the wrong seam for supermarket-scale Source SKU materialization: it pushed parser storage details toward V5, encouraged bulk paging/raw access, and weakened locality around parser-error evidence. The chosen direction is therefore to deepen Core's existing mapping-approved source projection while leaving Mapping Profile meaning in V5. The binding product behavior and acceptance contract live in `docs/specs/V5-004-pilot-first-catalog-proof.md`; this ADR records only why that ownership choice was made.
