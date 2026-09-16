@@ -12,9 +12,9 @@ The implementation target is the real Zapna Operator web product, not a fixture-
 
 The current implementation milestone intentionally proves **one thing only**: an Owner of an already-created pilot supermarket can use the production Operator experience to turn a real supermarket inventory export into a real published customer catalog.
 
-For this milestone, the Owner starts from an already-provisioned pilot store/outlet, signs in through the existing protected Operator runtime, and completes this narrow path:
+For this milestone, the Owner starts from an already-provisioned pilot store/outlet and opens the configured pilot Operator runtime. Production OTP/Kratos, device binding, and protected-session bootstrap are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact tenant/store/outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
 
-`sign in -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
+`open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
 
 This slice does **not** require productionizing the rest of the prototype before the catalog proof can pass. Store creation, public self-service signup, location/serviceability setup, fulfilment configuration, pickup admission, Razorpay Route, printer transport, team provisioning, new-order notification delivery/preferences, account-menu work, recurring inventory, and broader Operator-workspace behavior are deferred unless a separate issue explicitly brings them into scope.
 
@@ -23,6 +23,8 @@ Where deferred prototype options remain visible in the production shell, they mu
 The prototype remains the executable UX reference for visual hierarchy, copy, interaction patterns, and the intended future product. It is **not** a mandate to build every demonstrated backend now. Production work should deepen or compose the existing Operator modules and generated-client interfaces at their current seams rather than create parallel catalog/import authority or speculative backend abstractions.
 
 Passing this milestone proves the first real catalog-publication vertical slice. It does **not** by itself claim that every later recurring-inventory or Phase 2 gate is complete; those remain governed by their own issues and the V5-002 acceptance documents.
+
+V5-004 defines the binding Issue #83 pilot first-catalog proof, including the Core→V5 source-evidence seam and the temporary authless-but-server-owned pilot entry. It is only a bounded subset of the full Phase 1 Owner Run and does not change the future protected-entry direction described later in this specification.
 
 The full V5-003 product contract below remains the intended direction. This section only narrows the **current implementation milestone**; it does not delete or redefine future product decisions.
 
