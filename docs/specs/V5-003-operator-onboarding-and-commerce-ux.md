@@ -12,7 +12,7 @@ The implementation target is the real Zapna Operator web product, not a fixture-
 
 The current implementation milestone intentionally proves **one thing only**: an Owner of an already-created pilot supermarket can use the production Operator experience to turn a real supermarket inventory export into a real published customer catalog.
 
-For this milestone, the Owner starts from an already-provisioned pilot Supermarket and Outlet and opens the configured pilot Operator runtime. Production OTP/Kratos, device binding, and protected-session bootstrap are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact Supermarket/Outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
+For this milestone, the Owner starts from an already-provisioned pilot Supermarket and Outlet and opens the configured pilot Operator runtime. Production authentication, device/session bootstrap, and related identity hardening are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact Supermarket/Outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
 
 `open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
 

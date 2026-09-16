@@ -176,7 +176,6 @@ Normalization must be deterministic and field-specific. Examples:
 The first proposal uses deterministic evidence:
 
 - normalized header aliases;
-- known v4 header dictionary behavior;
 - representative sample values;
 - uniqueness/population statistics;
 - numeric/text/value-shape evidence;
@@ -616,7 +615,7 @@ The vertical slice needs these domain records; exact SQL decomposition may remai
 - canonical metadata provenance/verification state;
 - image provenance/license/source metadata where an external image is used.
 
-Do not create a seam/table/service solely because v4 had one.
+Do not create a seam/table/service without a demonstrated V5 requirement.
 
 ## Search and Browse
 

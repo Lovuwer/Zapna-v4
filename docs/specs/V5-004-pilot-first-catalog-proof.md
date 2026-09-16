@@ -8,9 +8,9 @@
 
 Zapna must prove that one already-created pilot supermarket can turn its real inventory export into the exact catalog shown in the real Customer app. The current V5 product path already has Mapping Profiles, Source SKU validation, durable enrichment, publication, and customer projection, but its source-input path is not yet self-contained: V5 can be made to consume staged parser-row transport from outside the V5 import model and then understand transport-specific row/storage details to continue the catalog journey.
 
-That shape is the wrong architecture for the V5 reboot. V5-001 and `v5/AGENTS.md` require V5 to own its architecture rather than depend on or extend V4 services and seams. The source-input path therefore needs to become one V5-owned import module whose behavior is defined from V5-002: accept the complete CSV/XLSX once, detect the table, preserve immutable source evidence and parser exceptions, apply the confirmed Mapping Profile, and materialize Source SKU candidates without an external parser-row data plane.
+V5-001 and `v5/AGENTS.md` require the source-input path to be owned by V5 itself. The V5 import module therefore accepts the complete CSV/XLSX once, detects the table, preserves immutable source evidence and parser exceptions, applies the confirmed Mapping Profile, and materializes Source SKU candidates behind the V5 application boundary.
 
-The pilot additionally defers OTP/Kratos and device/session bootstrap. That must simplify authentication only; it must not let the browser choose Supermarket/Outlet authority or let any layer manufacture capabilities to make the proof pass.
+The pilot additionally defers production authentication and device/session bootstrap. That must simplify authentication only; it must not let the browser choose Supermarket/Outlet authority or let any layer manufacture capabilities to make the proof pass.
 
 ## Solution
 
@@ -18,7 +18,7 @@ The Owner uses the production Operator journey against one configured existing p
 
 Within V5, the import module owns source-file identity, Import Snapshot identity/version, selected table/source shape, row coordinates, parser outcomes, source evidence, and deterministic Source SKU materialization after Mapping Profile confirmation. The catalog modules then own enrichment/canonicalization, Ready / Needs attention / Excluded review, publication, and customer-facing catalog state. Parser storage representation remains private to the import module and is not an application-wide contract.
 
-For the pilot, the browser does not perform OTP/Kratos, device binding, or protected-session bootstrap. The runtime is instead bound server-side to one configured existing pilot actor plus exact Supermarket/Outlet scope. Downstream operations still use real server authority and fail closed on scope or capability mismatch; no route may synthesize whatever capability it needs.
+For the pilot, the browser does not perform production authentication, device/session bootstrap, or related identity hardening. The runtime is instead bound server-side to one configured existing pilot actor plus exact Supermarket/Outlet scope. Downstream operations still use real server authority and fail closed on scope or capability mismatch; no route may synthesize whatever capability it needs.
 
 The acceptance authority for this specification is the real pilot first-catalog proof: upload the real owner-supplied export, survive browser refresh and API restart during durable preparation, review honest complete counts including genuine parser/source exceptions, preview the actual customer projection, publish only Ready products, and verify representative products in the real Customer app. Passing this proof does not claim the recurring, rollback, cross-store reuse, or other gates of the full Phase 1 Owner Run.
 
@@ -55,17 +55,17 @@ The acceptance authority for this specification is the real pilot first-catalog 
 
 ## Implementation Decisions
 
-1. **V5 owns the complete import path.** The V5 TypeScript backend accepts the complete CSV/XLSX, detects the table, parses rows/cells deterministically, and records the Import Snapshot/source evidence needed by later V5 catalog behavior. No V4/Core upload, parser, persistence model, API, or service is a dependency or design authority for this path.
+1. **V5 owns the complete import path.** The V5 TypeScript backend accepts the complete CSV/XLSX, detects the table, parses rows/cells deterministically, and records the Import Snapshot/source evidence needed by later V5 catalog behavior.
 2. **Keep one deep V5 import module.** V5-002 already calls for CSV/XLSX table detection and deterministic parse/normalization behind one import module. Upload handling, source-shape detection, immutable parsed evidence, parser issues, Mapping Profile application, and Source SKU materialization belong behind that module's small interface; parser storage details do not become a second cross-application seam.
 3. **The HTTP application remains the external backend seam.** The production Operator uploads through the V5 HTTP application and later import actions use the same V5 application. Do not introduce a parser microservice, source-projection service, service identity, or legacy bridge merely to satisfy this proof.
 4. **Source evidence is durable and complete enough for the proof.** For the selected table, V5 preserves stable row provenance, source row coordinates, original source values needed by the confirmed Mapping Profile, parser/validation issues, source-shape identity, and honest detected/valid/error counts. Parser-error source rows remain reviewable evidence rather than disappearing from the import accounting.
 5. **Mapping assigns meaning.** The confirmed Mapping Profile decides which source columns represent item code, barcode, display-name source, price, MRP, stock, and any explicitly selected stable source field. Parsing does not assign commerce meaning.
 6. **Source SKU materialization is internal domain behavior.** After Mapping Profile confirmation, the import module deterministically materializes snapshot-scoped Source SKU candidates plus provenance/validation outcomes from the persisted source evidence. Field-specific normalization happens only after meaning is assigned. A malformed-present source row and a genuinely absent Source SKU remain distinct cases.
 7. **Raw source evidence and normalized values remain distinct.** The source strings used as evidence remain preserved and traceable independently of deterministic normalized commerce values; normalized values never replace the source evidence they were derived from.
-8. **Persistence is V5-owned and implementation-driven.** The durable V5 Postgres runtime may store Import Snapshot/source-evidence records in the simplest form sufficient for pilot scale and restart safety. Exact SQL decomposition and raw-file retention are implementation choices; no table/service is created solely to mirror V4.
+8. **Persistence is V5-owned and implementation-driven.** The durable V5 Postgres runtime may store Import Snapshot/source-evidence records in the simplest form sufficient for pilot scale and restart safety. Exact SQL decomposition and raw-file retention are implementation choices; no table/service is created without a demonstrated V5 requirement.
 9. **Supermarket-scale work is local to the import module.** Internal iteration/chunking may be used for memory bounds, but V5 must not turn its own source evidence into a paginated network dependency between parsing and Source SKU materialization.
 10. **The standalone V5 API owns catalog state.** V5 Mapping Profiles, Source SKU materialization, durable preparation, enrichment, review, publication, and customer catalog state remain inside the V5 backend. The Operator web layer stays thin.
-11. **Pilot entry is authless, not authority-less.** The browser performs no OTP/Kratos, device binding, or session bootstrap for this proof. The server configuration identifies one existing pilot actor and exact Supermarket/Outlet scope, and normal downstream authority checks use that identity/scope. The browser cannot supply a replacement actor or broader scope.
+11. **Pilot entry is authless, not authority-less.** The browser performs no production authentication or device/session bootstrap for this proof. The server configuration identifies one existing pilot actor and exact Supermarket/Outlet scope, and normal downstream authority checks use that identity/scope. The browser cannot supply a replacement actor or broader scope.
 12. **Capabilities are never fabricated from the requested operation.** A route requiring capability X cannot create an actor that automatically has X. Missing capability or wrong scope fails closed.
 13. **Pilot composition is centralized.** The fixed pilot actor/scope is established once at the V5 runtime edge and passed through normal server-owned V5 contracts rather than re-created independently across Operator routes and catalog modules.
 14. **Durable preparation reuses the existing #80 contract.** Bounded Gemini batches, persisted progress, bounded concurrency, structured-output validation, retry/resume, and restart survival remain required. Progress is measured over materialized Source SKU/enrichment work, not parser-row fetching. This spec changes the source-input implementation, not the durable-enrichment contract.
@@ -78,7 +78,7 @@ The acceptance authority for this specification is the real pilot first-catalog 
 ## Testing Decisions
 
 1. Tests verify behavior through public or explicitly agreed trusted interfaces, not private implementation helpers.
-2. The highest critical seam is the V5 HTTP application. One vertical import behavior test starts with a real CSV/XLSX payload and proves table detection, durable source evidence, Mapping Profile coordinates, and Source SKU outcomes without calling V4/Core or mocking an external parser feed.
+2. The highest critical seam is the V5 HTTP application. One vertical import behavior test starts with a real CSV/XLSX payload and proves table detection, durable source evidence, Mapping Profile coordinates, and Source SKU outcomes through the V5-owned import path without mocking an external parser feed.
 3. The V5 import-module behavior must include a supermarket-scale case large enough to prove that upload/parse/materialization is bounded and complete without a paginated network hop between parser evidence and Source SKU creation. Tests assert observable import behavior, not private iteration or SQL call counts.
 4. V5's public Source SKU/preparation behavior must produce deterministic Ready/error outcomes, preserve commerce truth, retain parser/source exceptions, distinguish malformed-present rows from absent rows, detect mapping/layout drift, and reconcile review counts with the V5 Import Snapshot evidence.
 5. Existing V5 Source SKU and catalog-publication behavior tests remain prior art; they should be adapted to feed the V5-owned import path rather than preserve a legacy parser-bridge abstraction solely for test convenience.
@@ -96,10 +96,10 @@ The acceptance authority for this specification is the real pilot first-catalog 
 ## Out of Scope
 
 - Recurring next-day inventory reuse and #82 acceptance.
-- Production OTP/Kratos, device binding, session bootstrap, step-up auth, or public self-service signup.
+- Production authentication, device/session bootstrap, step-up auth, or public self-service signup.
 - Creating or configuring a new supermarket/outlet as part of this proof.
 - Location/serviceability, weekly hours, fulfilment expansion, pickup admission, Razorpay Route, printers, team provisioning, notifications, or broader Operator workspace productionization.
-- Reusing, extending, or depending on V4/Core upload, parser, persistence, API, auth, or service architecture for the V5 import path.
+- External parser/service bridges that are not required by the V5 product contract.
 - A generic raw-workbook browsing interface outside the V5 import module.
 - Parser microservices or a network source-projection layer between V5 parsing and Source SKU materialization.
 - Replacing the V5 Mapping Profile model with a legacy mapping model merely to reuse existing infrastructure.
@@ -108,7 +108,7 @@ The acceptance authority for this specification is the real pilot first-catalog 
 
 ## Further Notes
 
-- V5-001 defines the architecture foundation: V5 is a self-contained TypeScript reboot. Under the current V5 architecture rules, V5 design is derived from V5 requirements, V5 specs, V5 domain language, and current V5 code; V4/Core architecture is neither an implementation dependency nor a design reference. V5-002 remains the business authority for catalog/import semantics, and V5-003 remains the Operator UX/design authority. This specification governs only the narrow Issue #83 pilot first-catalog proof and must not be used to redefine the full Phase 1 Owner Run.
+- V5-001 defines the architecture foundation: V5 is a self-contained TypeScript reboot whose design is derived from V5 requirements, V5 specs, V5 domain language, and current V5 code. V5-002 remains the business authority for catalog/import semantics, and V5-003 remains the Operator UX/design authority. This specification governs only the narrow Issue #83 pilot first-catalog proof and must not be used to redefine the full Phase 1 Owner Run.
 - The failed #83 attempt remains useful evidence only for what **not** to preserve: making V5 consume a legacy paginated parser-row/raw-value path created network/rate-limit coupling, leaked parser representation into Source SKU logic, and made parser-error accounting difficult. The corrected design does not deepen that legacy seam; it removes the dependency and places the required behavior inside V5's existing TypeScript import architecture.
 - V5-002 already specifies the desired shape: CSV/XLSX table detection + deterministic parse/normalization behind one import module, followed by Mapping Profile confirmation and Source SKU validation. Ticketing should deepen that V5 module rather than translate legacy parser/service structure.
 - The pilot first-catalog proof may use a local pilot composition, but local convenience must not create demo catalog state, fixture-only routes, manual database repair, or weaker Supermarket/Outlet isolation.
