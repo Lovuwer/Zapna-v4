@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp, createCatalogState, type CatalogState, type SourceSkuPreviewBackend } from "./app.js";
+import { buildApp, createCatalogState, type CatalogState, type SourceSkuPreviewBackend } from "./app-test-support.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "GROUP", "MRP", "SELLINGPRICE", "STOCK"];
 const TARGETS = ["item_code", "barcode", "display_name", "category", "mrp_paise", "selling_price_paise", "stock_quantity"];

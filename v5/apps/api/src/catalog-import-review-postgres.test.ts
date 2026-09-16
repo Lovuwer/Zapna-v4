@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApp, createPostgresCatalogState, type SourceSkuPreviewBackend } from "./app.js";
+import { buildApp, createPostgresCatalogState, type SourceSkuPreviewBackend } from "./app-test-support.js";
 
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK", "BRAND"] as const;

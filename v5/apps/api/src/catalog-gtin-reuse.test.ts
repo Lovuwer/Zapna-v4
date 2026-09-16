@@ -4,7 +4,7 @@ import {
   buildApp,
   createCatalogState,
   type SourceSkuPreviewBackend,
-} from "./app.js";
+} from "./app-test-support.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "CATEGORY", "MRP", "SELLINGPRICE", "STOCK"];
 const TARGETS = [

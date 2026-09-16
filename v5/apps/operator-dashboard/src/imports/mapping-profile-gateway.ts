@@ -6,92 +6,16 @@ import {
   type CatalogState,
   type MappingProfileAuthorizationInput,
   type MappingProfileAuthorizationResult,
-  type SourceSkuPreviewBackend,
 } from "@zapna/v5-api";
-import { createOperatorDashboardApiClient, type OperatorApiResult } from "../api-client";
+import { createOperatorDashboardApiClient } from "../api-client";
 import { bootstrapOperatorSession } from "../auth/operator-session-bootstrap";
 import { parseOperatorApiRuntimeConfig } from "../config/operator-runtime-config";
-
-const sourceSkuPreviewBackend: SourceSkuPreviewBackend = {
-  readParseRunSummary: async (input) => {
-    const transport = createForwardedOperatorTransport(input.headers);
-    if (!transport.ok) return { ok: false, problem: sourceBackendProblem(transport.failure) };
-
-    const response = await transport.api.readParseRun({
-      parseRunId: input.parseRunId,
-      scope: { storeId: input.storeId, outletId: input.outletId },
-    });
-    if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
-
-    const version = response.data.version;
-    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
-      return { ok: false, problem: sourceBackendContractProblem() };
-    }
-    if (typeof response.data.created_at !== "string") {
-      return { ok: false, problem: sourceBackendContractProblem() };
-    }
-    const stagedRowCount = (response.data as { row_count_staged?: unknown }).row_count_staged;
-    return {
-      ok: true,
-      data: {
-        parseRunId: response.data.parse_run_id,
-        version,
-        state: response.data.state,
-        ...(typeof stagedRowCount === "number" ? { stagedRowCount } : {}),
-        createdAt: response.data.created_at,
-      },
-    };
-  },
-  listParseRows: async (input) => {
-    const transport = createForwardedOperatorTransport(input.headers);
-    if (!transport.ok) return { ok: false, problem: sourceBackendProblem(transport.failure) };
-
-    const response = await transport.api.listParseRows({
-      parseRunId: input.parseRunId,
-      scope: { storeId: input.storeId, outletId: input.outletId },
-      pageSize: input.pageSize,
-      ...(input.cursor ? { cursor: input.cursor } : {}),
-      ...(input.includeRaw === true ? { includeRaw: true } : {}),
-    });
-    if (!response.ok) return { ok: false, problem: sourceBackendApiProblem(response) };
-
-    return {
-      ok: true,
-      data: {
-        items: response.data.rows.map((row) => {
-          const normalizedValues: Record<string, string> = {};
-          for (const [sourceRef, value] of Object.entries(row.normalized_values)) {
-            if (typeof value === "string") normalizedValues[sourceRef] = value;
-          }
-          const rawValues: Record<string, string> = {};
-          if (row.raw_values) {
-            for (const [sourceRef, value] of Object.entries(row.raw_values)) {
-              if (typeof value === "string") rawValues[sourceRef] = value;
-            }
-          }
-          return {
-            stagedRowId: row.staged_row_id,
-            sourceSheetName: row.source_sheet_name,
-            sourceColumns: row.source_columns,
-            rowNumber: row.source_row_number,
-            rowHash: row.row_hash,
-            normalizedValues,
-            ...(row.raw_values ? { rawValues } : {}),
-            issueCodes: row.parser_errors.map((error) => error.code),
-          };
-        }),
-        ...(response.data.page.next_cursor ? { nextCursor: response.data.page.next_cursor } : {}),
-      },
-    };
-  },
-};
 
 export function createMappingProfileGateway(
   catalogState: CatalogState = createPostgresCatalogState(),
 ): (request: Request) => Promise<Response> {
   const mappingApp = buildApp({
     authorizeMappingProfile,
-    sourceSkuPreviewBackend,
     catalogState,
     productImageProcessor: productImageProcessorFromEnvironment(),
   });
@@ -247,38 +171,6 @@ function createForwardedOperatorTransport(
   });
 
   return { ok: true, api, deviceBindingProof };
-}
-
-function sourceBackendProblem(
-  failure: Exclude<MappingProfileAuthorizationResult, { ok: true }>,
-): Parameters<SourceSkuPreviewBackend["readParseRunSummary"]>[0] extends never
-  ? never
-  : { statusCode: 401 | 403 | 404 | 409 | 503; code: string; title: string } {
-  return {
-    statusCode: failure.statusCode,
-    code: failure.code,
-    title: failure.title,
-  };
-}
-
-function sourceBackendApiProblem<T>(
-  response: Extract<OperatorApiResult<T>, { ok: false }>,
-): { statusCode: 401 | 403 | 404 | 409 | 503; code: string; title: string } {
-  const status = response.status ?? response.error.status;
-  const statusCode = status === 401 || status === 403 || status === 404 || status === 409 ? status : 503;
-  return {
-    statusCode,
-    code: response.error.code,
-    title: response.error.title,
-  };
-}
-
-function sourceBackendContractProblem(): { statusCode: 503; code: string; title: string } {
-  return {
-    statusCode: 503,
-    code: "contract.incompatible",
-    title: "The staged inventory service returned an incompatible parse projection.",
-  };
 }
 
 function unauthorized(): Exclude<MappingProfileAuthorizationResult, { ok: true }> {

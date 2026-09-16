@@ -9,11 +9,21 @@ import {
   type ProductImageProcessor,
 } from "./product-imagery.js";
 import {
-  decorateSourceSkuPreviewBackend,
-  type SourceSkuPreviewBackend,
-} from "./source-sku-preview.js";
+  registerImportSnapshotRoutes,
+  type ImportModule,
+  type PilotAuthorityProvider,
+} from "./import-snapshot.js";
 
-export type { SourceSkuPreviewBackend } from "./source-sku-preview.js";
+export {
+  createMemoryImportModule,
+  createPostgresImportModule,
+  operatorWebOriginFromEnvironment,
+  pilotAuthorityProviderFromEnvironment,
+  type ImportModule,
+  type ImportMappingInput,
+  type PilotAuthority,
+  type PilotAuthorityProvider,
+} from "./import-snapshot.js";
 export type { ProductImageProcessor } from "./product-imagery.js";
 export {
   createGeminiProductImageProcessor,
@@ -48,7 +58,9 @@ export type MappingProfileAuthorizer = (
 
 export type BuildAppOptions = Readonly<{
   authorizeMappingProfile?: MappingProfileAuthorizer;
-  sourceSkuPreviewBackend?: SourceSkuPreviewBackend;
+  importModule?: ImportModule;
+  pilotAuthorityProvider?: PilotAuthorityProvider;
+  operatorWebOrigin?: string | null;
   catalogState?: CatalogState;
   gtinReferenceLookup?: GtinReferenceLookup;
   productImageProcessor?: ProductImageProcessor;
@@ -132,10 +144,10 @@ export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
   const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
   const catalogState = options.catalogState ?? createCatalogState();
-  decorateSourceSkuPreviewBackend(app, options.sourceSkuPreviewBackend);
 
   app.addHook("onClose", async () => {
     options.gtinReferenceLookup?.close();
+    await options.importModule?.close();
     await catalogState.close();
   });
 
@@ -173,6 +185,12 @@ export function buildApp(options: BuildAppOptions = {}) {
   }));
 
   registerCustomerCatalogRoutes(app, catalogState);
+  registerImportSnapshotRoutes(
+    app,
+    options.importModule,
+    options.pilotAuthorityProvider,
+    options.operatorWebOrigin,
+  );
   registerMappingProfileRoutes(app, catalogState, options.gtinReferenceLookup);
   registerProductImageryRoutes(app, catalogState, options.productImageProcessor);
 

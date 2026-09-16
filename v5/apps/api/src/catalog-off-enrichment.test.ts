@@ -7,7 +7,7 @@ import {
   buildApp,
   createCatalogState,
   type SourceSkuPreviewBackend,
-} from "./app.js";
+} from "./app-test-support.js";
 import {
   openOpenFoodFactsReferenceIndex,
   prepareOpenFoodFactsReferenceIndex,
