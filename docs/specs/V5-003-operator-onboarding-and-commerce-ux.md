@@ -14,7 +14,7 @@ The current implementation milestone intentionally proves **one thing only**: an
 
 For this milestone, the Owner starts from an already-provisioned pilot Supermarket and Outlet and opens the configured pilot Operator runtime. Production authentication, device/session bootstrap, and related identity hardening are deliberately deferred for this acceptance proof; the runtime is still bound server-side to one existing pilot actor and exact Supermarket/Outlet scope, and downstream authority remains server-owned. The Owner completes this narrow path:
 
-`open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> confirm only genuine mapping exceptions -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
+`open configured pilot runtime -> upload inventory -> confirm detected table / Source Product Identity -> review and explicitly confirm the first Mapping Profile, resolving only genuine mapping exceptions in detail -> durable catalog preparation -> Ready / Needs attention / Excluded review -> actual customer preview -> publish Ready products -> verify those exact products in the real Customer app`
 
 This slice does **not** require productionizing the rest of the prototype before the catalog proof can pass. Store creation, public self-service signup, location/serviceability setup, fulfilment configuration, pickup admission, Razorpay Route, printer transport, team provisioning, new-order notification delivery/preferences, account-menu work, recurring inventory, and broader Operator-workspace behavior are deferred unless a separate issue explicitly brings them into scope.
 
@@ -126,13 +126,14 @@ The target value-first order is:
 2. Confirm customer-facing store name and essential contact.
 3. Upload inventory early.
 4. Detect/confirm the product table and Source Product Identity.
-5. Begin server-owned catalog preparation.
-6. While preparation continues, configure outlet location, delivery area, operating hours, commercial terms, and basic order behavior.
-7. Review Ready / Needs attention / Excluded outcomes.
-8. Preview the actual customer store.
-9. Complete any legally required activation details that have not already been satisfied.
-10. Publish Ready products.
-11. Enter the live Operator workspace.
+5. Review the proposed Mapping Profile as a summary and explicitly confirm it; only uncertain mappings require detailed exception work.
+6. Begin server-owned catalog preparation.
+7. While preparation continues, configure outlet location, delivery area, operating hours, commercial terms, and basic order behavior.
+8. Review Ready / Needs attention / Excluded outcomes.
+9. Preview the actual customer store.
+10. Complete any legally required activation details that have not already been satisfied.
+11. Publish Ready products.
+12. Enter the live Operator workspace.
 
 The product may vary exact screen ordering when server state makes a later step ready earlier, but it must preserve the principle that the owner reaches visible catalog value quickly and is not forced through unrelated administration first.
 
