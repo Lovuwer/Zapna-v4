@@ -1247,6 +1247,7 @@ function looksNumeric(value: string): boolean {
 type SourceTable = Readonly<{
   sheetName: string;
   rows: readonly (readonly string[])[];
+  implicitTrailingBlanks: boolean;
 }>;
 
 async function readSourceTables(
@@ -1268,6 +1269,7 @@ async function readSourceTables(
     return [{
       sheetName: "CSV",
       rows,
+      implicitTrailingBlanks: false,
     }];
   }
   validateXlsxArchive(bytes);
@@ -1288,7 +1290,11 @@ async function readSourceTables(
     const rows = worksheetRows(worksheet);
     validateSourceRows(rows, worksheet.name);
     if (rows.some((row) => row.some((value) => value.trim() !== ""))) {
-      tables.push({ sheetName: worksheet.name, rows });
+      tables.push({
+        sheetName: worksheet.name,
+        rows,
+        implicitTrailingBlanks: true,
+      });
     }
   }
   if (tables.length === 0) {
@@ -1345,6 +1351,7 @@ function buildSourceEvidence(
   rows: readonly (readonly string[])[],
   headerIndex: number,
   headerWidth: number,
+  implicitTrailingBlanks: boolean,
 ): readonly SourceEvidenceRow[] {
   const evidence: SourceEvidenceRow[] = [];
   for (let index = headerIndex + 1; index < rows.length; index += 1) {
@@ -1354,7 +1361,7 @@ function buildSourceEvidence(
       .slice(headerWidth)
       .filter((value) => value.trim() !== "");
     const issues: SourceEvidenceIssue[] = [];
-    if (values.length < headerWidth || extraValues.length > 0) {
+    if ((!implicitTrailingBlanks && values.length < headerWidth) || extraValues.length > 0) {
       issues.push({
         code: "import_snapshot.column_count_mismatch",
         message: "This row does not match the selected header column count.",
@@ -1389,6 +1396,7 @@ async function prepareTableSelection(
     resolved.table.rows,
     resolved.headerIndex,
     resolved.headers.length,
+    resolved.table.implicitTrailingBlanks,
   );
   const parserError = evidence.filter((row) => row.issues.length > 0).length;
   const selection: ImportSnapshotSelection = {
@@ -2040,6 +2048,7 @@ function validateSourceRows(
 }
 
 type ZipDirectoryEntry = Readonly<{
+  name: string;
   method: number;
   compressedSize: number;
   uncompressedSize: number;
@@ -2086,10 +2095,16 @@ function validateXlsxArchive(bytes: Buffer): void {
     const localHeaderOffset = view.getUint32(offset + 42, true);
     const nextOffset = offset + 46 + nameLength + extraLength + commentLength;
     if (nextOffset > view.byteLength) throw unsafeXlsx("XLSX ZIP directory");
-    entries.push({ method, compressedSize, uncompressedSize, localHeaderOffset });
+    const name = bytes.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
+    entries.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset });
     offset = nextOffset;
   }
-  for (const entry of entries) validateZipEntryExpansion(bytes, entry);
+  for (const entry of entries) {
+    const expanded = readZipEntryExpansion(bytes, entry);
+    if (/^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name)) {
+      validateXlsxWorksheetXmlBounds(expanded);
+    }
+  }
 }
 
 function hasZipRecordSignature(bytes: Buffer): boolean {
@@ -2113,7 +2128,7 @@ function looksLikeZipArchive(bytes: Buffer): boolean {
     view.getUint32(centralOffset, true) === 0x02014b50;
 }
 
-function validateZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): void {
+function readZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): Buffer {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const localOffset = entry.localHeaderOffset;
   if (
@@ -2129,7 +2144,7 @@ function validateZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): voi
   const compressed = bytes.subarray(dataStart, dataEnd);
   if (entry.method === 0) {
     if (compressed.length !== entry.uncompressedSize) throw unsafeXlsx("XLSX ZIP entry size");
-    return;
+    return compressed;
   }
   if (entry.method !== 8) throw unsafeXlsx("XLSX ZIP compression");
   let inflated: Buffer;
@@ -2146,6 +2161,418 @@ function validateZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): voi
   if (inflated.length !== entry.uncompressedSize) {
     throw unsafeXlsx("XLSX ZIP expanded size");
   }
+  return inflated;
+}
+
+function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
+  let offset = 0;
+  let rowCount = 0;
+  let cellCount = 0;
+  let mergedCellCount = 0;
+  let cellsInRow = 0;
+
+  while (offset < xml.length) {
+    const tagStart = xml.indexOf(0x3c, offset);
+    if (tagStart === -1) return;
+    const tag = readXmlStartTag(xml, tagStart);
+    if (!tag) {
+      offset = tagStart + 1;
+      continue;
+    }
+
+    if (xmlLocalNameEquals(xml, tag, "row")) {
+      rowCount += 1;
+      cellsInRow = 0;
+      if (rowCount > MAX_SOURCE_ROWS) throw xlsxTableTooLarge();
+      const rowReference = parsePositiveXmlAttribute(
+        xml,
+        tag.nameEnd,
+        tag.tagEnd,
+        "r",
+      );
+      if (rowReference !== null && rowReference > MAX_SOURCE_ROWS) {
+        throw xlsxTableTooLarge();
+      }
+      offset = tag.tagEnd + 1;
+      continue;
+    }
+
+    if (xmlLocalNameEquals(xml, tag, "c")) {
+      cellCount += 1;
+      cellsInRow += 1;
+      if (
+        cellCount > MAX_SOURCE_CELLS ||
+        cellCount + mergedCellCount > MAX_SOURCE_CELLS ||
+        cellsInRow > MAX_SOURCE_COLUMNS
+      ) {
+        throw xlsxTableTooLarge();
+      }
+      const reference = parseCellReferenceXmlAttribute(
+        xml,
+        tag.nameEnd,
+        tag.tagEnd,
+      );
+      if (
+        reference &&
+        (reference.column > MAX_SOURCE_COLUMNS || reference.row > MAX_SOURCE_ROWS)
+      ) {
+        throw xlsxTableTooLarge();
+      }
+      offset = tag.tagEnd + 1;
+      continue;
+    }
+
+    if (xmlLocalNameEquals(xml, tag, "mergeCell")) {
+      const range = parseCellRangeXmlAttribute(
+        xml,
+        tag.nameEnd,
+        tag.tagEnd,
+      );
+      if (range) {
+        if (
+          range.bottom > MAX_SOURCE_ROWS ||
+          range.right > MAX_SOURCE_COLUMNS
+        ) throw xlsxTableTooLarge();
+        const area = (range.bottom - range.top + 1) *
+          (range.right - range.left + 1);
+        if (
+          !Number.isSafeInteger(area) ||
+          area > MAX_SOURCE_CELLS ||
+          mergedCellCount > MAX_SOURCE_CELLS - area ||
+          cellCount > MAX_SOURCE_CELLS - mergedCellCount - area
+        ) throw xlsxTableTooLarge();
+        mergedCellCount += area;
+      }
+      offset = tag.tagEnd + 1;
+      continue;
+    }
+
+    if (xmlLocalNameEquals(xml, tag, "col")) {
+      const min = parsePositiveXmlAttribute(
+        xml,
+        tag.nameEnd,
+        tag.tagEnd,
+        "min",
+      );
+      const max = parsePositiveXmlAttribute(
+        xml,
+        tag.nameEnd,
+        tag.tagEnd,
+        "max",
+      );
+      if (
+        (min !== null && min > MAX_SOURCE_COLUMNS) ||
+        (max !== null && max > MAX_SOURCE_COLUMNS)
+      ) throw xlsxTableTooLarge();
+      offset = tag.tagEnd + 1;
+      continue;
+    }
+
+    offset = tag.tagEnd + 1;
+  }
+}
+
+type XmlStartTag = Readonly<{
+  localNameStart: number;
+  nameEnd: number;
+  tagEnd: number;
+}>;
+
+function readXmlStartTag(xml: Buffer, tagStart: number): XmlStartTag | null {
+  let index = tagStart + 1;
+  const first = xml[index];
+  if (
+    first === undefined ||
+    first === 0x2f ||
+    first === 0x21 ||
+    first === 0x3f
+  ) return null;
+
+  let localNameStart = index;
+  const nameStart = index;
+  while (index < xml.length && !xmlTagBoundary(xml[index])) {
+    if (xml[index] === 0x3a) localNameStart = index + 1;
+    index += 1;
+  }
+  if (index === nameStart || localNameStart >= index) return null;
+  const tagEnd = findXmlStartTagEnd(xml, index);
+  if (tagEnd === -1) throw malformedXlsx();
+  return { localNameStart, nameEnd: index, tagEnd };
+}
+
+function findXmlStartTagEnd(xml: Buffer, start: number): number {
+  let quote: number | null = null;
+  for (let index = start; index < xml.length; index += 1) {
+    const value = xml[index]!;
+    if (quote !== null) {
+      if (value === quote) quote = null;
+      continue;
+    }
+    if (value === 0x22 || value === 0x27) {
+      quote = value;
+      continue;
+    }
+    if (value === 0x3e) return index;
+  }
+  return -1;
+}
+
+function xmlLocalNameEquals(xml: Buffer, tag: XmlStartTag, expected: string): boolean {
+  if (tag.nameEnd - tag.localNameStart !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (xml[tag.localNameStart + index] !== expected.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function xmlTagBoundary(value: number | undefined): boolean {
+  return value === 0x20 ||
+    value === 0x09 ||
+    value === 0x0a ||
+    value === 0x0d ||
+    value === 0x2f ||
+    value === 0x3e;
+}
+
+function parsePositiveXmlAttribute(
+  xml: Buffer,
+  start: number,
+  end: number,
+  attributeName: string,
+): number | null {
+  const range = findXmlAttributeRange(xml, start, end, attributeName);
+  if (!range) return null;
+  const decoded = decodeXmlAttributeAscii(xml, range.start, range.end, 64);
+  if (decoded === null) throw malformedXlsx();
+  const value = Number.parseInt(decoded, 10);
+  if (!Number.isFinite(value) || value < 1) throw malformedXlsx();
+  return Number.isSafeInteger(value) ? value : Number.MAX_SAFE_INTEGER;
+}
+
+function parseCellReferenceXmlAttribute(
+  xml: Buffer,
+  start: number,
+  end: number,
+): Readonly<{ column: number; row: number }> | null {
+  const range = findXmlAttributeRange(xml, start, end, "r");
+  if (!range) return null;
+  const decoded = decodeXmlAttributeAscii(xml, range.start, range.end, 64);
+  if (decoded === null) throw malformedXlsx();
+  const reference = parseCellReferenceText(decoded);
+  if (!reference) throw malformedXlsx();
+  return reference;
+}
+
+function parseCellRangeXmlAttribute(
+  xml: Buffer,
+  start: number,
+  end: number,
+): Readonly<{
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}> | null {
+  const range = findXmlAttributeRange(xml, start, end, "ref");
+  if (!range) throw malformedXlsx();
+  const decoded = decodeXmlAttributeAscii(xml, range.start, range.end, 64);
+  if (!decoded) throw malformedXlsx();
+  const separator = decoded.indexOf(":");
+  const secondSeparator = separator === -1
+    ? -1
+    : decoded.indexOf(":", separator + 1);
+  const first = parseCellReferenceText(
+    separator === -1 ? decoded : decoded.slice(0, separator),
+  );
+  const second = separator === -1
+    ? first
+    : parseCellReferenceText(decoded.slice(
+      separator + 1,
+      secondSeparator === -1 ? decoded.length : secondSeparator,
+    ));
+  if (!first || !second) throw malformedXlsx();
+  return {
+    top: Math.min(first.row, second.row),
+    left: Math.min(first.column, second.column),
+    bottom: Math.max(first.row, second.row),
+    right: Math.max(first.column, second.column),
+  };
+}
+
+function parseCellReferenceText(
+  value: string,
+): Readonly<{ column: number; row: number }> | null {
+  const match = /^\$?([A-Za-z]+)\$?([1-9]\d*)$/.exec(value);
+  if (!match) return null;
+  let column = 0;
+  for (const char of match[1]!) {
+    const upper = char.toUpperCase().charCodeAt(0);
+    column = column * 26 + (upper - 0x40);
+    if (!Number.isSafeInteger(column)) return null;
+  }
+  const row = Number(match[2]);
+  if (!Number.isSafeInteger(row) || row < 1) return null;
+  return { column, row };
+}
+
+function decodeXmlAttributeAscii(
+  xml: Buffer,
+  start: number,
+  end: number,
+  maxCharacters: number,
+): string | null {
+  let result = "";
+  let index = start;
+  while (index < end) {
+    if (result.length >= maxCharacters) return null;
+    const character = readXmlAttributeAsciiCharacter(xml, index, end);
+    if (!character) return null;
+    result += String.fromCharCode(character.value);
+    index = character.next;
+  }
+  return result;
+}
+
+function readXmlAttributeAsciiCharacter(
+  xml: Buffer,
+  index: number,
+  end: number,
+): Readonly<{ value: number; next: number }> | null {
+  if (index >= end) return null;
+  const literal = xml[index]!;
+  if (literal !== 0x26) {
+    return literal <= 0x7f ? { value: literal, next: index + 1 } : null;
+  }
+
+  const semicolon = xml.indexOf(0x3b, index + 1);
+  if (semicolon === -1 || semicolon >= end) return null;
+  const entityStart = index + 1;
+  const entityEnd = semicolon;
+  let value: number | null = null;
+
+  if (xml[entityStart] === 0x23) {
+    let cursor = entityStart + 1;
+    let radix = 10;
+    if (xml[cursor] === 0x78 || xml[cursor] === 0x58) {
+      radix = 16;
+      cursor += 1;
+    }
+    if (cursor >= entityEnd) return null;
+    let decoded = 0;
+    for (; cursor < entityEnd; cursor += 1) {
+      const digit = xmlEntityDigit(xml[cursor]!, radix);
+      if (digit === null) return null;
+      decoded = decoded * radix + digit;
+      if (decoded > 0x10ffff) return null;
+    }
+    value = decoded;
+  } else if (xmlEntityEquals(xml, entityStart, entityEnd, "amp")) {
+    value = 0x26;
+  } else if (xmlEntityEquals(xml, entityStart, entityEnd, "lt")) {
+    value = 0x3c;
+  } else if (xmlEntityEquals(xml, entityStart, entityEnd, "gt")) {
+    value = 0x3e;
+  } else if (xmlEntityEquals(xml, entityStart, entityEnd, "quot")) {
+    value = 0x22;
+  } else if (xmlEntityEquals(xml, entityStart, entityEnd, "apos")) {
+    value = 0x27;
+  }
+
+  if (value === null || value > 0x7f) return null;
+  return { value, next: semicolon + 1 };
+}
+
+function xmlEntityDigit(value: number, radix: number): number | null {
+  if (value >= 0x30 && value <= 0x39) return value - 0x30;
+  if (radix === 16 && value >= 0x41 && value <= 0x46) return value - 0x41 + 10;
+  if (radix === 16 && value >= 0x61 && value <= 0x66) return value - 0x61 + 10;
+  return null;
+}
+
+function xmlEntityEquals(
+  xml: Buffer,
+  start: number,
+  end: number,
+  expected: string,
+): boolean {
+  if (end - start !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (xml[start + index] !== expected.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function findXmlAttributeRange(
+  xml: Buffer,
+  start: number,
+  end: number,
+  attributeName: string,
+): Readonly<{ start: number; end: number }> | null {
+  let index = start;
+  while (index < end) {
+    while (index < end && xmlWhitespace(xml[index])) index += 1;
+    if (index >= end || xml[index] === 0x2f) return null;
+
+    const nameStart = index;
+    while (
+      index < end &&
+      !xmlWhitespace(xml[index]) &&
+      xml[index] !== 0x3d &&
+      xml[index] !== 0x2f
+    ) index += 1;
+    const nameEnd = index;
+    while (index < end && xmlWhitespace(xml[index])) index += 1;
+    if (xml[index] !== 0x3d) {
+      index = Math.max(index + 1, nameEnd + 1);
+      continue;
+    }
+    index += 1;
+    while (index < end && xmlWhitespace(xml[index])) index += 1;
+    const quote = xml[index];
+    if (quote !== 0x22 && quote !== 0x27) {
+      index += 1;
+      continue;
+    }
+    const valueStart = index + 1;
+    const valueEnd = xml.indexOf(quote, valueStart);
+    if (valueEnd === -1 || valueEnd > end) return null;
+    if (xmlAsciiRangeEquals(xml, nameStart, nameEnd, attributeName)) {
+      return { start: valueStart, end: valueEnd };
+    }
+    index = valueEnd + 1;
+  }
+  return null;
+}
+
+function xmlAsciiRangeEquals(
+  xml: Buffer,
+  start: number,
+  end: number,
+  expected: string,
+): boolean {
+  if (end - start !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (xml[start + index] !== expected.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function xmlWhitespace(value: number | undefined): boolean {
+  return value === 0x20 || value === 0x09 || value === 0x0a || value === 0x0d;
+}
+
+function xlsxTableTooLarge(): UnsupportedImportFile {
+  return new UnsupportedImportFile(
+    "import_snapshot.table_too_large",
+    "The workbook table exceeds the bounded row, column, or cell limit.",
+  );
+}
+
+function malformedXlsx(): UnsupportedImportFile {
+  return new UnsupportedImportFile(
+    "import_snapshot.malformed_xlsx",
+    "The XLSX workbook could not be read.",
+  );
 }
 
 function findZipEnd(view: DataView): number {

@@ -252,6 +252,313 @@ test("POST import-snapshots detects the real supermarket-scale XLSX without prep
   }
 });
 
+test("XLSX worksheet bounds are enforced before ExcelJS workbook materialization", async () => {
+  const oversizedWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${"<row/>".repeat(200_001)}</sheetData></worksheet>`,
+  );
+  const bytes = storedZipArchive("xl/worksheets/sheet1.xml", oversizedWorksheet);
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "too-many-xlsx-rows.xlsx",
+        "idempotency-key": "too-many-xlsx-rows",
+      },
+      payload: bytes,
+    });
+
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.table_too_large");
+  } finally {
+    await app.close();
+  }
+});
+
+test("XLSX worksheet bounds cannot be bypassed with namespace-prefixed row tags", async () => {
+  const oversizedWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>${"<x:row/>".repeat(200_001)}</x:sheetData></x:worksheet>`,
+  );
+  const bytes = storedZipArchive("xl/worksheets/sheet1.xml", oversizedWorksheet);
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "prefixed-too-many-xlsx-rows.xlsx",
+        "idempotency-key": "prefixed-too-many-xlsx-rows",
+      },
+      payload: bytes,
+    });
+
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.table_too_large");
+  } finally {
+    await app.close();
+  }
+});
+
+test("XLSX worksheet reference bounds tolerate legal XML whitespace around equals", async () => {
+  const cases = [
+    {
+      id: "sparse-row",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r = "200001"><c r = "A200001"/></row></sheetData></worksheet>`,
+    },
+    {
+      id: "wide-cell",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r = "1"><c r = "AAA1"/></row></sheetData></worksheet>`,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = storedZipArchive(
+      "xl/worksheets/sheet1.xml",
+      Buffer.from(testCase.xml),
+    );
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `${testCase.id}.xlsx`,
+          "idempotency-key": `xlsx-ref-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX worksheet reference bounds decode XML character references before loading", async () => {
+  const cases = [
+    {
+      id: "encoded-row",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="20000&#49;"><c r="A20000&#49;"/></row></sheetData></worksheet>`,
+    },
+    {
+      id: "encoded-column",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="AA&#x41;1"/></row></sheetData></worksheet>`,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = storedZipArchive(
+      "xl/worksheets/sheet1.xml",
+      Buffer.from(testCase.xml),
+    );
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `${testCase.id}.xlsx`,
+          "idempotency-key": `xlsx-ref-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX row bounds follow ExcelJS parseInt semantics before loading", async () => {
+  const cases = [
+    { id: "leading-space", rowReference: " 200001" },
+    { id: "leading-plus", rowReference: "+200001" },
+    { id: "numeric-prefix", rowReference: "200001ignored" },
+  ] as const;
+
+  for (const testCase of cases) {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="${testCase.rowReference}"><c r="A1"/></row></sheetData></worksheet>`;
+    const bytes = storedZipArchive("xl/worksheets/sheet1.xml", Buffer.from(xml));
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `${testCase.id}.xlsx`,
+          "idempotency-key": `xlsx-row-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX worksheet reference bounds ignore greater-than signs inside quoted attributes", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row probe=">" r="200001"><c r="A200001"/></row></sheetData></worksheet>`;
+  const bytes = storedZipArchive("xl/worksheets/sheet1.xml", Buffer.from(xml));
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "quoted-greater-than.xlsx",
+        "idempotency-key": "quoted-greater-than",
+      },
+      payload: bytes,
+    });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.table_too_large");
+  } finally {
+    await app.close();
+  }
+});
+
+test("XLSX merge ranges are bounded before ExcelJS expands merged cells", async () => {
+  const cases = [
+    {
+      id: "merged-row-limit",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1"/></x:row></x:sheetData><x:mergeCells><x:mergeCell probe=">" ref = "A1:A20000&#49;"/></x:mergeCells></x:worksheet>`,
+    },
+    {
+      id: "merged-cell-budget",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"/></row></sheetData><mergeCells><mergeCell ref="A1:IV20000"/></mergeCells></worksheet>`,
+    },
+    {
+      id: "merged-extra-segment",
+      xml: `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"/></row></sheetData><mergeCells><mergeCell ref="A1:A200001:ignored"/></mergeCells></worksheet>`,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = storedZipArchive(
+      "xl/worksheets/sheet1.xml",
+      Buffer.from(testCase.xml),
+    );
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `${testCase.id}.xlsx`,
+          "idempotency-key": `xlsx-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX column definition ranges are bounded before ExcelJS expands columns", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="100000" width="10"/></cols><sheetData><row r="1"><c r="A1"><v>1001</v></c></row><row r="2"><c r="A2"><v>1002</v></c></row></sheetData></worksheet>`;
+  const bytes = storedZipArchive("xl/worksheets/sheet1.xml", Buffer.from(xml));
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "oversized-column-definition.xlsx",
+        "idempotency-key": "oversized-column-definition",
+      },
+      payload: bytes,
+    });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.table_too_large");
+  } finally {
+    await app.close();
+  }
+});
+
+test("XLSX trailing blank cells remain empty values instead of parser errors", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const stock = workbook.addWorksheet("Stock");
+  stock.addRow(["Item Code", "Name", "Rate", "Quantity"]);
+  stock.addRow(["1001", "Milk", "27"]);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "optional-trailing-cell.xlsx",
+        "idempotency-key": "optional-trailing-cell",
+      },
+      payload: bytes,
+    });
+    assert.equal(created.statusCode, 201, created.body);
+
+    const selected = await app.inject({
+      method: "PUT",
+      url: `/api/v1/operator/import-snapshots/${created.json().snapshotId}/table-selection`,
+      headers: { "content-type": "application/json" },
+      payload: {
+        expectedVersion: 1,
+        sheetName: "Stock",
+        headerRowNumber: 1,
+      },
+    });
+    assert.equal(selected.statusCode, 200, selected.body);
+    assert.deepEqual(selected.json().selection.counts, {
+      detected: 1,
+      parseValid: 1,
+      parserError: 0,
+    });
+
+    const evidence = [];
+    for await (const row of importModule.scanSourceEvidence({
+      authority: PILOT_AUTHORITY,
+      snapshotId: created.json().snapshotId,
+      expectedVersion: 2,
+    })) evidence.push(row);
+    assert.deepEqual(evidence[0]?.values, ["1001", "Milk", "27"]);
+    assert.deepEqual(evidence[0]?.issues, []);
+  } finally {
+    await app.close();
+  }
+});
+
 test("XLSX detection ignores non-table worksheets when another sheet has a stock table", async () => {
   const workbook = new ExcelJS.Workbook();
   const cover = workbook.addWorksheet("Instructions");
@@ -1393,6 +1700,55 @@ test("Postgres Import Snapshot survives API recreation without re-upload", {
     await secondApp.close();
   }
 });
+
+function storedZipArchive(name: string, payload: Buffer): Buffer {
+  const encoded = Buffer.from(name, "utf8");
+  const localSize = 30 + encoded.length + payload.length;
+  const centralSize = 46 + encoded.length;
+  const bytes = Buffer.alloc(localSize + centralSize + 22);
+  let offset = 0;
+
+  bytes.writeUInt32LE(0x04034b50, offset);
+  bytes.writeUInt16LE(20, offset + 4);
+  bytes.writeUInt16LE(0, offset + 6);
+  bytes.writeUInt16LE(0, offset + 8);
+  bytes.writeUInt32LE(0, offset + 14);
+  bytes.writeUInt32LE(payload.length, offset + 18);
+  bytes.writeUInt32LE(payload.length, offset + 22);
+  bytes.writeUInt16LE(encoded.length, offset + 26);
+  bytes.writeUInt16LE(0, offset + 28);
+  encoded.copy(bytes, offset + 30);
+  payload.copy(bytes, offset + 30 + encoded.length);
+
+  offset = localSize;
+  bytes.writeUInt32LE(0x02014b50, offset);
+  bytes.writeUInt16LE(20, offset + 4);
+  bytes.writeUInt16LE(20, offset + 6);
+  bytes.writeUInt16LE(0, offset + 8);
+  bytes.writeUInt16LE(0, offset + 10);
+  bytes.writeUInt32LE(0, offset + 16);
+  bytes.writeUInt32LE(payload.length, offset + 20);
+  bytes.writeUInt32LE(payload.length, offset + 24);
+  bytes.writeUInt16LE(encoded.length, offset + 28);
+  bytes.writeUInt16LE(0, offset + 30);
+  bytes.writeUInt16LE(0, offset + 32);
+  bytes.writeUInt16LE(0, offset + 34);
+  bytes.writeUInt16LE(0, offset + 36);
+  bytes.writeUInt32LE(0, offset + 38);
+  bytes.writeUInt32LE(0, offset + 42);
+  encoded.copy(bytes, offset + 46);
+
+  offset += centralSize;
+  bytes.writeUInt32LE(0x06054b50, offset);
+  bytes.writeUInt16LE(0, offset + 4);
+  bytes.writeUInt16LE(0, offset + 6);
+  bytes.writeUInt16LE(1, offset + 8);
+  bytes.writeUInt16LE(1, offset + 10);
+  bytes.writeUInt32LE(centralSize, offset + 12);
+  bytes.writeUInt32LE(localSize, offset + 16);
+  bytes.writeUInt16LE(0, offset + 20);
+  return bytes;
+}
 
 function declaredZipEntry(
   name: string,
