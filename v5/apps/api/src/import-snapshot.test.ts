@@ -142,6 +142,75 @@ test("CSV parsing rejects characters after a closing quote without breaking vali
   }
 });
 
+test("CSV parsing enforces row, column, and cell-count limits before later malformed content", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const cases = [
+      {
+        fileName: "too-many-rows.csv",
+        idempotencyKey: "csv-row-limit",
+        payload: `Item Code,Name\n${"1001,Milk\n".repeat(200_000)}1002,"Milk"x`,
+      },
+      {
+        fileName: "too-many-columns.csv",
+        idempotencyKey: "csv-column-limit",
+        payload: `${"Header,".repeat(256)}Header\n1002,"Milk"x`,
+      },
+      {
+        fileName: "too-many-cells.csv",
+        idempotencyKey: "csv-cell-limit",
+        payload: `${(`${",".repeat(255)}\n`).repeat(19_532)}1002,"Milk"x`,
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type": "text/csv",
+          "x-zapna-file-name": testCase.fileName,
+          "idempotency-key": testCase.idempotencyKey,
+        },
+        payload: testCase.payload,
+      });
+      assert.equal(response.statusCode, 422, `${testCase.fileName}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("CSV source values containing NUL are rejected before a snapshot is written", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "nul-source.csv",
+        "idempotency-key": "nul-source",
+      },
+      payload: "Item Code,Name\n1001,Milk\u0000",
+    });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.invalid_source_character");
+
+    const current = await app.inject({
+      method: "GET",
+      url: "/api/v1/operator/import-snapshots/current",
+    });
+    assert.equal(current.statusCode, 404, current.body);
+    assert.equal(current.json().code, "import_snapshot.not_found");
+  } finally {
+    await app.close();
+  }
+});
+
 test("POST import-snapshots detects the real supermarket-scale XLSX without preprocessing", async () => {
   const importModule = createMemoryImportModuleForTest();
   const app = buildApp({ importModule, pilotAuthorityProvider });
@@ -591,6 +660,66 @@ test("table selection persists complete source evidence and honest parser counts
       evidence[1]!.issues.map((issue) => issue.code),
       ["import_snapshot.column_count_mismatch"],
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test("table preview reads the operator-selected header from stored source bytes without mutating the snapshot", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "preview.csv",
+        "idempotency-key": "preview-selected-header",
+      },
+      payload: [
+        "Item Code,Name,MRP,Quantity",
+        "Store SKU,Item Name,Price,Stock",
+        "1001,Milk,30,4",
+      ].join("\n"),
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const snapshotId = created.json().snapshotId as string;
+    assert.deepEqual(created.json().detection.tables[0].headers, [
+      "Item Code",
+      "Name",
+      "MRP",
+      "Quantity",
+    ]);
+
+    const preview = await app.inject({
+      method: "GET",
+      url: `/api/v1/operator/import-snapshots/${snapshotId}/table-preview?expectedVersion=1&sheetName=CSV&headerRowNumber=2`,
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.deepEqual(preview.json(), {
+      sheetName: "CSV",
+      headerRowNumber: 2,
+      headers: ["Store SKU", "Item Name", "Price", "Stock"],
+      detectedRowCount: 1,
+    });
+
+    const invalidPreview = await app.inject({
+      method: "GET",
+      url: `/api/v1/operator/import-snapshots/${snapshotId}/table-preview?expectedVersion=1&sheetName=CSV&headerRowNumber=3`,
+    });
+    assert.equal(invalidPreview.statusCode, 422, invalidPreview.body);
+    assert.equal(invalidPreview.json().code, "import_snapshot.invalid_header_row");
+
+    const current = await app.inject({
+      method: "GET",
+      url: "/api/v1/operator/import-snapshots/current",
+    });
+    assert.equal(current.statusCode, 200, current.body);
+    assert.equal(current.json().snapshotId, snapshotId);
+    assert.equal(current.json().version, 1);
+    assert.equal(current.json().state, "awaiting_table_selection");
+    assert.equal(current.json().selection, undefined);
   } finally {
     await app.close();
   }
@@ -1109,6 +1238,23 @@ test("Postgres supermarket-scale XLSX persists complete bounded evidence through
     assert.equal(created.statusCode, 201, created.body);
     assert.ok(created.body.length < 10_000);
     const snapshotId = created.json().snapshotId as string;
+
+    const preview = await app.inject({
+      method: "GET",
+      url: `/api/v1/operator/import-snapshots/${snapshotId}/table-preview?expectedVersion=1&sheetName=FRESH637&headerRowNumber=1`,
+    });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.deepEqual(preview.json().headers, [
+      "Slno",
+      "Item Code",
+      "Commodity/Item",
+      "MRP",
+      "Tx%",
+      "Quantity",
+      "Rate",
+      "Stk. Value",
+    ]);
+    assert.equal(preview.json().detectedRowCount, 6144);
 
     const selected = await app.inject({
       method: "PUT",

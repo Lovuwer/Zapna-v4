@@ -117,6 +117,13 @@ export type ImportSnapshotSelection = Readonly<{
   }>;
 }>;
 
+export type ImportSnapshotTablePreview = Readonly<{
+  sheetName: string;
+  headerRowNumber: number;
+  headers: readonly string[];
+  detectedRowCount: number;
+}>;
+
 export type SourceEvidenceIssue = Readonly<{
   code: string;
   message: string;
@@ -156,6 +163,7 @@ export type ImportModule = Readonly<{
   submit(input: SubmitImportInput): Promise<ImportSnapshotSummary>;
   readCurrent(input: ReadImportInput): Promise<ImportSnapshotSummary | null>;
   read(input: ReadSnapshotInput): Promise<ImportSnapshotSummary | null>;
+  previewTable(input: SelectTableInput): Promise<ImportSnapshotTablePreview>;
   selectTable(input: SelectTableInput): Promise<ImportSnapshotSummary>;
   readMappingInput(input: MappingInputRequest): Promise<ImportMappingInput>;
   close(): Promise<void>;
@@ -195,6 +203,7 @@ function publicImportModule(
     submit: implementation.submit,
     readCurrent: implementation.readCurrent,
     read: implementation.read,
+    previewTable: implementation.previewTable,
     selectTable: implementation.selectTable,
     readMappingInput: implementation.readMappingInput,
     close: implementation.close,
@@ -284,6 +293,17 @@ function createMemoryImportModuleImplementation(): ImportModuleTestHarness {
     },
     async read(input) {
       return readAuthorizedSnapshot(snapshots, input.authority, input.snapshotId)?.summary ?? null;
+    },
+    async previewTable(input) {
+      const stored = readAuthorizedSnapshot(snapshots, input.authority, input.snapshotId);
+      if (!stored) throw new ImportModuleNotFound();
+      requireSnapshotVersion(stored.summary, input.expectedVersion);
+      return prepareTablePreview(
+        stored.summary,
+        stored.bytes,
+        input.sheetName,
+        input.headerRowNumber,
+      );
     },
     async selectTable(input) {
       const stored = readAuthorizedSnapshot(snapshots, input.authority, input.snapshotId);
@@ -535,6 +555,30 @@ function createPostgresImportModuleImplementation(
         LIMIT 1
       `;
       return decodeSnapshotSummary(rows[0]?.snapshot_json);
+    },
+    async previewTable(input) {
+      const db = await ensureSchema();
+      const rows = await db<readonly {
+        snapshot_json: unknown;
+        source_file_bytes: Buffer | Uint8Array;
+      }[]>`
+        SELECT snapshot_json, source_file_bytes
+        FROM zapna_v5_import_snapshots
+        WHERE snapshot_id = ${input.snapshotId}
+          AND actor_id = ${input.authority.actorId}
+          AND store_id = ${input.authority.storeId}
+          AND outlet_id = ${input.authority.outletId}
+        LIMIT 1
+      `;
+      const current = decodeSnapshotSummary(rows[0]?.snapshot_json);
+      if (!current || !rows[0]) throw new ImportModuleNotFound();
+      requireSnapshotVersion(current, input.expectedVersion);
+      return prepareTablePreview(
+        current,
+        Buffer.from(rows[0].source_file_bytes),
+        input.sheetName,
+        input.headerRowNumber,
+      );
     },
     async selectTable(input) {
       const db = await ensureSchema();
@@ -858,6 +902,57 @@ export function registerImportSnapshotRoutes(
       });
       if (!snapshot) return snapshotNotFound(reply);
       return reply.send(snapshot);
+    },
+  );
+
+  app.get<{
+    Params: { snapshotId: string };
+    Querystring: {
+      expectedVersion?: string;
+      sheetName?: string;
+      headerRowNumber?: string;
+    };
+  }>(
+    "/api/v1/operator/import-snapshots/:snapshotId/table-preview",
+    async (request, reply) => {
+      if (rejectOperatorCors(request.headers, reply, operatorWebOrigin)) return;
+      if (rejectBrowserAuthorityHeaders(request.headers, reply)) return;
+      const authority = await requireAuthority(
+        reply,
+        authorityProvider,
+        "catalog.import.validate",
+      );
+      if (!authority) return;
+      if (!importModule) return persistenceUnavailable(reply);
+      const expectedVersion = parsePositiveIntegerQuery(request.query.expectedVersion);
+      const headerRowNumber = parsePositiveIntegerQuery(request.query.headerRowNumber);
+      const sheetName = request.query.sheetName;
+      if (expectedVersion === null || headerRowNumber === null || !nonEmpty(sheetName)) {
+        return reply.code(400).send({
+          code: "import_snapshot.table_preview_required",
+          title: "Choose a detected table and header row using the current snapshot version.",
+        });
+      }
+
+      try {
+        const preview = await importModule.previewTable({
+          authority,
+          snapshotId: request.params.snapshotId,
+          expectedVersion,
+          sheetName,
+          headerRowNumber,
+        });
+        return reply.send(preview);
+      } catch (error) {
+        if (error instanceof ImportModuleNotFound) return snapshotNotFound(reply);
+        if (error instanceof ImportModuleConflict) {
+          return reply.code(409).send({ code: error.code, title: error.message });
+        }
+        if (error instanceof InvalidImportSelection) {
+          return reply.code(422).send({ code: error.code, title: error.message });
+        }
+        throw error;
+      }
     },
   );
 
@@ -1284,6 +1379,71 @@ async function prepareTableSelection(
   summary: ImportSnapshotSummary;
   evidence: readonly SourceEvidenceRow[];
 }>> {
+  const resolved = await resolveTableSelection(
+    current,
+    bytes,
+    sheetName,
+    headerRowNumber,
+  );
+  const evidence = buildSourceEvidence(
+    resolved.table.rows,
+    resolved.headerIndex,
+    resolved.headers.length,
+  );
+  const parserError = evidence.filter((row) => row.issues.length > 0).length;
+  const selection: ImportSnapshotSelection = {
+    sheetName: resolved.table.sheetName,
+    headerRowNumber,
+    headers: resolved.headers,
+    sourceShapeHash: sourceShapeHash(resolved.table.sheetName, headerRowNumber, resolved.headers),
+    counts: {
+      detected: evidence.length,
+      parseValid: evidence.length - parserError,
+      parserError,
+    },
+  };
+  return {
+    evidence,
+    summary: {
+      ...current,
+      version: current.version + 1,
+      state: "ready_for_mapping",
+      selection,
+    },
+  };
+}
+
+async function prepareTablePreview(
+  current: ImportSnapshotSummary,
+  bytes: Buffer,
+  sheetName: string,
+  headerRowNumber: number,
+): Promise<ImportSnapshotTablePreview> {
+  const resolved = await resolveTableSelection(
+    current,
+    bytes,
+    sheetName,
+    headerRowNumber,
+  );
+  return {
+    sheetName: resolved.table.sheetName,
+    headerRowNumber,
+    headers: resolved.headers,
+    detectedRowCount: resolved.detectedRowCount,
+  };
+}
+
+async function resolveTableSelection(
+  current: ImportSnapshotSummary,
+  bytes: Buffer,
+  sheetName: string,
+  headerRowNumber: number,
+): Promise<Readonly<{
+  table: SourceTable;
+  headerIndex: number;
+  headers: readonly string[];
+  detectedRowCount: number;
+}>> {
   if (!current.detection.tables.some((table) => table.sheetName === sheetName)) {
     throw new InvalidImportSelection(
       "import_snapshot.table_not_found",
@@ -1319,33 +1479,20 @@ async function prepareTableSelection(
       "The selected header row does not contain inventory columns.",
     );
   }
-  const evidence = buildSourceEvidence(table.rows, headerIndex, headers.length);
-  if (evidence.length === 0) {
+  const detectedRowCount = table.rows
+    .slice(headerIndex + 1)
+    .filter((row) => row.some((value) => value.trim() !== "")).length;
+  if (detectedRowCount === 0) {
     throw new InvalidImportSelection(
       "import_snapshot.invalid_header_row",
       "Choose a header row that leaves at least one inventory source row.",
     );
   }
-  const parserError = evidence.filter((row) => row.issues.length > 0).length;
-  const selection: ImportSnapshotSelection = {
-    sheetName: table.sheetName,
-    headerRowNumber,
-    headers,
-    sourceShapeHash: sourceShapeHash(table.sheetName, headerRowNumber, headers),
-    counts: {
-      detected: evidence.length,
-      parseValid: evidence.length - parserError,
-      parserError,
-    },
-  };
   return {
-    evidence,
-    summary: {
-      ...current,
-      version: current.version + 1,
-      state: "ready_for_mapping",
-      selection,
-    },
+    table,
+    headerIndex,
+    headers,
+    detectedRowCount,
   };
 }
 
@@ -1687,33 +1834,64 @@ function parseCsv(input: string): readonly (readonly string[])[] {
   let value = "";
   let quoted = false;
   let closedQuotedField = false;
+  let cellCount = 0;
+
+  const appendValue = (char: string): void => {
+    value += char;
+    if (value.length > MAX_CELL_CHARACTERS) {
+      throw new UnsupportedImportFile(
+        "import_snapshot.cell_too_large",
+        "CSV contains a cell beyond the bounded text limit.",
+      );
+    }
+  };
+  const appendCell = (): void => {
+    if (row.length >= MAX_SOURCE_COLUMNS || cellCount >= MAX_SOURCE_CELLS) {
+      throw new UnsupportedImportFile(
+        "import_snapshot.table_too_large",
+        row.length >= MAX_SOURCE_COLUMNS
+          ? "CSV exceeds the bounded column limit."
+          : "CSV exceeds the bounded cell limit.",
+      );
+    }
+    row.push(value);
+    cellCount += 1;
+    value = "";
+  };
+  const appendRow = (): void => {
+    if (rows.length >= MAX_SOURCE_ROWS) {
+      throw new UnsupportedImportFile(
+        "import_snapshot.table_too_large",
+        "CSV exceeds the bounded row limit.",
+      );
+    }
+    rows.push(row);
+    row = [];
+  };
 
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index]!;
     if (quoted) {
       if (char === '"') {
         if (source[index + 1] === '"') {
-          value += '"';
+          appendValue('"');
           index += 1;
         } else {
           quoted = false;
           closedQuotedField = true;
         }
       } else {
-        value += char;
+        appendValue(char);
       }
       continue;
     }
     if (closedQuotedField) {
       if (char === ",") {
-        row.push(value);
-        value = "";
+        appendCell();
         closedQuotedField = false;
       } else if (char === "\r" || char === "\n") {
-        row.push(value);
-        rows.push(row);
-        row = [];
-        value = "";
+        appendCell();
+        appendRow();
         closedQuotedField = false;
         if (char === "\r" && source[index + 1] === "\n") index += 1;
       } else {
@@ -1727,16 +1905,13 @@ function parseCsv(input: string): readonly (readonly string[])[] {
     if (char === '"' && value.length === 0) {
       quoted = true;
     } else if (char === ",") {
-      row.push(value);
-      value = "";
+      appendCell();
     } else if (char === "\r" || char === "\n") {
-      row.push(value);
-      rows.push(row);
-      row = [];
-      value = "";
+      appendCell();
+      appendRow();
       if (char === "\r" && source[index + 1] === "\n") index += 1;
     } else {
-      value += char;
+      appendValue(char);
     }
   }
   if (quoted) {
@@ -1746,8 +1921,8 @@ function parseCsv(input: string): readonly (readonly string[])[] {
     );
   }
   if (closedQuotedField || value.length > 0 || row.length > 0) {
-    row.push(value);
-    rows.push(row);
+    appendCell();
+    appendRow();
   }
   return rows;
 }
@@ -1773,6 +1948,12 @@ function isCsvContentType(value: string): boolean {
 
 function scalarHeader(value: string | string[] | undefined): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function parsePositiveIntegerQuery(value: string | undefined): number | null {
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 function nonEmpty(value: unknown): value is string {
@@ -1847,6 +2028,12 @@ function validateSourceRows(
       throw new UnsupportedImportFile(
         "import_snapshot.cell_too_large",
         `${tableName} contains a cell beyond the bounded text limit.`,
+      );
+    }
+    if (row.some((value) => value.includes("\u0000"))) {
+      throw new UnsupportedImportFile(
+        "import_snapshot.invalid_source_character",
+        `${tableName} contains a source value with an unsupported NUL character.`,
       );
     }
   }

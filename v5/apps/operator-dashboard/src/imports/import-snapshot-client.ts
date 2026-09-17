@@ -44,6 +44,13 @@ export type ImportSnapshotProblem = Readonly<{
   retryable: boolean;
 }>;
 
+export type ImportSnapshotTablePreview = Readonly<{
+  sheetName: string;
+  headerRowNumber: number;
+  headers: readonly string[];
+  detectedRowCount: number;
+}>;
+
 export type ImportSnapshotResult<T> =
   | Readonly<{ ok: true; data: T }>
   | Readonly<{ ok: false; problem: ImportSnapshotProblem }>;
@@ -51,6 +58,13 @@ export type ImportSnapshotResult<T> =
 export type ImportSnapshotClient = Readonly<{
   upload(input: Readonly<{ file: File; idempotencyKey: string; signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot>>;
   readCurrent(input?: Readonly<{ signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot | null>>;
+  readTablePreview(input: Readonly<{
+    snapshotId: string;
+    expectedVersion: number;
+    sheetName: string;
+    headerRowNumber: number;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<ImportSnapshotTablePreview>>;
   selectTable(input: Readonly<{
     snapshotId: string;
     expectedVersion: number;
@@ -124,6 +138,29 @@ export function createImportSnapshotClient(options: Readonly<{
         return problemResult("system.dependency_unready", "The inventory import service is unavailable.", true);
       }
     },
+    readTablePreview: async ({ snapshotId, expectedVersion, sheetName, headerRowNumber, signal }) => {
+      const query = new URLSearchParams({
+        expectedVersion: String(expectedVersion),
+        sheetName,
+        headerRowNumber: String(headerRowNumber),
+      });
+      try {
+        const response = await fetchImpl(
+          `${baseUrl}/api/v1/operator/import-snapshots/${encodeURIComponent(snapshotId)}/table-preview?${query.toString()}`,
+          { method: "GET", signal },
+        );
+        const payload = await response.json().catch(() => null) as unknown;
+        if (!response.ok) return responseProblem(payload, response.status);
+        const parsed = parseTablePreview(payload);
+        if (!parsed) {
+          return problemResult("contract.incompatible", "The inventory table preview response is not usable.", false);
+        }
+        return { ok: true, data: parsed };
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        return problemResult("system.dependency_unready", "The inventory import service is unavailable.", true);
+      }
+    },
     selectTable: async ({ snapshotId, expectedVersion, sheetName, headerRowNumber, signal }) => {
       const headers = new Headers();
       headers.set("content-type", "application/json");
@@ -133,6 +170,20 @@ export function createImportSnapshotClient(options: Readonly<{
         body: JSON.stringify({ expectedVersion, sheetName, headerRowNumber }),
       }, signal);
     },
+  };
+}
+
+function parseTablePreview(input: unknown): ImportSnapshotTablePreview | null {
+  if (!isRecord(input) ||
+    typeof input.sheetName !== "string" || input.sheetName.length === 0 ||
+    !positiveInteger(input.headerRowNumber) ||
+    !stringArray(input.headers) ||
+    !nonNegativeInteger(input.detectedRowCount)) return null;
+  return {
+    sheetName: input.sheetName,
+    headerRowNumber: input.headerRowNumber,
+    headers: input.headers,
+    detectedRowCount: input.detectedRowCount,
   };
 }
 

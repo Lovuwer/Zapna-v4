@@ -9,6 +9,7 @@ import {
   type ImportSnapshotClient,
   type ImportSnapshotProblem,
   type ImportSnapshotTable,
+  type ImportSnapshotTablePreview,
 } from "./import-snapshot-client";
 
 type RuntimeInput = Readonly<{
@@ -36,7 +37,20 @@ export function ImportSnapshotRoute({
   const [problem, setProblem] = useState<ImportSnapshotProblem | null>(null);
   const [selectedSheetName, setSelectedSheetName] = useState("");
   const [headerRowNumber, setHeaderRowNumber] = useState(1);
-  const uploadAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [tablePreview, setTablePreview] = useState<ImportSnapshotTablePreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const uploadAttempt = useRef<{
+    fingerprint: string;
+    contextSnapshotId: string | null;
+    key: string;
+  } | null>(null);
+
+  const activeTablePreview = selectedTablePreview(
+    snapshot,
+    selectedSheetName,
+    headerRowNumber,
+    tablePreview,
+  );
 
   useEffect(() => {
     if (!client) {
@@ -64,6 +78,52 @@ export function ImportSnapshotRoute({
     return () => lifecycle.abort();
   }, [client]);
 
+  useEffect(() => {
+    if (
+      !client ||
+      !snapshot ||
+      snapshot.state !== "awaiting_table_selection" ||
+      !selectedSheetName ||
+      !positiveInteger(headerRowNumber)
+    ) {
+      setTablePreview(null);
+      setPreviewLoading(false);
+      return;
+    }
+    const table = snapshot.detection.tables.find((candidate) => candidate.sheetName === selectedSheetName);
+    if (!table || headerRowNumber === table.suggestedHeaderRowNumber) {
+      setTablePreview(null);
+      setPreviewLoading(false);
+      return;
+    }
+
+    const lifecycle = new AbortController();
+    setTablePreview(null);
+    setPreviewLoading(true);
+    setProblem(null);
+    void client.readTablePreview({
+      snapshotId: snapshot.snapshotId,
+      expectedVersion: snapshot.version,
+      sheetName: selectedSheetName,
+      headerRowNumber,
+      signal: lifecycle.signal,
+    }).then((result) => {
+      if (lifecycle.signal.aborted) return;
+      if (!result.ok) {
+        setProblem(result.problem);
+        return;
+      }
+      setTablePreview(result.data);
+    }).catch((error) => {
+      if (!isAbortError(error) && !lifecycle.signal.aborted) {
+        setProblem({ code: "system.dependency_unready", title: "The inventory import service is unavailable.", retryable: true });
+      }
+    }).finally(() => {
+      if (!lifecycle.signal.aborted) setPreviewLoading(false);
+    });
+    return () => lifecycle.abort();
+  }, [client, snapshot, selectedSheetName, headerRowNumber]);
+
   if (!runtime && !injectedClient) {
     return <BoundaryMessage
       title="Workspace configuration is unavailable."
@@ -81,10 +141,12 @@ export function ImportSnapshotRoute({
     setBusy(true);
     setProblem(null);
     const fingerprint = `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
-    const idempotencyKey = uploadAttempt.current?.fingerprint === fingerprint
+    const contextSnapshotId = snapshot?.snapshotId ?? null;
+    const idempotencyKey = uploadAttempt.current?.fingerprint === fingerprint &&
+        uploadAttempt.current.contextSnapshotId === contextSnapshotId
       ? uploadAttempt.current.key
       : newUploadKey();
-    uploadAttempt.current = { fingerprint, key: idempotencyKey };
+    uploadAttempt.current = { fingerprint, contextSnapshotId, key: idempotencyKey };
     try {
       const result = await client!.upload({ file, idempotencyKey });
       if (!result.ok) {
@@ -102,7 +164,13 @@ export function ImportSnapshotRoute({
   }
 
   async function saveSelection() {
-    if (!snapshot || snapshot.state !== "awaiting_table_selection" || !selectedSheetName || !positiveInteger(headerRowNumber)) return;
+    if (
+      !snapshot ||
+      snapshot.state !== "awaiting_table_selection" ||
+      !selectedSheetName ||
+      !positiveInteger(headerRowNumber) ||
+      !activeTablePreview
+    ) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -151,6 +219,8 @@ export function ImportSnapshotRoute({
             snapshot={snapshot}
             selectedSheetName={selectedSheetName}
             headerRowNumber={headerRowNumber}
+            preview={activeTablePreview}
+            previewLoading={previewLoading}
             busy={busy}
             problem={problem}
             onSheetChange={(sheetName) => {
@@ -163,7 +233,12 @@ export function ImportSnapshotRoute({
             onReplace={(file) => { void upload(file); }}
           />
         : snapshot?.state === "ready_for_mapping"
-          ? <ReadyForMappingStep snapshot={snapshot} problem={problem} />
+          ? <ReadyForMappingStep
+              snapshot={snapshot}
+              busy={busy}
+              problem={problem}
+              onReplace={(file) => { void upload(file); }}
+            />
           : <UploadStep busy={busy} problem={problem} onFile={(file) => { void upload(file); }} />}
   </CatalogSetupShell>;
 }
@@ -182,6 +257,8 @@ function DetectedTableStep({
   snapshot,
   selectedSheetName,
   headerRowNumber,
+  preview,
+  previewLoading,
   busy,
   problem,
   onSheetChange,
@@ -192,6 +269,8 @@ function DetectedTableStep({
   snapshot: ImportSnapshot;
   selectedSheetName: string;
   headerRowNumber: number;
+  preview: ImportSnapshotTablePreview | null;
+  previewLoading: boolean;
   busy: boolean;
   problem: ImportSnapshotProblem | null;
   onSheetChange(value: string): void;
@@ -216,7 +295,13 @@ function DetectedTableStep({
         ...snapshot.detection.tables.map((candidate) => ({ value: candidate.sheetName, label: candidate.sheetName })),
       ]}
     /></div> : table ? <p>Sheet {table.sheetName}</p> : null}
-    {table ? <TableDetectionPreview table={table} /> : <p role="status">Choose which sheet contains products.</p>}
+    {table && preview
+      ? <TableDetectionPreview preview={preview} />
+      : table && previewLoading
+        ? <p role="status">Checking selected header row…</p>
+        : table
+          ? <p role="status">Choose a valid header row to preview it.</p>
+          : <p role="status">Choose which sheet contains products.</p>}
     <label className="catalog-field">Header row
       <input
         className="catalog-number-input"
@@ -232,25 +317,35 @@ function DetectedTableStep({
     <p className="muted-copy">Server suggestion: row {table?.suggestedHeaderRowNumber ?? "—"}</p>
     {problem ? <ProblemNote problem={problem} /> : null}
     <div className="action-row">
-      <button type="button" className="action-button" disabled={busy || !table || !positiveInteger(headerRowNumber)} onClick={onConfirm}>Use this table</button>
+      <button type="button" className="action-button" disabled={busy || !table || !positiveInteger(headerRowNumber) || !preview} onClick={onConfirm}>Use this table</button>
     </div>
     <details className="technical-details"><summary>Choose another inventory file</summary><FileUpload disabled={busy} fileName={snapshot.file.name} onFile={onReplace} /></details>
   </section>;
 }
 
-function TableDetectionPreview({ table }: { table: ImportSnapshotTable }) {
+function TableDetectionPreview({ preview }: { preview: ImportSnapshotTablePreview }) {
   return <>
-    <p>{productCount(table.detectedRowCount, "detected")}</p>
+    <p>{productCount(preview.detectedRowCount, "detected")}</p>
     <div className="table-wrap" tabIndex={0} aria-label="Detected inventory columns">
       <table>
         <caption className="sr-only">Server detected inventory headers</caption>
-        <thead><tr>{table.headers.map((header, index) => <th scope="col" key={`${index}:${header}`}>{header || `Column ${index + 1}`}</th>)}</tr></thead>
+        <thead><tr>{preview.headers.map((header, index) => <th scope="col" key={`${index}:${header}`}>{header || `Column ${index + 1}`}</th>)}</tr></thead>
       </table>
     </div>
   </>;
 }
 
-function ReadyForMappingStep({ snapshot, problem }: { snapshot: ImportSnapshot; problem: ImportSnapshotProblem | null }) {
+function ReadyForMappingStep({
+  snapshot,
+  busy,
+  problem,
+  onReplace,
+}: {
+  snapshot: ImportSnapshot;
+  busy: boolean;
+  problem: ImportSnapshotProblem | null;
+  onReplace(file: File): void;
+}) {
   const selection = snapshot.selection;
   if (!selection) return <ProblemNote problem={{ code: "contract.incompatible", title: "The selected inventory table is unavailable.", retryable: false }} />;
   return <section aria-labelledby="ready-for-mapping-title">
@@ -266,6 +361,10 @@ function ReadyForMappingStep({ snapshot, problem }: { snapshot: ImportSnapshot; 
     <p>{productCount(selection.counts.parseValid, "parsed cleanly")}</p>
     <p>{issueCount(selection.counts.parserError)}</p>
     {problem ? <ProblemNote problem={problem} /> : null}
+    <details className="technical-details">
+      <summary>Choose another inventory file</summary>
+      <FileUpload disabled={busy} fileName={snapshot.file.name} onFile={onReplace} />
+    </details>
   </section>;
 }
 
@@ -303,6 +402,30 @@ function applySnapshot(
     : undefined;
   setSelectedSheetName(next.detection.ambiguous ? "" : suggested?.sheetName ?? "");
   setHeaderRowNumber(suggested?.suggestedHeaderRowNumber ?? next.detection.tables[0]?.suggestedHeaderRowNumber ?? 1);
+}
+
+function selectedTablePreview(
+  snapshot: ImportSnapshot | null,
+  selectedSheetName: string,
+  headerRowNumber: number,
+  remotePreview: ImportSnapshotTablePreview | null,
+): ImportSnapshotTablePreview | null {
+  if (!snapshot || snapshot.state !== "awaiting_table_selection") return null;
+  const table = snapshot.detection.tables.find((candidate) => candidate.sheetName === selectedSheetName);
+  if (!table || !positiveInteger(headerRowNumber)) return null;
+  if (headerRowNumber === table.suggestedHeaderRowNumber) {
+    return {
+      sheetName: table.sheetName,
+      headerRowNumber,
+      headers: table.headers,
+      detectedRowCount: table.detectedRowCount,
+    };
+  }
+  if (
+    remotePreview?.sheetName === table.sheetName &&
+    remotePreview.headerRowNumber === headerRowNumber
+  ) return remotePreview;
+  return null;
 }
 
 function parseRuntime(input: RuntimeInput): { apiOrigin: string } | null {

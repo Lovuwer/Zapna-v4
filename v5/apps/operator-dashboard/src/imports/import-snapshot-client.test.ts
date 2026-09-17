@@ -127,6 +127,37 @@ describe("import snapshot client", () => {
     expect(new Headers(requests[1]?.init?.headers).get("authorization")).toBeNull();
   });
 
+  it("reads the operator-selected header preview from server-owned source evidence", async () => {
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const preview = {
+      sheetName: "CSV",
+      headerRowNumber: 2,
+      headers: ["Store SKU", "Item Name", "MRP"],
+      detectedRowCount: 1,
+    } as const;
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), init });
+        return Response.json(preview);
+      },
+    });
+
+    const result = await client.readTablePreview({
+      snapshotId: awaitingSnapshot.snapshotId,
+      expectedVersion: awaitingSnapshot.version,
+      sheetName: "CSV",
+      headerRowNumber: 2,
+    });
+
+    expect(result).toEqual({ ok: true, data: preview });
+    expect(requests[0]?.url).toBe(
+      `https://api.example.test/api/v1/operator/import-snapshots/${awaitingSnapshot.snapshotId}/table-preview?expectedVersion=1&sheetName=CSV&headerRowNumber=2`,
+    );
+    expect(requests[0]?.init?.method).toBe("GET");
+    expect(new Headers(requests[0]?.init?.headers).get("authorization")).toBeNull();
+  });
+
   it("fails closed on an incompatible server projection", async () => {
     const client = createImportSnapshotClient({
       baseUrl: "https://api.example.test",

@@ -68,7 +68,7 @@ test("first catalog uploads through the real V5 HTTP seam, confirms the table, a
 
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
-  await expect(page.getByText("stock.csv")).toBeVisible();
+  await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
   expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
   expect(
     boundary.apiCalls.filter(
@@ -81,6 +81,53 @@ test("first catalog uploads through the real V5 HTTP seam, confirms the table, a
       /\/uploads(?:\/|$)|parse-runs|owner-import-session|mapping-profile|source-sku-previews/.test(path)
     ),
   ).toBe(false);
+});
+
+test("selected header preview follows server-owned evidence and a saved table can be replaced", async ({ page }) => {
+  const boundary = await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+  const selectableCsv = [
+    "Item Code,Commodity/Item,MRP,Quantity",
+    "Store SKU,Item Name,Price,Stock",
+    "1001,Milk,30,4",
+  ].join("\n");
+
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "selectable.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(selectableCsv),
+  });
+  await expect(page.getByRole("columnheader", { name: "Item Code" })).toBeVisible();
+
+  await page.getByLabel("Header row").fill("2");
+  await expect(page.getByRole("columnheader", { name: "Store SKU" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Item Code" })).toHaveCount(0);
+  await expect(page.getByText("1 product detected")).toBeVisible();
+  expect(boundary.apiCalls.some((call) =>
+    call.method === "GET" && call.path.endsWith("/table-preview")
+  )).toBe(true);
+
+  await page.getByRole("button", { name: "Use this table" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
+  expect(boundary.selectionPayload).toEqual({
+    expectedVersion: 1,
+    sheetName: "CSV",
+    headerRowNumber: 2,
+  });
+
+  await page.getByText("Choose another inventory file").click();
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "selectable.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(selectableCsv),
+  });
+  await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+  await expect(page.getByText("selectable.csv", { exact: true }).first()).toBeVisible();
+  expect(
+    boundary.apiCalls.filter((call) =>
+      call.method === "POST" && call.path === "/api/v1/operator/import-snapshots"
+    ),
+  ).toHaveLength(2);
 });
 
 test("@a11y real V5 detected-table review has no serious accessibility violations", async ({ page }) => {
