@@ -1016,7 +1016,6 @@ const MAX_XLSX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_XLSX_ENTRIES = 4096;
 const MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
 const MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
-const MAX_XLSX_ENTRY_EXPANSION_RATIO = 20;
 const MAX_SOURCE_ROWS = 200_000;
 const MAX_SOURCE_COLUMNS = 256;
 const MAX_SOURCE_CELLS = 5_000_000;
@@ -2077,13 +2076,6 @@ function validateXlsxArchive(bytes: Buffer): void {
     const uncompressedSize = view.getUint32(offset + 24, true);
     if (uncompressedSize > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES) {
       throw unsafeXlsx("XLSX ZIP entry size");
-    }
-    if (
-      compressedSize === 0
-        ? uncompressedSize > 0
-        : uncompressedSize > compressedSize * MAX_XLSX_ENTRY_EXPANSION_RATIO
-    ) {
-      throw unsafeXlsx("XLSX ZIP expansion ratio");
     }
     totalUncompressed += uncompressedSize;
     if (totalUncompressed > MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES) {

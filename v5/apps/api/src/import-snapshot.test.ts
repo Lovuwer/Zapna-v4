@@ -1407,6 +1407,41 @@ test("upload rejects mismatched file metadata and unsafe XLSX expansion before w
   }
 });
 
+test("upload accepts bounded XLSX entries even when repetition compresses beyond 20 to 1", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const stock = workbook.addWorksheet("Stock");
+  stock.addRow(["Item Code", "Name", "Description", "Quantity"]);
+  for (let index = 1; index <= 1_000; index += 1) {
+    stock.addRow([
+      String(1_000 + index),
+      "Milk",
+      `${"A".repeat(500)}${index}`,
+      String(index),
+    ]);
+  }
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "high-compression.xlsx",
+        "idempotency-key": "high-compression-xlsx",
+      },
+      payload: bytes,
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().detection.tables[0]?.detectedRowCount, 1_000);
+  } finally {
+    await app.close();
+  }
+});
+
 test("snapshot reads never cross the configured server-owned authority", async () => {
   const importModule = createMemoryImportModuleForTest();
   const otherAuthority = {
