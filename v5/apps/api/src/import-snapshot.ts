@@ -760,15 +760,16 @@ export function registerImportSnapshotRoutes(
         });
       }
 
-      const fileName = scalarHeader(request.headers["x-zapna-file-name"]);
+      const fileNameHeader = scalarHeader(request.headers["x-zapna-file-name"]);
       const idempotencyKey = scalarHeader(request.headers["idempotency-key"]);
       const contentType = canonicalContentType(request.headers["content-type"]);
-      if (!fileName || !idempotencyKey) {
+      if (!fileNameHeader || !idempotencyKey) {
         return reply.code(400).send({
           code: "import_snapshot.upload_metadata_required",
           title: "A file name and idempotency key are required.",
         });
       }
+      const fileName = decodeUploadFileNameHeader(fileNameHeader);
       if (!validUploadFileName(fileName) || !validIdempotencyKey(idempotencyKey)) {
         return reply.code(400).send({
           code: "import_snapshot.upload_metadata_invalid",
@@ -1044,6 +1045,7 @@ async function detectTables(
     const detectedRowCount = table.rows
       .slice(headerIndex + 1)
       .filter((row) => row.some((value) => value.trim() !== "")).length;
+    if (detectedRowCount === 0) return [];
     return [{
       score,
       table: {
@@ -1749,8 +1751,19 @@ function nonEmpty(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-function validUploadFileName(value: string): boolean {
-  return value.length <= MAX_FILE_NAME_LENGTH &&
+function decodeUploadFileNameHeader(value: string): string | null {
+  const marker = "zapna-utf8/";
+  if (!value.startsWith(marker)) return value;
+  const encoded = value.slice(marker.length);
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+
+function validUploadFileName(value: string | null): value is string {
+  return value !== null && value.length <= MAX_FILE_NAME_LENGTH &&
     !/[\\/\u0000-\u001f\u007f]/.test(value) &&
     /\.(csv|xlsx)$/i.test(value);
 }

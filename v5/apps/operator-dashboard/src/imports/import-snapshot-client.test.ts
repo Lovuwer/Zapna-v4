@@ -54,6 +54,37 @@ describe("import snapshot client", () => {
     expect(headers.get("x-device-binding-proof")).toBeNull();
   });
 
+  it("encodes a Unicode inventory filename into ASCII-safe upload metadata", async () => {
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const unicodeName = "किराना.xlsx";
+    const responseSnapshot = {
+      ...awaitingSnapshot,
+      file: {
+        ...awaitingSnapshot.file,
+        name: unicodeName,
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+    } as const;
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), init });
+        return Response.json(responseSnapshot, { status: 201 });
+      },
+    });
+    const file = new File(["xlsx-bytes"], unicodeName, {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    const result = await client.upload({ file, idempotencyKey: "unicode-upload" });
+
+    expect(result).toEqual({ ok: true, data: responseSnapshot });
+    expect(requests).toHaveLength(1);
+    const header = new Headers(requests[0]?.init?.headers).get("x-zapna-file-name");
+    expect(header).toBe("zapna-utf8/%E0%A4%95%E0%A4%BF%E0%A4%B0%E0%A4%BE%E0%A4%A8%E0%A4%BE.xlsx");
+    expect(header).toMatch(/^[\x20-\x7e]+$/);
+  });
+
   it("reads the durable current snapshot and explicitly saves table selection", async () => {
     const selected = {
       ...awaitingSnapshot,

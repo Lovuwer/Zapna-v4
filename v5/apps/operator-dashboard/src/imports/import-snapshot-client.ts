@@ -97,7 +97,7 @@ export function createImportSnapshotClient(options: Readonly<{
       }
       const headers = new Headers();
       headers.set("content-type", contentType);
-      headers.set("x-zapna-file-name", file.name);
+      headers.set("x-zapna-file-name", uploadFileNameHeader(file.name));
       headers.set("idempotency-key", idempotencyKey);
       return requestSnapshot("/api/v1/operator/import-snapshots", {
         method: "POST",
@@ -134,6 +134,12 @@ export function createImportSnapshotClient(options: Readonly<{
       }, signal);
     },
   };
+}
+
+function uploadFileNameHeader(fileName: string): string {
+  return /^[\x20-\x7e]+$/.test(fileName)
+    ? fileName
+    : `zapna-utf8/${encodeURIComponent(fileName)}`;
 }
 
 function uploadContentType(file: File): string | null {

@@ -216,6 +216,155 @@ test("XLSX detection keeps ambiguity when two worksheets are valid table candida
   }
 });
 
+test("XLSX detection ignores a recognizable header-only template beside populated stock", async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Template").addRow(["Item Code", "Name", "Price", "Quantity"]);
+  const stock = workbook.addWorksheet("Stock");
+  stock.addRow(["Item Code", "Name", "Price", "Quantity"]);
+  stock.addRow(["1001", "Milk", "27", "12"]);
+  stock.addRow(["1002", "Bread", "42", "7"]);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "template-and-stock.xlsx",
+        "idempotency-key": "template-and-stock",
+      },
+      payload: bytes,
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    assert.deepEqual(response.json().detection.tables, [{
+      sheetName: "Stock",
+      suggestedHeaderRowNumber: 1,
+      headers: ["Item Code", "Name", "Price", "Quantity"],
+      detectedRowCount: 2,
+    }]);
+    assert.equal(response.json().detection.suggestedSheetName, "Stock");
+    assert.equal(response.json().detection.ambiguous, false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("XLSX detection rejects a workbook containing only a recognizable header template", async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Template").addRow(["Item Code", "Name", "Price", "Quantity"]);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "header-only.xlsx",
+        "idempotency-key": "header-only",
+      },
+      payload: bytes,
+    });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.equal(response.json().code, "import_snapshot.no_table_detected");
+  } finally {
+    await app.close();
+  }
+});
+
+test("Unicode upload filename metadata decodes to exact durable provenance and stays idempotent", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  const fileName = "किराना.xlsx";
+  const encoded = "zapna-utf8/%E0%A4%95%E0%A4%BF%E0%A4%B0%E0%A4%BE%E0%A4%A8%E0%A4%BE.xlsx";
+  const workbook = new ExcelJS.Workbook();
+  const stock = workbook.addWorksheet("Stock");
+  stock.addRow(["Item Code", "Name", "Price"]);
+  stock.addRow(["1001", "Milk", "27"]);
+  const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+  try {
+    const first = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": encoded,
+        "idempotency-key": "unicode-file",
+      },
+      payload: bytes,
+    });
+    assert.equal(first.statusCode, 201, first.body);
+    assert.equal(first.json().file.name, fileName);
+
+    const retry = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": encoded,
+        "idempotency-key": "unicode-file",
+      },
+      payload: bytes,
+    });
+    assert.equal(retry.statusCode, 201, retry.body);
+    assert.equal(retry.json().snapshotId, first.json().snapshotId);
+    assert.equal(retry.json().file.name, fileName);
+
+    const rawAsciiPrefixLikeName = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "UTF-8''stock.xlsx",
+        "idempotency-key": "raw-ascii-prefix-like-file",
+      },
+      payload: bytes,
+    });
+    assert.equal(rawAsciiPrefixLikeName.statusCode, 201, rawAsciiPrefixLikeName.body);
+    assert.equal(rawAsciiPrefixLikeName.json().file.name, "UTF-8''stock.xlsx");
+
+    const encodedPath = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "zapna-utf8/..%2Fstock.xlsx",
+        "idempotency-key": "unicode-path",
+      },
+      payload: bytes,
+    });
+    assert.equal(encodedPath.statusCode, 400, encodedPath.body);
+    assert.equal(encodedPath.json().code, "import_snapshot.upload_metadata_invalid");
+
+    const malformedEncoding = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "zapna-utf8/%E0%A4.xlsx",
+        "idempotency-key": "unicode-malformed",
+      },
+      payload: bytes,
+    });
+    assert.equal(malformedEncoding.statusCode, 400, malformedEncoding.body);
+    assert.equal(malformedEncoding.json().code, "import_snapshot.upload_metadata_invalid");
+  } finally {
+    await app.close();
+  }
+});
+
 test("XLSX detection rejects a workbook only when no worksheet has a detectable table", async () => {
   const workbook = new ExcelJS.Workbook();
   workbook.addWorksheet("Cover").addRow(["Inventory export"]);
