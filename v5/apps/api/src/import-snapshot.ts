@@ -1320,6 +1320,12 @@ async function prepareTableSelection(
     );
   }
   const evidence = buildSourceEvidence(table.rows, headerIndex, headers.length);
+  if (evidence.length === 0) {
+    throw new InvalidImportSelection(
+      "import_snapshot.invalid_header_row",
+      "Choose a header row that leaves at least one inventory source row.",
+    );
+  }
   const parserError = evidence.filter((row) => row.issues.length > 0).length;
   const selection: ImportSnapshotSelection = {
     sheetName: table.sheetName,
@@ -1680,6 +1686,7 @@ function parseCsv(input: string): readonly (readonly string[])[] {
   let row: string[] = [];
   let value = "";
   let quoted = false;
+  let closedQuotedField = false;
 
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index]!;
@@ -1690,9 +1697,30 @@ function parseCsv(input: string): readonly (readonly string[])[] {
           index += 1;
         } else {
           quoted = false;
+          closedQuotedField = true;
         }
       } else {
         value += char;
+      }
+      continue;
+    }
+    if (closedQuotedField) {
+      if (char === ",") {
+        row.push(value);
+        value = "";
+        closedQuotedField = false;
+      } else if (char === "\r" || char === "\n") {
+        row.push(value);
+        rows.push(row);
+        row = [];
+        value = "";
+        closedQuotedField = false;
+        if (char === "\r" && source[index + 1] === "\n") index += 1;
+      } else {
+        throw new UnsupportedImportFile(
+          "import_snapshot.malformed_csv",
+          "The CSV contains characters after a closing quote.",
+        );
       }
       continue;
     }
@@ -1717,7 +1745,7 @@ function parseCsv(input: string): readonly (readonly string[])[] {
       "The CSV contains an unterminated quoted field.",
     );
   }
-  if (value.length > 0 || row.length > 0) {
+  if (closedQuotedField || value.length > 0 || row.length > 0) {
     row.push(value);
     rows.push(row);
   }

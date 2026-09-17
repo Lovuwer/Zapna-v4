@@ -75,6 +75,73 @@ test("POST import-snapshots accepts a raw CSV and returns server-owned table det
   }
 });
 
+test("CSV parsing rejects characters after a closing quote without breaking valid quoted fields", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const valid = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "quoted.csv",
+        "idempotency-key": "quoted-csv-valid",
+      },
+      payload: [
+        "Item Code,Name,Rate",
+        '1001,"Milk, toned",27',
+        '1002,"Bread ""Brown""",42',
+      ].join("\r\n"),
+    });
+    assert.equal(valid.statusCode, 201, valid.body);
+    assert.equal(valid.json().detection.tables[0].detectedRowCount, 2);
+
+    const closesAtEof = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "quoted-eof.csv",
+        "idempotency-key": "quoted-csv-eof",
+      },
+      payload: 'Item Code,Name\n1003,"Curd"',
+    });
+    assert.equal(closesAtEof.statusCode, 201, closesAtEof.body);
+    assert.equal(closesAtEof.json().detection.tables[0].detectedRowCount, 1);
+
+    const malformed = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "malformed.csv",
+        "idempotency-key": "quoted-csv-malformed",
+      },
+      payload: [
+        "Item Code,Name,Rate",
+        '1001,"Milk"x,27',
+      ].join("\n"),
+    });
+    assert.equal(malformed.statusCode, 422, malformed.body);
+    assert.equal(malformed.json().code, "import_snapshot.malformed_csv");
+
+    const unterminated = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "unterminated.csv",
+        "idempotency-key": "quoted-csv-unterminated",
+      },
+      payload: 'Item Code,Name\n1004,"Paneer',
+    });
+    assert.equal(unterminated.statusCode, 422, unterminated.body);
+    assert.equal(unterminated.json().code, "import_snapshot.malformed_csv");
+  } finally {
+    await app.close();
+  }
+});
+
 test("POST import-snapshots detects the real supermarket-scale XLSX without preprocessing", async () => {
   const importModule = createMemoryImportModuleForTest();
   const app = buildApp({ importModule, pilotAuthorityProvider });
@@ -524,6 +591,68 @@ test("table selection persists complete source evidence and honest parser counts
       evidence[1]!.issues.map((issue) => issue.code),
       ["import_snapshot.column_count_mismatch"],
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test("table selection rejects a header row that leaves no source evidence and remains recoverable", async () => {
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type": "text/csv",
+        "x-zapna-file-name": "header-correction.csv",
+        "idempotency-key": "header-correction",
+      },
+      payload: [
+        "Report generated 2026-09-17",
+        "Item Code,Name,Rate",
+        "1001,Milk,27",
+        "1002,Bread",
+      ].join("\n"),
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const snapshotId = created.json().snapshotId as string;
+    assert.equal(created.json().version, 1);
+    assert.equal(created.json().state, "awaiting_table_selection");
+
+    const emptySelection = await app.inject({
+      method: "PUT",
+      url: `/api/v1/operator/import-snapshots/${snapshotId}/table-selection`,
+      headers: { "content-type": "application/json" },
+      payload: { expectedVersion: 1, sheetName: "CSV", headerRowNumber: 4 },
+    });
+    assert.equal(emptySelection.statusCode, 422, emptySelection.body);
+    assert.equal(emptySelection.json().code, "import_snapshot.invalid_header_row");
+
+    const current = await app.inject({
+      method: "GET",
+      url: "/api/v1/operator/import-snapshots/current",
+    });
+    assert.equal(current.statusCode, 200, current.body);
+    assert.equal(current.json().snapshotId, snapshotId);
+    assert.equal(current.json().version, 1);
+    assert.equal(current.json().state, "awaiting_table_selection");
+    assert.equal(current.json().selection, undefined);
+
+    const corrected = await app.inject({
+      method: "PUT",
+      url: `/api/v1/operator/import-snapshots/${snapshotId}/table-selection`,
+      headers: { "content-type": "application/json" },
+      payload: { expectedVersion: 1, sheetName: "CSV", headerRowNumber: 2 },
+    });
+    assert.equal(corrected.statusCode, 200, corrected.body);
+    assert.equal(corrected.json().version, 2);
+    assert.equal(corrected.json().state, "ready_for_mapping");
+    assert.deepEqual(corrected.json().selection.counts, {
+      detected: 2,
+      parseValid: 1,
+      parserError: 1,
+    });
   } finally {
     await app.close();
   }
