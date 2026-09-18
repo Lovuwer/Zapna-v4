@@ -682,7 +682,11 @@ function ReadyForMappingStep({
     {problem ? <ProblemNote problem={problem} /> : null}
     <details className="technical-details">
       <summary>Choose another inventory file</summary>
-      <FileUpload disabled={busy || Boolean(mappingReview.busy) || Boolean(sourceSkuPreview.busy)} fileName={snapshot.file.name} onFile={onReplace} />
+      <FileUpload
+        disabled={busy || Boolean(mappingReview.busy) || Boolean(sourceSkuPreview.busy) || preparation?.state === "processing"}
+        fileName={snapshot.file.name}
+        onFile={onReplace}
+      />
     </details>
   </section>;
 }
