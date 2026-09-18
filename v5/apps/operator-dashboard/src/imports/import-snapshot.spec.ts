@@ -4,7 +4,7 @@ import { buildApp, createMemoryImportModule } from "@zapna/v5-api";
 
 const API_ORIGIN = "https://api.zapna.test";
 const BROWSER_ORIGIN = "http://127.0.0.1:3107";
-const CSV = "Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n";
+const CSV = "Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n";
 const PILOT_AUTHORITY = {
   actorId: "owner:pilot-browser",
   storeId: "store:pilot",
@@ -13,12 +13,54 @@ const PILOT_AUTHORITY = {
     "catalog.import.run.create",
     "catalog.import.run.read",
     "catalog.import.validate",
+    "mapping.run.create",
+    "mapping.suggestion.review",
+    "mapping.profile.create",
+    "mapping.profile.read",
   ],
 } as const;
 
 let apiApp: ReturnType<typeof buildApp> | null = null;
+const originalFetch = globalThis.fetch;
+const originalApiKey = process.env.GEMINI_API_KEY;
+const originalModel = process.env.GEMINI_MODEL;
+let providerCalls = 0;
 
 test.beforeEach(async () => {
+  providerCalls = 0;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_MODEL = "gemini-test";
+  globalThis.fetch = async (_input, init) => {
+    providerCalls += 1;
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const contents = body.contents as Array<{ parts: Array<{ text: string }> }>;
+    const providerInput = JSON.parse(contents[0]!.parts[0]!.text) as Record<string, unknown>;
+    const headers = providerInput.headers as string[];
+    const targets: Record<string, string> = {
+      "Item Code": "item_code",
+      "Commodity/Item": "display_name",
+      "MRP": "mrp_paise",
+      "Quantity": "stock_quantity",
+      "Rate": "selling_price_paise",
+    };
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              mappings: headers.map((sourceHeader) => ({
+                sourceHeader,
+                targetField: targets[sourceHeader] ?? null,
+                confidence: 0.99,
+                explanation: "The source column matches this commerce fact.",
+              })),
+              uncertainties: [],
+            }),
+          }],
+        },
+      }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
   apiApp = buildApp({
     importModule: createMemoryImportModule(),
     pilotAuthorityProvider: async () => PILOT_AUTHORITY,
@@ -31,9 +73,14 @@ test.afterEach(async () => {
   const active = apiApp;
   apiApp = null;
   if (active) await active.close();
+  globalThis.fetch = originalFetch;
+  if (originalApiKey === undefined) delete process.env.GEMINI_API_KEY;
+  else process.env.GEMINI_API_KEY = originalApiKey;
+  if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+  else process.env.GEMINI_MODEL = originalModel;
 });
 
-test("first catalog uploads through the real V5 HTTP seam, confirms the table, and resumes after reload", async ({ page }) => {
+test("first catalog confirms mapping, materializes Source SKUs, and resumes after reload", async ({ page }) => {
   const boundary = await installRealApiAlias(page);
   await page.goto("/operator/imports");
 
@@ -66,10 +113,38 @@ test("first catalog uploads through the real V5 HTTP seam, confirms the table, a
     headerRowNumber: 1,
   });
 
+  await expect(page.getByRole("combobox", { name: "Source Product Identity" })).toContainText("Item Code");
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+
+  await expect(page.getByRole("heading", { name: /We think we understood your inventory file/i })).toBeVisible();
+  await chooseMapping(page, "Commodity/Item meaning", "Product name");
+  await chooseMapping(page, "Quantity meaning", "Current stock");
+  await chooseMapping(page, "Rate meaning", "Selling price");
+  await page.getByRole("button", { name: "Confirm mapping" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for review" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
+  await expect(page.getByText(/2 ready/)).toBeVisible();
+  await expect(page.getByText(/AI does not create or change item identity, price, MRP, or stock/i)).toBeVisible();
+  expect(providerCalls).toBe(1);
+  expect(boundary.mappingProposalPayload).toEqual(expect.objectContaining({
+    aiSampleDisclosureAcknowledged: true,
+    sourceProductIdentity: "Item Code",
+  }));
+  expect(boundary.mappingProposalPayload).not.toHaveProperty("rows");
+  expect(boundary.mappingProposalPayload).not.toHaveProperty("headers");
+  expect(JSON.stringify(boundary.mappingProposalPayload)).not.toContain("Milk");
+  expect(boundary.sourceSkuPayload).toEqual(expect.objectContaining({
+    pageSize: 100,
+  }));
+
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for review" })).toBeVisible();
   await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/2 ready/)).toBeVisible();
   expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
+  expect(providerCalls).toBe(1);
   expect(
     boundary.apiCalls.filter(
       (call) => call.method === "POST" &&
@@ -78,7 +153,7 @@ test("first catalog uploads through the real V5 HTTP seam, confirms the table, a
   ).toHaveLength(1);
   expect(
     boundary.apiCalls.some(({ path }) =>
-      /\/uploads(?:\/|$)|parse-runs|owner-import-session|mapping-profile|source-sku-previews/.test(path)
+      /\/uploads(?:\/|$)|parse-runs/.test(path)
     ),
   ).toBe(false);
 });
@@ -148,17 +223,49 @@ test("@a11y real V5 detected-table review has no serious accessibility violation
   ).toEqual([]);
 });
 
+test("@a11y confirmed mapping and Source SKU review have no serious accessibility violations", async ({ page }) => {
+  await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "stock.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(CSV),
+  });
+  await page.getByRole("button", { name: "Use this table" }).click();
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+  await chooseMapping(page, "Commodity/Item meaning", "Product name");
+  await chooseMapping(page, "Quantity meaning", "Current stock");
+  await chooseMapping(page, "Rate meaning", "Selling price");
+  await page.getByRole("button", { name: "Confirm mapping" }).click();
+  await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((violation) =>
+      violation.impact === "serious" || violation.impact === "critical"
+    ),
+  ).toEqual([]);
+});
+
+async function chooseMapping(page: Page, label: string, option: string) {
+  await page.getByRole("combobox", { name: label }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
 async function installRealApiAlias(page: Page) {
   const state = {
     apiCalls: [] as Array<{ method: string; path: string }>,
     uploadBody: null as Buffer | null,
     uploadHeaders: {} as Record<string, string>,
     selectionPayload: null as Record<string, unknown> | null,
+    mappingProposalPayload: null as Record<string, unknown> | null,
+    sourceSkuPayload: null as Record<string, unknown> | null,
     currentReads: 0,
   };
 
   await page.route(
-    /^https:\/\/api\.zapna\.test\/api\/v1\/operator\/import-snapshots(?:\/.*)?$/,
+    /^https:\/\/api\.zapna\.test\/api\/v1\/(?:operator\/import-snapshots(?:\/.*)?|stores\/.*)$/,
     async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -175,6 +282,12 @@ async function installRealApiAlias(page: Page) {
       }
       if (method === "PUT" && url.pathname.endsWith("/table-selection")) {
         state.selectionPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
+      }
+      if (method === "POST" && url.pathname.endsWith("/mapping-profile-proposals")) {
+        state.mappingProposalPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
+      }
+      if (method === "POST" && url.pathname.endsWith("/source-sku-previews")) {
+        state.sourceSkuPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
       }
 
       if (!apiApp) throw new Error("test API app is unavailable");
