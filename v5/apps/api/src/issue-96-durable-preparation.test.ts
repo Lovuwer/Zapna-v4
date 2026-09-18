@@ -86,7 +86,7 @@ test("a failed V5 Source SKU provider batch stays durable and retries without co
     assert.ok(first.json().progress.completedBatches >= 1);
 
     const completedRefsBeforeRetry = new Map(
-      [...provider.productRefCalls.entries()].filter(([, calls]) => calls === 1),
+      [...provider.productRefCalls.entries()].filter(([ref]) => !provider.failedProductRefs.has(ref)),
     );
     const result = await prepareUntilDone(app, AUTHORITY, snapshot, profile.mappingProfileId);
     assert.ok(result.statusCode === 200 || result.statusCode === 201, result.body);
@@ -332,10 +332,12 @@ function installProvider(options: Readonly<{
   let releaseBlocked = false;
   const batchSizes: number[] = [];
   const productRefCalls = new Map<string, number>();
+  const failedProductRefs = new Set<string>();
 
   const state = {
     batchSizes,
     productRefCalls,
+    failedProductRefs,
     get maxConcurrent() { return maxConcurrent; },
     releaseBlockedCalls() { releaseBlocked = true; },
     restore() {
@@ -394,6 +396,7 @@ function installProvider(options: Readonly<{
 
       if (options.failFirstEnrichment && !failed) {
         failed = true;
+        for (const product of products) failedProductRefs.add(String(product.productRef));
         return geminiResponse({ names: [], sourceCategories: [], individualCategories: [], families: [] });
       }
 
