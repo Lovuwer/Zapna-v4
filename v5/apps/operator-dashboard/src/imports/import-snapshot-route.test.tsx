@@ -22,7 +22,7 @@ const awaiting: ImportSnapshot = {
     tables: [{
       sheetName: "CSV",
       suggestedHeaderRowNumber: 1,
-      headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+      headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
       detectedRowCount: 2,
     }],
   },
@@ -35,7 +35,7 @@ const ready: ImportSnapshot = {
   selection: {
     sheetName: "CSV",
     headerRowNumber: 1,
-    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
     sourceShapeHash: `sha256:${"b".repeat(64)}`,
     counts: { detected: 2, parseValid: 1, parserError: 1 },
   },
@@ -44,7 +44,7 @@ const ready: ImportSnapshot = {
 const suggestedPreview = {
   sheetName: "CSV",
   headerRowNumber: 1,
-  headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+  headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
   detectedRowCount: 2,
 } as const;
 
@@ -75,6 +75,7 @@ const mappingProposal = {
     { sourceHeader: "Commodity/Item", examples: ["Milk", "Bread"], valueShape: "text", suggestedField: "display_name", providerSuggestedField: "display_name", explanation: "Product name.", providerExplanation: "Product name.", needsReview: false, canIgnore: true },
     { sourceHeader: "MRP", examples: ["30", "45"], valueShape: "integer-like", suggestedField: "mrp_paise", providerSuggestedField: "mrp_paise", explanation: "MRP.", providerExplanation: "MRP.", needsReview: false, canIgnore: true },
     { sourceHeader: "Quantity", examples: ["4", "2"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "Current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true },
+    { sourceHeader: "Rate", examples: ["28", "42"], valueShape: "integer-like", suggestedField: "selling_price_paise", providerSuggestedField: "selling_price_paise", explanation: "Selling price.", providerExplanation: "Selling price.", needsReview: false, canIgnore: true },
   ],
   sourceProductIdentity: {
     sourceHeader: "Item Code",
@@ -97,7 +98,7 @@ const confirmedProfile = {
   sourceShape: {
     sheetName: "CSV",
     headerRowNumber: 1,
-    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
   },
   sourceProductIdentity: { sourceHeader: "Item Code", mappedFact: "item_code" },
   mappings: [
@@ -105,6 +106,7 @@ const confirmedProfile = {
     { sourceHeader: "Commodity/Item", targetField: "display_name", ignored: false },
     { sourceHeader: "MRP", targetField: "mrp_paise", ignored: false },
     { sourceHeader: "Quantity", targetField: "stock_quantity", ignored: false },
+    { sourceHeader: "Rate", targetField: "selling_price_paise", ignored: false },
   ],
 } as const;
 
@@ -166,7 +168,7 @@ describe("ImportSnapshotRoute", () => {
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
     expect(await screen.findByRole("heading", { name: "Upload your inventory" })).toBeTruthy();
-    const file = new File(["Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n"], "stock.csv", { type: "text/csv" });
+    const file = new File(["Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n"], "stock.csv", { type: "text/csv" });
     fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
 
     expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
@@ -230,7 +232,7 @@ describe("ImportSnapshotRoute", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeTruthy();
     const file = new File(
-      ["Item Code,Commodity/Item,MRP,Quantity\n2001,Curd,35,8\n"],
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n2001,Curd,35,8,33\n"],
       "corrected.csv",
       { type: "text/csv" },
     );
@@ -262,7 +264,7 @@ describe("ImportSnapshotRoute", () => {
 
     expect(await screen.findByRole("heading", { name: "Upload your inventory" })).toBeTruthy();
     const file = new File(
-      ["Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n"],
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n"],
       "stock.csv",
       { type: "text/csv", lastModified: 1_725_000_000_000 },
     );
@@ -401,7 +403,7 @@ describe("ImportSnapshotRoute", () => {
     fireEvent.click(review);
 
     expect(await screen.findByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
-    expect(screen.getByText(/matched 4 of 4 columns/i)).toBeTruthy();
+    expect(screen.getByText(/matched 5 of 5 columns/i)).toBeTruthy();
     expect(proposeMapping).toHaveBeenCalledWith(expect.objectContaining({
       snapshot: ready,
       sourceProductIdentity: "Item Code",
