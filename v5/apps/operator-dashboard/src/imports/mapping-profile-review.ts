@@ -59,6 +59,11 @@ export type HumanConfirmedMappingProfile = Readonly<{
   mappingProfileId: string;
   profileVersion: number;
   confirmationState: "human_confirmed";
+  importSnapshot?: Readonly<{
+    snapshotId: string;
+    version: number;
+    sourceShapeHash: string;
+  }>;
   sourceShape: Readonly<{
     sheetName: string;
     headerRowNumber: number;
