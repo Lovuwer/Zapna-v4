@@ -50,7 +50,7 @@ const suggestedPreview = {
 
 function mappingClientDefaults(): Pick<
   ImportSnapshotClient,
-  "readMappingState" | "proposeMapping" | "confirmMapping" | "materializeSourceSkus"
+  "readMappingState" | "proposeMapping" | "confirmMapping" | "materializeSourceSkus" | "readPreparation" | "prepareCatalog"
 > {
   return {
     readMappingState: vi.fn(async ({ snapshot }) => ({
@@ -71,6 +71,17 @@ function mappingClientDefaults(): Pick<
     proposeMapping: vi.fn(async () => { throw new Error("unexpected mapping proposal"); }),
     confirmMapping: vi.fn(async () => { throw new Error("unexpected mapping confirmation"); }),
     materializeSourceSkus: vi.fn(async () => { throw new Error("unexpected Source SKU materialization"); }),
+    readPreparation: vi.fn(async ({ snapshot, mappingProfileId }) => ({
+      ok: true as const,
+      data: {
+        state: "not_started" as const,
+        mappingProfileId,
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        progress: null,
+      },
+    })),
+    prepareCatalog: vi.fn(async () => { throw new Error("unexpected catalog preparation"); }),
   };
 }
 
@@ -566,4 +577,169 @@ describe("ImportSnapshotRoute", () => {
     expect(screen.getByRole("combobox", { name: "Product sheet" })).toHaveTextContent("Choose a product sheet");
     expect(screen.getByText("Choose which sheet contains products.")).toBeTruthy();
   });
+
+  it("restores 6,000+ server-owned preparation counts and resumes only active nonfailed work", async () => {
+    const readMappingState = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Stable store identity.",
+          example: "Example from this export: 1001",
+        },
+        mappingProposal,
+        mappingProfile: confirmedProfile,
+      },
+    }));
+    const materializeSourceSkus = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        ...sourceSkuPreview,
+        reconciliation: {
+          detected: 6_144,
+          parseValid: 6_144,
+          parserError: 0,
+          materialized: 6_144,
+          ready: 6_144,
+          errors: 0,
+        },
+      },
+    }));
+    const progress = {
+      stage: "preparing_products" as const,
+      totalProducts: 6_144,
+      completedProducts: 5_800,
+      failedProducts: 0,
+      totalBatches: 62,
+      completedBatches: 58,
+      failedBatches: 0,
+      retriedBatches: 0,
+      remainingBatches: 4,
+    };
+    const readPreparation = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        state: "processing" as const,
+        mappingProfileId: confirmedProfile.mappingProfileId,
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        progress,
+      },
+    }));
+    const prepareCatalog = vi.fn(() => new Promise<never>(() => {}));
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readMappingState,
+      materializeSourceSkus,
+      readPreparation,
+      prepareCatalog,
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: /preparing your catalog/i })).toBeTruthy();
+    expect(screen.getByText(/5,800 of 6,144 products prepared and saved/i)).toBeTruthy();
+    expect(screen.getByText(/58 of 62 preparation groups saved/i)).toBeTruthy();
+    expect(screen.getByText(/you can leave or close this page/i)).toBeTruthy();
+    expect(readPreparation).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(prepareCatalog).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("heading", { name: /review products/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /continue with .* ready/i })).toBeNull();
+  });
+
+  it("keeps failed durable preparation idle until the operator explicitly retries it", async () => {
+    const readMappingState = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Stable store identity.",
+          example: "Example from this export: 1001",
+        },
+        mappingProposal,
+        mappingProfile: confirmedProfile,
+      },
+    }));
+    const materializeSourceSkus = vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview }));
+    const failedProgress = {
+      stage: "preparing_products" as const,
+      totalProducts: 6_000,
+      completedProducts: 5_900,
+      failedProducts: 100,
+      totalBatches: 60,
+      completedBatches: 59,
+      failedBatches: 1,
+      retriedBatches: 0,
+      remainingBatches: 1,
+    };
+    const completeProgress = {
+      ...failedProgress,
+      stage: "ready_for_review" as const,
+      completedProducts: 6_000,
+      failedProducts: 0,
+      completedBatches: 60,
+      failedBatches: 0,
+      retriedBatches: 1,
+      remainingBatches: 0,
+    };
+    const readPreparation = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        state: "retry_required" as const,
+        mappingProfileId: confirmedProfile.mappingProfileId,
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        progress: failedProgress,
+        problem: {
+          code: "catalog.enrichment_retry_required",
+          title: "Some catalog preparation work needs another try.",
+          retryable: true,
+        },
+      },
+    }));
+    const prepareCatalog = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        state: "complete" as const,
+        mappingProfileId: confirmedProfile.mappingProfileId,
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        progress: completeProgress,
+      },
+    }));
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readMappingState,
+      materializeSourceSkus,
+      readPreparation,
+      prepareCatalog,
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    const retry = await screen.findByRole("button", { name: /try preparation again/i });
+    expect(prepareCatalog).not.toHaveBeenCalled();
+    expect(screen.getByText(/100 products need another try/i)).toBeTruthy();
+    fireEvent.click(retry);
+
+    expect(await screen.findByText(/catalog preparation is complete and saved for the next catalog step/i)).toBeTruthy();
+    expect(screen.getByText(/1 preparation group retried from saved progress/i)).toBeTruthy();
+    expect(prepareCatalog).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("heading", { name: /review products/i })).toBeNull();
+  });
+
 });
