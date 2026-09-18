@@ -275,10 +275,10 @@ function prepareRow(
     sourceRowHash: row.rowHash,
     sourceFacts,
     presentationEvidence: {
-      brand: normalizedText(sourceValue(row.values, columns.brand)),
-      category: normalizedText(sourceValue(row.values, columns.category)),
-      packSize: normalizedText(sourceValue(row.values, columns.packSize)),
-      unit: normalizedText(sourceValue(row.values, columns.unit)),
+      brand: normalizedText(presentationEvidence.brand),
+      category: normalizedText(presentationEvidence.category),
+      packSize: normalizedText(presentationEvidence.packSize),
+      unit: normalizedText(presentationEvidence.unit),
     },
     normalized: {
       itemCode: normalizedText(sourceFacts.itemCode),
