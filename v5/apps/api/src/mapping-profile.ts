@@ -907,7 +907,7 @@ export function registerMappingProfileRoutes(
       ) {
         return reply.code(400).send({
           code: "catalog.owner_import_session_coordinates_invalid",
-          title: "Choose a valid staged import before resuming catalog setup.",
+          title: "Choose a valid saved import before resuming catalog setup.",
         });
       }
 
@@ -920,7 +920,7 @@ export function registerMappingProfileRoutes(
       if (!session) {
         return reply.code(404).send({
           code: "catalog.owner_import_session_not_found",
-          title: "No saved catalog setup exists for this staged import yet.",
+          title: "No saved catalog setup exists for this import yet.",
         });
       }
 

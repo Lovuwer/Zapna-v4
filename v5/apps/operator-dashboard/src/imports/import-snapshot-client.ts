@@ -213,13 +213,6 @@ export function createImportSnapshotClient(options: Readonly<{
         { method: "GET", signal: input.signal },
       );
       const payload = await response.json().catch(() => null) as unknown;
-      if (
-        response.status === 404 &&
-        isRecord(payload) &&
-        payload.code === "catalog.owner_import_session_not_found"
-      ) {
-        return { ok: true, data: emptyPreparationState(input.snapshot, input.mappingProfileId) };
-      }
       if (!response.ok) return responseProblem(payload, response.status);
       const parsed = parseOwnerPreparationState(payload, input.snapshot, input.mappingProfileId);
       return parsed
@@ -438,19 +431,6 @@ export function createImportSnapshotClient(options: Readonly<{
 
 function mappingScopePath(snapshot: ImportSnapshot): string {
   return `/api/v1/stores/${encodeURIComponent(snapshot.scope.storeId)}/outlets/${encodeURIComponent(snapshot.scope.outletId)}/operator`;
-}
-
-function emptyPreparationState(
-  snapshot: ImportSnapshot,
-  mappingProfileId: string,
-): ImportSnapshotPreparationState {
-  return {
-    state: "not_started",
-    mappingProfileId,
-    importSnapshotId: snapshot.snapshotId,
-    importSnapshotVersion: snapshot.version,
-    progress: null,
-  };
 }
 
 function parseOwnerPreparationState(

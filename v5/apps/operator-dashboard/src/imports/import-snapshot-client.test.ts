@@ -261,6 +261,28 @@ describe("import snapshot client", () => {
     expect(requests[0]?.init?.body).toBeUndefined();
   });
 
+  it("fails closed when a confirmed Mapping Profile has no durable owner import session", async () => {
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async () => Response.json({
+        code: "catalog.owner_import_session_not_found",
+        title: "No saved catalog setup exists for this import yet.",
+      }, { status: 404 }),
+    });
+
+    expect(await client.readPreparation({
+      snapshot: readySnapshot,
+      mappingProfileId: "profile-96",
+    })).toEqual({
+      ok: false,
+      problem: {
+        code: "catalog.owner_import_session_not_found",
+        title: "No saved catalog setup exists for this import yet.",
+        retryable: false,
+      },
+    });
+  });
+
   it("uses snapshot-native preparation coordinates and preserves explicit failed/retried progress", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     const progress = {
