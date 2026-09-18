@@ -470,6 +470,7 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     input.failedProducts > input.totalProducts ||
     input.completedBatches > input.totalBatches ||
     input.failedBatches > input.totalBatches ||
+    (input.retriedBatches !== undefined && input.retriedBatches > input.totalBatches) ||
     input.remainingBatches > input.totalBatches ||
     input.completedBatches + input.remainingBatches !== input.totalBatches
   ) return null;
