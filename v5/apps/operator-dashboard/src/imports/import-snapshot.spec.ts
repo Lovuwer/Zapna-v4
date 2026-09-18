@@ -4,7 +4,7 @@ import { buildApp, createMemoryImportModule } from "@zapna/v5-api";
 
 const API_ORIGIN = "https://api.zapna.test";
 const BROWSER_ORIGIN = "http://127.0.0.1:3107";
-const CSV = "Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n";
+const CSV = "Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n1003,Broken source row\n";
 const PILOT_AUTHORITY = {
   actorId: "owner:pilot-browser",
   storeId: "store:pilot",
@@ -93,7 +93,7 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
 
   await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Item Code" })).toBeVisible();
-  await expect(page.getByText("2 products detected")).toBeVisible();
+  await expect(page.getByText("3 products detected")).toBeVisible();
   expect(boundary.uploadBody?.equals(Buffer.from(CSV))).toBe(true);
   expect(boundary.uploadHeaders["content-type"]).toContain("text/csv");
   expect(boundary.uploadHeaders["x-zapna-file-name"]).toBe("stock.csv");
@@ -107,6 +107,7 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   await page.getByRole("button", { name: "Use this table" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
   await expect(page.getByText("2 products parsed cleanly")).toBeVisible();
+  await expect(page.getByText("1 product has a parser issue")).toBeVisible();
   expect(boundary.selectionPayload).toEqual({
     expectedVersion: 1,
     sheetName: "CSV",
@@ -126,6 +127,8 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for review" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
   await expect(page.getByText(/2 ready/)).toBeVisible();
+  await expect(page.getByText(/1 needs attention/)).toBeVisible();
+  await expect(page.getByText(/fewer columns/i)).toBeVisible();
   await expect(page.getByText(/AI does not create or change item identity, price, MRP, or stock/i)).toBeVisible();
   expect(providerCalls).toBe(1);
   expect(boundary.mappingProposalPayload).toEqual(expect.objectContaining({
