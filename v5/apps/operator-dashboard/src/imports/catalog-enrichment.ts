@@ -16,6 +16,7 @@ export type CatalogEnrichmentProgress = Readonly<{
   totalBatches: number;
   completedBatches: number;
   failedBatches: number;
+  retriedBatches: number;
   remainingBatches: number;
 }>;
 
@@ -462,6 +463,7 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     !nonNegativeInteger(input.totalBatches) ||
     !nonNegativeInteger(input.completedBatches) ||
     !nonNegativeInteger(input.failedBatches) ||
+    !(input.retriedBatches === undefined || nonNegativeInteger(input.retriedBatches)) ||
     !nonNegativeInteger(input.remainingBatches)) return null;
   if (
     input.completedProducts > input.totalProducts ||
@@ -479,6 +481,7 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     totalBatches: input.totalBatches,
     completedBatches: input.completedBatches,
     failedBatches: input.failedBatches,
+    retriedBatches: input.retriedBatches ?? 0,
     remainingBatches: input.remainingBatches,
   };
 }

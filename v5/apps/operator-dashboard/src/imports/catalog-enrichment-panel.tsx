@@ -9,6 +9,68 @@ import type {
   CatalogEnrichmentViewState,
 } from "./catalog-enrichment";
 
+export function CatalogPreparationPanel({
+  enabled,
+  state,
+  onReview,
+}: Readonly<{
+  enabled: boolean;
+  state: CatalogEnrichmentViewState;
+  onReview(): void;
+}>) {
+  const progress = state.progress ?? state.proposal?.progress;
+  const failedProducts = progress?.failedProducts ?? 0;
+  const completed = Boolean(
+    progress &&
+    progress.stage === "ready_for_review" &&
+    progress.remainingBatches === 0 &&
+    progress.failedBatches === 0
+  );
+  const stageCopy = progress
+    ? progress.stage === "preparing_products"
+      ? "Preparing product details"
+      : progress.stage === "final_checks"
+        ? "Final catalog checks"
+        : "Catalog preparation complete"
+    : null;
+  const hasDurablePreparationFailure = Boolean(state.problem && progress && failedProducts > 0);
+  const problemCopy = hasDurablePreparationFailure
+    ? `We couldn't finish preparing ${failedProducts.toLocaleString()} product${failedProducts === 1 ? "" : "s"}. Everything already completed is saved. Try again to continue from the saved progress.`
+    : state.problem?.title;
+  const actionLabel = state.busy
+    ? "Preparing products…"
+    : state.problem
+      ? hasDurablePreparationFailure
+        ? "Try preparation again"
+        : state.problem.retryable
+          ? "Try again"
+          : "Preparation unavailable"
+      : progress
+        ? "Continue preparation"
+        : "Prepare catalog";
+
+  return <section aria-labelledby="catalog-enrichment-title">
+    <p className="section-label">Catalog preparation</p>
+    <h2 id="catalog-enrichment-title">Preparing your catalog</h2>
+    <p className="muted-copy">Zapna prepares customer-facing names, categories and pack families from trusted product evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay unchanged.</p>
+    {progress ? <div className="workspace-grid" aria-live="polite" aria-label="Catalog preparation progress">
+      {stageCopy ? <div><p><strong>{stageCopy}</strong></p></div> : null}
+      <div><p><strong>{progress.completedProducts.toLocaleString()}</strong> of <strong>{progress.totalProducts.toLocaleString()}</strong> products prepared and saved</p></div>
+      {progress.totalBatches > 0 ? <div><p><strong>{progress.completedBatches.toLocaleString()}</strong> of <strong>{progress.totalBatches.toLocaleString()}</strong> preparation groups saved</p></div> : null}
+      {failedProducts > 0 ? <div><p><strong>{failedProducts.toLocaleString()}</strong> product{failedProducts === 1 ? "" : "s"} need another try. Everything already prepared is saved.</p></div> : null}
+      {progress.retriedBatches > 0 ? <div><p><strong>{progress.retriedBatches.toLocaleString()}</strong> preparation group{progress.retriedBatches === 1 ? "" : "s"} retried from saved progress</p></div> : null}
+    </div> : null}
+    {!state.problem && (state.busy || progress) && !completed ? <p className="muted-copy">You can leave or close this page. Zapna will keep preparing your catalog, and saved progress will be here when you return.</p> : null}
+    {completed ? <p className="muted-copy" role="status">Catalog preparation is complete and saved for the next catalog step.</p> : null}
+    {state.problem && problemCopy ? <p className="error-note" role="alert">{problemCopy}</p> : null}
+    {!completed ? <div className="action-row">
+      <button type="button" className="action-button" disabled={!enabled || state.busy || Boolean(state.problem && !state.problem.retryable)} onClick={onReview}>
+        {actionLabel}
+      </button>
+    </div> : null}
+  </section>;
+}
+
 export function CatalogEnrichmentPanel({
   enabled,
   state,
@@ -26,47 +88,7 @@ export function CatalogEnrichmentPanel({
   const progress = state.progress ?? proposal?.progress;
 
   if (!proposal) {
-    const failedProducts = progress?.failedProducts ?? 0;
-    const stageCopy = progress
-      ? progress.stage === "preparing_products"
-        ? "Preparing product details"
-        : progress.stage === "final_checks"
-          ? "Final catalog checks"
-          : "Catalog preparation complete"
-      : null;
-    const hasDurablePreparationFailure = Boolean(state.problem && progress && failedProducts > 0);
-    const problemCopy = hasDurablePreparationFailure
-      ? `We couldn't finish preparing ${failedProducts.toLocaleString()} product${failedProducts === 1 ? "" : "s"}. Everything already completed is saved. Try again to continue from the saved progress.`
-      : state.problem?.title;
-    const actionLabel = state.busy
-      ? "Preparing products…"
-      : state.problem
-        ? hasDurablePreparationFailure
-          ? "Try preparation again"
-          : state.problem.retryable
-            ? "Try again"
-            : "Preparation unavailable"
-        : progress
-          ? "Continue preparation"
-          : "Prepare catalog";
-    return <section aria-labelledby="catalog-enrichment-title">
-      <p className="section-label">Catalog preparation</p>
-      <h2 id="catalog-enrichment-title">Preparing your catalog</h2>
-      <p className="muted-copy">Zapna prepares customer-facing names, categories and pack families from trusted product evidence. Item Code, GTIN, price, MRP, stock, and regulatory facts stay unchanged.</p>
-      {progress ? <div className="workspace-grid" aria-live="polite" aria-label="Catalog preparation progress">
-        {stageCopy ? <div><p><strong>{stageCopy}</strong></p></div> : null}
-        <div><p><strong>{progress.completedProducts.toLocaleString()}</strong> of <strong>{progress.totalProducts.toLocaleString()}</strong> products prepared and saved</p></div>
-        {progress.totalBatches > 0 ? <div><p><strong>{progress.completedBatches.toLocaleString()}</strong> of <strong>{progress.totalBatches.toLocaleString()}</strong> preparation groups saved</p></div> : null}
-        {failedProducts > 0 ? <div><p><strong>{failedProducts.toLocaleString()}</strong> product{failedProducts === 1 ? "" : "s"} need another try. Everything already prepared is saved.</p></div> : null}
-      </div> : null}
-      {!state.problem && (state.busy || progress) ? <p className="muted-copy">You can leave or close this page. Zapna will keep preparing your catalog, and saved progress will be here when you return.</p> : null}
-      {state.problem && problemCopy ? <p className="error-note" role="alert">{problemCopy}</p> : null}
-      <div className="action-row">
-        <button type="button" className="action-button" disabled={!enabled || state.busy || Boolean(state.problem && !state.problem.retryable)} onClick={onReview}>
-          {actionLabel}
-        </button>
-      </div>
-    </section>;
+    return <CatalogPreparationPanel enabled={enabled} state={state} onReview={onReview} />;
   }
 
   const verifiedReuseMembers = proposal.families.examples.flatMap((family) =>
