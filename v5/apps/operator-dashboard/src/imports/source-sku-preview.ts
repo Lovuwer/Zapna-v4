@@ -31,10 +31,8 @@ export type SourceSkuPreviewRow = Readonly<{
   warnings: readonly SourceSkuPreviewIssue[];
 }>;
 
-export type SourceSkuPreviewResponse = Readonly<{
+type SourceSkuPreviewBody = Readonly<{
   mappingProfileId: string;
-  parseRunId: string;
-  parseRunVersion: number;
   summary: Readonly<{
     total: number;
     ready: number;
@@ -47,6 +45,30 @@ export type SourceSkuPreviewResponse = Readonly<{
     nextCursor?: string;
   }>;
 }>;
+
+type StagedSourceSkuCoordinates = Readonly<{
+  parseRunId: string;
+  parseRunVersion: number;
+}>;
+
+type ImportSnapshotSourceSkuCoordinates = Readonly<{
+  importSnapshotId: string;
+  importSnapshotVersion: number;
+  sourceShapeHash: string;
+  mappingProfileVersion: number;
+  reconciliation: Readonly<{
+    detected: number;
+    parseValid: number;
+    parserError: number;
+    materialized: number;
+    ready: number;
+    errors: number;
+  }>;
+}>;
+
+export type SourceSkuPreviewResponse = Readonly<
+  SourceSkuPreviewBody & (StagedSourceSkuCoordinates | ImportSnapshotSourceSkuCoordinates)
+>;
 
 export type SourceSkuPreviewProblem = Readonly<{
   code: string;
@@ -117,7 +139,7 @@ export function createSourceSkuPreviewClient(options: Readonly<{
       });
       const payload = await response.json().catch(() => null) as unknown;
       if (!response.ok) return problem(payload, response.status);
-      const parsed = parsePreview(payload);
+      const parsed = parseSourceSkuPreviewResponse(payload);
       if (!parsed) return { ok: false, problem: { code: "contract.incompatible", title: "The Source SKU preview response is not usable.", retryable: false } };
       return { ok: true, data: parsed };
     } catch (error) {
@@ -142,6 +164,7 @@ export function createSourceSkuPreviewClient(options: Readonly<{
       if (!result.ok) return result;
       if (
         result.data.mappingProfileId !== input.mappingProfileId ||
+        !("parseRunId" in result.data) ||
         result.data.parseRunId !== input.parseRunId ||
         result.data.parseRunVersion !== input.parseRunVersion
       ) {
@@ -152,16 +175,24 @@ export function createSourceSkuPreviewClient(options: Readonly<{
   };
 }
 
-function parsePreview(input: unknown): SourceSkuPreviewResponse | null {
+export function parseSourceSkuPreviewResponse(input: unknown): SourceSkuPreviewResponse | null {
   if (
     !isRecord(input) ||
     typeof input.mappingProfileId !== "string" ||
-    typeof input.parseRunId !== "string" ||
-    !positiveInteger(input.parseRunVersion) ||
     !isRecord(input.summary) ||
     !Array.isArray(input.rows) ||
     !isRecord(input.page)
   ) return null;
+
+  const hasParseRun = typeof input.parseRunId === "string" && positiveInteger(input.parseRunVersion);
+  const hasImportSnapshot =
+    typeof input.importSnapshotId === "string" &&
+    positiveInteger(input.importSnapshotVersion) &&
+    typeof input.sourceShapeHash === "string" &&
+    /^sha256:[0-9a-f]{64}$/.test(input.sourceShapeHash) &&
+    positiveInteger(input.mappingProfileVersion) &&
+    isRecord(input.reconciliation);
+  if (hasParseRun === hasImportSnapshot) return null;
 
   const summary = input.summary;
   if (
@@ -189,10 +220,8 @@ function parsePreview(input: unknown): SourceSkuPreviewResponse | null {
   const visibleWarnings = rows.reduce((total, row) => total + row.warnings.length, 0);
   if (visibleReady > summary.ready || visibleErrors > summary.errors || visibleWarnings > summary.warnings) return null;
 
-  return {
+  const body: SourceSkuPreviewBody = {
     mappingProfileId: input.mappingProfileId,
-    parseRunId: input.parseRunId,
-    parseRunVersion: input.parseRunVersion,
     summary: {
       total: summary.total,
       ready: summary.ready,
@@ -204,6 +233,46 @@ function parsePreview(input: unknown): SourceSkuPreviewResponse | null {
       pageSize,
       ...(typeof nextCursor === "string" ? { nextCursor } : {})
     }
+  };
+
+  if (hasParseRun) {
+    return {
+      ...body,
+      parseRunId: input.parseRunId as string,
+      parseRunVersion: input.parseRunVersion as number,
+    };
+  }
+
+  const reconciliation = input.reconciliation as Record<string, unknown>;
+  if (
+    !nonNegativeInteger(reconciliation.detected) ||
+    !nonNegativeInteger(reconciliation.parseValid) ||
+    !nonNegativeInteger(reconciliation.parserError) ||
+    !nonNegativeInteger(reconciliation.materialized) ||
+    !nonNegativeInteger(reconciliation.ready) ||
+    !nonNegativeInteger(reconciliation.errors) ||
+    reconciliation.parseValid + reconciliation.parserError !== reconciliation.detected ||
+    reconciliation.materialized !== reconciliation.detected ||
+    reconciliation.ready + reconciliation.errors !== reconciliation.materialized ||
+    summary.total !== reconciliation.materialized ||
+    summary.ready !== reconciliation.ready ||
+    summary.errors !== reconciliation.errors
+  ) return null;
+
+  return {
+    ...body,
+    importSnapshotId: input.importSnapshotId as string,
+    importSnapshotVersion: input.importSnapshotVersion as number,
+    sourceShapeHash: input.sourceShapeHash as string,
+    mappingProfileVersion: input.mappingProfileVersion as number,
+    reconciliation: {
+      detected: reconciliation.detected,
+      parseValid: reconciliation.parseValid,
+      parserError: reconciliation.parserError,
+      materialized: reconciliation.materialized,
+      ready: reconciliation.ready,
+      errors: reconciliation.errors,
+    },
   };
 }
 
