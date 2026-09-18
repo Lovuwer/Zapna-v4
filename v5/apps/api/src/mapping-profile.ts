@@ -123,7 +123,7 @@ type ProposalRecord = Readonly<{
   outletId: string;
   parseRunId: string | null;
   parseRunVersion: number | null;
-  importSnapshot: ImportSnapshotBinding | null;
+  importSnapshot?: ImportSnapshotBinding | null;
   sourceShape: SourceShape;
   headers: readonly string[];
   response: MappingProfileProposalResponse;
@@ -829,7 +829,7 @@ export function registerMappingProfileRoutes(
         sourceShapeHash: snapshot.selection.sourceShapeHash,
       };
       if (
-        (proposal && !sameImportSnapshotBinding(proposal.importSnapshot, expectedBinding)) ||
+        (proposal && !sameImportSnapshotBinding(proposal.importSnapshot ?? null, expectedBinding)) ||
         (profileRecord && !sameImportSnapshotBinding(profileRecord.profile.importSnapshot ?? null, expectedBinding))
       ) {
         return reply.code(409).send({
@@ -1236,7 +1236,7 @@ function isMappingProposalResponse(value: unknown): value is MappingProfilePropo
 }
 
 function proposalMatchesSample(proposal: ProposalRecord, sample: ParsedProposalInput): boolean {
-  return sameImportSnapshotBinding(proposal.importSnapshot, sample.importSnapshot) &&
+  return sameImportSnapshotBinding(proposal.importSnapshot ?? null, sample.importSnapshot) &&
     proposal.sourceShape.sheetName === sample.sheetName &&
     proposal.sourceShape.headerRowNumber === sample.headerRowNumber &&
     sameHeaders(proposal.sourceShape.headers, sample.headers) &&
