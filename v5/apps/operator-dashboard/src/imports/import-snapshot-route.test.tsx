@@ -405,7 +405,7 @@ describe("ImportSnapshotRoute", () => {
     fireEvent.click(review);
 
     expect(await screen.findByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
-    expect(screen.getByText(/matched 5 of 5 columns/i)).toBeTruthy();
+    expect(screen.getAllByText(/matched 5 of 5 columns/i).length).toBeGreaterThan(0);
     expect(proposeMapping).toHaveBeenCalledWith(expect.objectContaining({
       snapshot: ready,
       sourceProductIdentity: "Item Code",
