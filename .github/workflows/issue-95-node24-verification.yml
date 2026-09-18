@@ -1,0 +1,82 @@
+name: Issue 95 Node 24 Verification
+
+on:
+  push:
+    branches:
+      - codex/v5-issue-95-mapping-profile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-95-node24-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zapna
+          POSTGRES_PASSWORD: zapna
+          POSTGRES_DB: zapna_v5_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zapna -d zapna_v5_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ZAPNA_V5_TEST_DATABASE_URL: postgres://zapna:zapna@127.0.0.1:5432/zapna_v5_test
+    steps:
+      - name: Check out exact commit
+        uses: actions/checkout@v6
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Show toolchain
+        working-directory: v5
+        run: |
+          node --version
+          pnpm --version
+
+      - name: Install V5
+        working-directory: v5
+        run: pnpm install --frozen-lockfile
+
+      - name: Full V5 check
+        working-directory: v5
+        run: pnpm check
+
+      - name: Install Chromium
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard exec playwright install --with-deps chromium
+
+      - name: Operator browser tests
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard test:imports:browser
+
+      - name: Operator accessibility tests
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard test:imports:accessibility
+
+      - name: Operator production build
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard build
+
+      - name: Diff hygiene
+        run: |
+          git diff --check 96584d26b1942e07030657cefb76fbe44fdf172e...HEAD
+          git diff --check
