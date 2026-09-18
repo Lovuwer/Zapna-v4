@@ -180,12 +180,19 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
       call.method === "POST" && call.path.endsWith("/catalog-enrichment-proposals")
     ),
   ).toBe(true);
+  expect(boundary.catalogPreparationPayload).toEqual({
+    mappingProfileId: expect.any(String),
+    importSnapshotId: expect.any(String),
+    importSnapshotVersion: 2,
+  });
+  expect(boundary.catalogPreparationPayload).not.toHaveProperty("parseRunId");
 
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
   await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/2 ready/)).toBeVisible();
   expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
+  expect(boundary.ownerPreparationReads).toBeGreaterThanOrEqual(2);
   expect(providerCalls).toBe(2);
   expect(enrichmentProviderCalls).toBe(1);
   expect(
@@ -305,7 +312,7 @@ test("@a11y real V5 detected-table review has no serious accessibility violation
   ).toEqual([]);
 });
 
-test("@a11y confirmed mapping, Source SKU review, and preparation entry have no serious accessibility violations", async ({ page }) => {
+test("@a11y completed durable catalog preparation has no serious accessibility violations", async ({ page }) => {
   await installRealApiAlias(page);
   await page.goto("/operator/imports");
   await page.getByLabel("Inventory file").setInputFiles({
@@ -321,6 +328,9 @@ test("@a11y confirmed mapping, Source SKU review, and preparation entry have no 
   await chooseMapping(page, "Rate meaning", "Selling price");
   await page.getByRole("button", { name: "Confirm mapping" }).click();
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
+  await page.getByRole("button", { name: "Prepare catalog" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Preparing your catalog" })).toBeVisible();
 
   const results = await new AxeBuilder({ page }).analyze();
   expect(
@@ -353,6 +363,8 @@ async function installRealApiAlias(page: Page) {
     selectionPayload: null as Record<string, unknown> | null,
     mappingProposalPayload: null as Record<string, unknown> | null,
     sourceSkuPayload: null as Record<string, unknown> | null,
+    catalogPreparationPayload: null as Record<string, unknown> | null,
+    ownerPreparationReads: 0,
     currentReads: 0,
   };
 
@@ -380,6 +392,12 @@ async function installRealApiAlias(page: Page) {
       }
       if (method === "POST" && url.pathname.endsWith("/source-sku-previews")) {
         state.sourceSkuPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
+      }
+      if (method === "POST" && url.pathname.endsWith("/catalog-enrichment-proposals")) {
+        state.catalogPreparationPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
+      }
+      if (method === "GET" && url.pathname.endsWith("/owner-import-session")) {
+        state.ownerPreparationReads += 1;
       }
 
       if (!apiApp) throw new Error("test API app is unavailable");
