@@ -147,6 +147,7 @@ describe("catalog enrichment client", () => {
       totalBatches: 3,
       completedBatches,
       failedBatches: 0,
+      retriedBatches: 0,
       remainingBatches: 3 - completedBatches,
     });
     const fetch = vi.fn<typeof globalThis.fetch>()
@@ -207,6 +208,7 @@ describe("catalog enrichment client", () => {
       totalBatches: 3,
       completedBatches: 1,
       failedBatches: 0,
+      retriedBatches: 0,
       remainingBatches: 2,
     };
     const fetch = vi.fn<typeof globalThis.fetch>()
@@ -267,6 +269,7 @@ describe("catalog enrichment client", () => {
         totalBatches: 0,
         completedBatches: 0,
         failedBatches: 0,
+        retriedBatches: 0,
         remainingBatches: 0,
       },
     }), { status: 201, headers: { "content-type": "application/json" } }));

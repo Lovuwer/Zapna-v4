@@ -25,9 +25,13 @@ const originalFetch = globalThis.fetch;
 const originalApiKey = process.env.GEMINI_API_KEY;
 const originalModel = process.env.GEMINI_MODEL;
 let providerCalls = 0;
+let enrichmentProviderCalls = 0;
+let failFirstEnrichment = false;
 
 test.beforeEach(async () => {
   providerCalls = 0;
+  enrichmentProviderCalls = 0;
+  failFirstEnrichment = false;
   process.env.GEMINI_API_KEY = "test-key";
   process.env.GEMINI_MODEL = "gemini-test";
   globalThis.fetch = async (_input, init) => {
@@ -35,31 +39,56 @@ test.beforeEach(async () => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     const contents = body.contents as Array<{ parts: Array<{ text: string }> }>;
     const providerInput = JSON.parse(contents[0]!.parts[0]!.text) as Record<string, unknown>;
-    const headers = providerInput.headers as string[];
-    const targets: Record<string, string> = {
-      "Item Code": "item_code",
-      "Commodity/Item": "display_name",
-      "MRP": "mrp_paise",
-      "Quantity": "stock_quantity",
-      "Rate": "selling_price_paise",
-    };
-    return new Response(JSON.stringify({
-      candidates: [{
-        content: {
-          parts: [{
-            text: JSON.stringify({
-              mappings: headers.map((sourceHeader) => ({
-                sourceHeader,
-                targetField: targets[sourceHeader] ?? null,
-                confidence: 0.99,
-                explanation: "The source column matches this commerce fact.",
-              })),
-              uncertainties: [],
-            }),
-          }],
-        },
-      }],
-    }), { status: 200, headers: { "content-type": "application/json" } });
+    if (Array.isArray(providerInput.headers)) {
+      const headers = providerInput.headers as string[];
+      const targets: Record<string, string> = {
+        "Item Code": "item_code",
+        "Commodity/Item": "display_name",
+        "MRP": "mrp_paise",
+        "Quantity": "stock_quantity",
+        "Rate": "selling_price_paise",
+      };
+      return geminiResponse({
+        mappings: headers.map((sourceHeader) => ({
+          sourceHeader,
+          targetField: targets[sourceHeader] ?? null,
+          confidence: 0.99,
+          explanation: "The source column matches this commerce fact.",
+        })),
+        uncertainties: [],
+      });
+    }
+
+    enrichmentProviderCalls += 1;
+    const products = Array.isArray(providerInput.products)
+      ? providerInput.products as Array<{ productRef: string; sourceName: string }>
+      : [];
+    if (failFirstEnrichment && enrichmentProviderCalls === 1) {
+      return geminiResponse({
+        names: [],
+        sourceCategories: [],
+        individualCategories: [],
+        families: [],
+      });
+    }
+    return geminiResponse({
+      names: products.map((product) => ({
+        productRef: product.productRef,
+        displayName: product.sourceName,
+        confidence: 0.99,
+      })),
+      sourceCategories: [],
+      individualCategories: products.map((product) => ({
+        productRef: product.productRef,
+        categoryId: "chips-namkeens",
+        confidence: 0.99,
+      })),
+      families: products.map((product) => ({
+        displayName: product.sourceName,
+        confidence: 0.99,
+        members: [{ productRef: product.productRef, variantLabel: product.sourceName }],
+      })),
+    });
   };
   apiApp = buildApp({
     importModule: createMemoryImportModule(),
@@ -124,7 +153,7 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   await chooseMapping(page, "Rate meaning", "Selling price");
   await page.getByRole("button", { name: "Confirm mapping" }).click();
 
-  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for review" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for preparation" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
   await expect(page.getByText(/2 ready/)).toBeVisible();
   await expect(page.getByText(/1 needs attention/)).toBeVisible();
@@ -142,12 +171,23 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
     pageSize: 100,
   }));
 
+  await page.getByRole("button", { name: "Prepare catalog" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
+  await expect(page.getByText(/catalog preparation is complete and saved/i)).toBeVisible();
+  expect(enrichmentProviderCalls).toBe(1);
+  expect(
+    boundary.apiCalls.some((call) =>
+      call.method === "POST" && call.path.endsWith("/catalog-enrichment-proposals")
+    ),
+  ).toBe(true);
+
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for review" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
   await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/2 ready/)).toBeVisible();
   expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
-  expect(providerCalls).toBe(1);
+  expect(providerCalls).toBe(2);
+  expect(enrichmentProviderCalls).toBe(1);
   expect(
     boundary.apiCalls.filter(
       (call) => call.method === "POST" &&
@@ -159,6 +199,45 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
       /\/uploads(?:\/|$)|parse-runs/.test(path)
     ),
   ).toBe(false);
+});
+
+test("failed durable preparation survives reload and waits for explicit retry", async ({ page }) => {
+  failFirstEnrichment = true;
+  const boundary = await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "stock.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(CSV),
+  });
+  await page.getByRole("button", { name: "Use this table" }).click();
+  await page.getByRole("checkbox", { name: /I understand what sample data will be sent/i }).check();
+  await page.getByRole("button", { name: "Review mapping with AI" }).click();
+  await chooseMapping(page, "Commodity/Item meaning", "Product name");
+  await chooseMapping(page, "Quantity meaning", "Current stock");
+  await chooseMapping(page, "Rate meaning", "Selling price");
+  await page.getByRole("button", { name: "Confirm mapping" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for preparation" })).toBeVisible();
+  await page.getByRole("button", { name: "Prepare catalog" }).click();
+  await expect(page.getByRole("button", { name: "Try preparation again" })).toBeVisible();
+  await expect(page.getByText(/products? need another try/i)).toBeVisible();
+  expect(enrichmentProviderCalls).toBe(1);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Try preparation again" })).toBeVisible();
+  expect(enrichmentProviderCalls).toBe(1);
+
+  await page.getByRole("button", { name: "Try preparation again" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
+  await expect(page.getByText(/1 preparation group retried from saved progress/i)).toBeVisible();
+  expect(enrichmentProviderCalls).toBe(2);
+  expect(
+    boundary.apiCalls.filter((call) =>
+      call.method === "POST" && call.path.endsWith("/catalog-enrichment-proposals")
+    ),
+  ).toHaveLength(2);
 });
 
 test("selected header preview follows server-owned evidence and a saved table can be replaced", async ({ page }) => {
@@ -226,7 +305,7 @@ test("@a11y real V5 detected-table review has no serious accessibility violation
   ).toEqual([]);
 });
 
-test("@a11y confirmed mapping and Source SKU review have no serious accessibility violations", async ({ page }) => {
+test("@a11y confirmed mapping, Source SKU review, and preparation entry have no serious accessibility violations", async ({ page }) => {
   await installRealApiAlias(page);
   await page.goto("/operator/imports");
   await page.getByLabel("Inventory file").setInputFiles({
@@ -250,6 +329,16 @@ test("@a11y confirmed mapping and Source SKU review have no serious accessibilit
     ),
   ).toEqual([]);
 });
+
+function geminiResponse(payload: Record<string, unknown>): Response {
+  return new Response(JSON.stringify({
+    candidates: [{
+      content: {
+        parts: [{ text: JSON.stringify(payload) }],
+      },
+    }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
 
 async function chooseMapping(page: Page, label: string, option: string) {
   await page.getByRole("combobox", { name: label }).click();

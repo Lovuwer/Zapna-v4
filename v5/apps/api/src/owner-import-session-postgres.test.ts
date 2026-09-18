@@ -960,6 +960,7 @@ test("regression 48 resumes committed enrichment batches after API recreation an
       totalBatches: 4,
       completedBatches: 3,
       failedBatches: 0,
+      retriedBatches: 0,
       remainingBatches: 1,
     });
     assert.equal(provider.enrichmentCalls, 3);
