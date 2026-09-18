@@ -6,7 +6,7 @@ import {
   createPostgresCatalogState,
   type CatalogState,
   type SourceSkuPreviewBackend,
-} from "./app.js";
+} from "./app-test-support.js";
 
 const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 const HEADERS = ["ITEMCODE", "ITEMNAME", "SELLINGPRICE", "STOCK", "NOTES"] as const;

@@ -8,7 +8,7 @@ import {
 import {
   buildApp,
   createPostgresCatalogState,
-} from '../../../api/src/app.ts';
+} from '../../../api/src/app-test-support.ts';
 import {
   detectGolden40Table,
   detectedGolden40Backend,

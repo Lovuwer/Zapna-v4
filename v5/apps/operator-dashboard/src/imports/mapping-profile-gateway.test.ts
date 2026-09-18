@@ -97,7 +97,7 @@ describe("mapping profile gateway", () => {
     });
   });
 
-  it("forwards parse-run source_columns through the operator gateway for current-header binding", async () => {
+  it("does not forward legacy parse-run rows through the mapping gateway", async () => {
     const originalFetch = globalThis.fetch;
     const originalOrigin = process.env.ZAPNA_OPERATOR_API_ORIGIN;
     const originalMode = process.env.ZAPNA_OPERATOR_AUTH_MODE;
@@ -109,10 +109,12 @@ describe("mapping profile gateway", () => {
     process.env.GEMINI_MODEL = "gemini-test";
     const headers = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK"];
     const targets = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity"];
+    const upstreamPaths: string[] = [];
 
     globalThis.fetch = async (input) => {
       const request = input instanceof Request ? input : new Request(input);
       const url = new URL(request.url);
+      upstreamPaths.push(url.pathname);
       if (url.hostname.includes("generativelanguage.googleapis.com")) {
         return new Response(JSON.stringify({
           candidates: [{ content: { parts: [{ text: JSON.stringify({
@@ -192,10 +194,9 @@ describe("mapping profile gateway", () => {
           mappingProfileId: profileBody.mappingProfileId, parseRunId: "parse-run-7", parseRunVersion: 7, pageSize: 100,
         }) },
       ));
-      expect(preview.status).toBe(200);
-      expect(await preview.json()).toMatchObject({
-        rows: [{ sourceFacts: { sourceProductIdentity: "100482" }, normalized: { sellingPricePaise: 4200, stockQuantity: 17 } }],
-      });
+      expect(preview.status).toBe(503);
+      expect(await preview.json()).toMatchObject({ code: "system.dependency_unready" });
+      expect(upstreamPaths.some((path) => path.includes("/v1/imports/parse-runs/"))).toBe(false);
     } finally {
       globalThis.fetch = originalFetch;
       if (originalOrigin === undefined) delete process.env.ZAPNA_OPERATOR_API_ORIGIN; else process.env.ZAPNA_OPERATOR_API_ORIGIN = originalOrigin;

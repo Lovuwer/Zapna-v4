@@ -7,7 +7,7 @@ import {
   createPostgresCatalogState,
   type CatalogState,
   type SourceSkuPreviewBackend,
-} from "./app.js";
+} from "./app-test-support.js";
 
 const HEADERS = ["ITEMCODE", "BARCODE", "ITEMNAME", "MRP", "SELLINGPRICE", "STOCK", "BRAND"];
 const TARGETS = ["item_code", "barcode", "display_name", "mrp_paise", "selling_price_paise", "stock_quantity", "brand"];

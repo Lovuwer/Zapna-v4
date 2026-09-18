@@ -25,7 +25,7 @@ export function SetupProgressRail({ current, labels }: { current: number; labels
             </motion.span>
           </AnimatePresence>
         </span>
-        <motion.span className="setup-progress-label" animate={{ opacity: state === "upcoming" ? 0.72 : 1 }} transition={{ duration: reduceMotion ? 0 : 0.16 }}>{label}</motion.span>
+        <motion.span className="setup-progress-label" animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.16 }}>{label}</motion.span>
         {index < labels.length - 1 ? <span className="setup-progress-connector" data-complete={index < current || undefined} aria-hidden="true" /> : null}
       </li>;
     })}

@@ -1,0 +1,204 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { buildApp, createMemoryImportModule } from "@zapna/v5-api";
+
+const API_ORIGIN = "https://api.zapna.test";
+const BROWSER_ORIGIN = "http://127.0.0.1:3107";
+const CSV = "Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n";
+const PILOT_AUTHORITY = {
+  actorId: "owner:pilot-browser",
+  storeId: "store:pilot",
+  outletId: "outlet:pilot",
+  capabilities: [
+    "catalog.import.run.create",
+    "catalog.import.run.read",
+    "catalog.import.validate",
+  ],
+} as const;
+
+let apiApp: ReturnType<typeof buildApp> | null = null;
+
+test.beforeEach(async () => {
+  apiApp = buildApp({
+    importModule: createMemoryImportModule(),
+    pilotAuthorityProvider: async () => PILOT_AUTHORITY,
+    operatorWebOrigin: BROWSER_ORIGIN,
+  });
+  await apiApp.ready();
+});
+
+test.afterEach(async () => {
+  const active = apiApp;
+  apiApp = null;
+  if (active) await active.close();
+});
+
+test("first catalog uploads through the real V5 HTTP seam, confirms the table, and resumes after reload", async ({ page }) => {
+  const boundary = await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+
+  await expect(page.getByRole("heading", { level: 1, name: "Upload your inventory" })).toBeVisible();
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "stock.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(CSV),
+  });
+
+  await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Item Code" })).toBeVisible();
+  await expect(page.getByText("2 products detected")).toBeVisible();
+  expect(boundary.uploadBody?.equals(Buffer.from(CSV))).toBe(true);
+  expect(boundary.uploadHeaders["content-type"]).toContain("text/csv");
+  expect(boundary.uploadHeaders["x-zapna-file-name"]).toBe("stock.csv");
+  expect(boundary.uploadHeaders["idempotency-key"]).toBeTruthy();
+  expect(boundary.uploadHeaders["authorization"]).toBeUndefined();
+  expect(boundary.uploadHeaders["x-device-binding-proof"]).toBeUndefined();
+  expect(boundary.uploadHeaders["x-zapna-actor-id"]).toBeUndefined();
+  expect(boundary.uploadHeaders["x-zapna-store-id"]).toBeUndefined();
+  expect(boundary.uploadHeaders["x-zapna-outlet-id"]).toBeUndefined();
+
+  await page.getByRole("button", { name: "Use this table" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
+  await expect(page.getByText("2 products parsed cleanly")).toBeVisible();
+  expect(boundary.selectionPayload).toEqual({
+    expectedVersion: 1,
+    sheetName: "CSV",
+    headerRowNumber: 1,
+  });
+
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
+  await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
+  expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
+  expect(
+    boundary.apiCalls.filter(
+      (call) => call.method === "POST" &&
+        call.path === "/api/v1/operator/import-snapshots",
+    ),
+  ).toHaveLength(1);
+  expect(
+    boundary.apiCalls.some(({ path }) =>
+      /\/uploads(?:\/|$)|parse-runs|owner-import-session|mapping-profile|source-sku-previews/.test(path)
+    ),
+  ).toBe(false);
+});
+
+test("selected header preview follows server-owned evidence and a saved table can be replaced", async ({ page }) => {
+  const boundary = await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+  const selectableCsv = [
+    "Item Code,Commodity/Item,MRP,Quantity",
+    "Store SKU,Item Name,Price,Stock",
+    "1001,Milk,30,4",
+  ].join("\n");
+
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "selectable.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(selectableCsv),
+  });
+  await expect(page.getByRole("columnheader", { name: "Item Code" })).toBeVisible();
+
+  await page.getByLabel("Header row").fill("2");
+  await expect(page.getByRole("columnheader", { name: "Store SKU" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Item Code" })).toHaveCount(0);
+  await expect(page.getByText("1 product detected")).toBeVisible();
+  expect(boundary.apiCalls.some((call) =>
+    call.method === "GET" && call.path.endsWith("/table-preview")
+  )).toBe(true);
+
+  await page.getByRole("button", { name: "Use this table" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeVisible();
+  expect(boundary.selectionPayload).toEqual({
+    expectedVersion: 1,
+    sheetName: "CSV",
+    headerRowNumber: 2,
+  });
+
+  await page.getByText("Choose another inventory file").click();
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "selectable.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(selectableCsv),
+  });
+  await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+  await expect(page.getByText("selectable.csv", { exact: true }).first()).toBeVisible();
+  expect(
+    boundary.apiCalls.filter((call) =>
+      call.method === "POST" && call.path === "/api/v1/operator/import-snapshots"
+    ),
+  ).toHaveLength(2);
+});
+
+test("@a11y real V5 detected-table review has no serious accessibility violations", async ({ page }) => {
+  await installRealApiAlias(page);
+  await page.goto("/operator/imports");
+  await page.getByLabel("Inventory file").setInputFiles({
+    name: "stock.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(CSV),
+  });
+  await expect(page.getByRole("heading", { name: "Detected inventory table" })).toBeVisible();
+
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(
+    results.violations.filter((violation) =>
+      violation.impact === "serious" || violation.impact === "critical"
+    ),
+  ).toEqual([]);
+});
+
+async function installRealApiAlias(page: Page) {
+  const state = {
+    apiCalls: [] as Array<{ method: string; path: string }>,
+    uploadBody: null as Buffer | null,
+    uploadHeaders: {} as Record<string, string>,
+    selectionPayload: null as Record<string, unknown> | null,
+    currentReads: 0,
+  };
+
+  await page.route(
+    /^https:\/\/api\.zapna\.test\/api\/v1\/operator\/import-snapshots(?:\/.*)?$/,
+    async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method();
+      if (method !== "OPTIONS") {
+        state.apiCalls.push({ method, path: url.pathname });
+      }
+      if (method === "GET" && url.pathname === "/api/v1/operator/import-snapshots/current") {
+        state.currentReads += 1;
+      }
+      if (method === "POST" && url.pathname === "/api/v1/operator/import-snapshots") {
+        state.uploadBody = request.postDataBuffer();
+        state.uploadHeaders = await request.allHeaders();
+      }
+      if (method === "PUT" && url.pathname.endsWith("/table-selection")) {
+        state.selectionPayload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
+      }
+
+      if (!apiApp) throw new Error("test API app is unavailable");
+      const headers = await request.allHeaders();
+      const body = request.postDataBuffer();
+      const response = await apiApp.inject({
+        method: method as "GET" | "POST" | "PUT" | "OPTIONS",
+        url: `${url.pathname}${url.search}`,
+        headers,
+        ...(body ? { payload: body } : {}),
+      });
+      await route.fulfill({
+        status: response.statusCode,
+        headers: Object.fromEntries(
+          Object.entries(response.headers).flatMap(([name, value]) =>
+            value === undefined
+              ? []
+              : [[name, Array.isArray(value) ? value.join(", ") : String(value)]],
+          ),
+        ),
+        body: response.rawPayload,
+      });
+    },
+  );
+
+  return state;
+}

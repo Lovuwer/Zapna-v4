@@ -88,6 +88,8 @@
 
 /* Accessible Base UI select, visually identical to the prototype family. */
 .catalog-field { display:grid; gap:8px; margin-block:16px; min-width:0; }
+.catalog-number-input { min-height:44px; border:1px solid #d4d4d8; border-radius:7px; background:white; color:#171a1f; padding:10px 12px; font:inherit; }
+.catalog-number-input:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
 .catalog-select-trigger { display:flex; align-items:center; justify-content:space-between; gap:12px; border:1px solid #d4d4d8; border-radius:7px; background:white; color:#171a1f; min-height:44px; padding:10px 12px; text-align:left; max-width:100%; overflow-wrap:anywhere; }
 .catalog-select-icon { display:grid; place-items:center; }
 .catalog-select-positioner { z-index:100; max-width:calc(100vw - 24px); }
