@@ -11,6 +11,7 @@ import {
 import {
   registerImportSnapshotRoutes,
   type ImportModule,
+  type PilotAuthority,
   type PilotAuthorityProvider,
 } from "./import-snapshot.js";
 
@@ -80,6 +81,10 @@ const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
     ["mapping.profile.read"],
   ],
   [
+    "GET /api/v1/stores/:storeId/outlets/:outletId/operator/import-snapshot-mapping",
+    ["mapping.profile.read", "mapping.suggestion.review"],
+  ],
+  [
     "GET /api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session",
     ["mapping.profile.read", "mapping.suggestion.review"],
   ],
@@ -140,9 +145,41 @@ const denyMappingProfileAccess: MappingProfileAuthorizer = async () => ({
   title: "An authenticated operator session is required.",
 });
 
+function pilotMappingProfileAuthorizer(
+  provider: PilotAuthorityProvider | undefined,
+): MappingProfileAuthorizer {
+  return async (input) => {
+    let authority: PilotAuthority | null = null;
+    try {
+      authority = provider ? await provider() : null;
+    } catch {
+      authority = null;
+    }
+    if (!authority) return denyMappingProfileAccess(input);
+    if (authority.storeId !== input.storeId || authority.outletId !== input.outletId) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: "auth.scope_forbidden",
+        title: "This operator session does not own the requested store and outlet scope.",
+      };
+    }
+    if (input.requiredCapabilities.some((capability) => !authority.capabilities.includes(capability))) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: "auth.capability_required",
+        title: "This operator session does not have the required catalog capability.",
+      };
+    }
+    return { ok: true };
+  };
+}
+
 export function buildApp(options: BuildAppOptions = {}) {
   const app = Fastify({ logger: false });
-  const authorizeMappingProfile = options.authorizeMappingProfile ?? denyMappingProfileAccess;
+  const authorizeMappingProfile = options.authorizeMappingProfile ??
+    pilotMappingProfileAuthorizer(options.pilotAuthorityProvider);
   const catalogState = options.catalogState ?? createCatalogState();
 
   app.addHook("onClose", async () => {
@@ -191,7 +228,13 @@ export function buildApp(options: BuildAppOptions = {}) {
     options.pilotAuthorityProvider,
     options.operatorWebOrigin,
   );
-  registerMappingProfileRoutes(app, catalogState, options.gtinReferenceLookup);
+  registerMappingProfileRoutes(
+    app,
+    catalogState,
+    options.gtinReferenceLookup,
+    options.importModule,
+    options.pilotAuthorityProvider,
+  );
   registerProductImageryRoutes(app, catalogState, options.productImageProcessor);
 
   return app;
