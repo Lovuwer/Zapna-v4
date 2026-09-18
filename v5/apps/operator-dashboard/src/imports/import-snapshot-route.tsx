@@ -82,9 +82,9 @@ export function ImportSnapshotRoute({
           return;
         }
         setSourceProductIdentity("");
-      setMappingReview({});
-      setSourceSkuPreview({});
-      applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
+        setMappingReview({});
+        setSourceSkuPreview({});
+        applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
       })
       .catch((error) => {
         if (!isAbortError(error) && !lifecycle.signal.aborted) {
@@ -241,6 +241,9 @@ export function ImportSnapshotRoute({
         setProblem(result.problem);
         return;
       }
+      setSourceProductIdentity("");
+      setMappingReview({});
+      setSourceSkuPreview({});
       applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
     } catch (error) {
       if (!isAbortError(error)) {
@@ -627,7 +630,7 @@ async function materializeSourceSkusForSnapshot(
   client: ImportSnapshotClient,
   snapshot: ImportSnapshot,
   mappingProfileId: string,
-  setState: (value: SourceSkuPreviewViewState) => void,
+  setState: React.Dispatch<React.SetStateAction<SourceSkuPreviewViewState>>,
   signal?: AbortSignal,
   cursor?: string,
 ): Promise<void> {
