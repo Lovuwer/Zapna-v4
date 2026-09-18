@@ -650,6 +650,7 @@ describe("ImportSnapshotRoute", () => {
     expect(screen.getByText(/you can leave or close this page/i)).toBeTruthy();
     expect(readPreparation).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(prepareCatalog).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText("Inventory file")).toBeDisabled();
     expect(screen.queryByRole("heading", { name: /review products/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /continue with .* ready/i })).toBeNull();
   });
