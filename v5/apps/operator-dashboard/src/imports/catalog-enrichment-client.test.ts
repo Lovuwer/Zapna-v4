@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCatalogEnrichmentClient } from "./catalog-enrichment";
+import { createCatalogEnrichmentClient, parseCatalogEnrichmentProgress } from "./catalog-enrichment";
 
 describe("catalog enrichment client", () => {
+
+  it("rejects internally inconsistent durable preparation counters", () => {
+    expect(parseCatalogEnrichmentProgress({
+      stage: "preparing_products",
+      totalProducts: 100,
+      completedProducts: 80,
+      failedProducts: 30,
+      totalBatches: 2,
+      completedBatches: 1,
+      failedBatches: 2,
+      retriedBatches: 0,
+      remainingBatches: 1,
+    })).toBeNull();
+  });
+
   it("sends only staged coordinates for review and only acceptance flags for bulk acceptance", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify(proposalPayload()), { status: 201, headers: { "content-type": "application/json" } }))
