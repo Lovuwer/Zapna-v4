@@ -20,7 +20,6 @@ import {
   sourceHeaderIdentity,
 } from "./source-column-shape.js";
 import { registerSourceSkuPreviewRoutes } from "./source-sku-preview.js";
-import type { SourceSkuMappingProfile } from "./source-sku-materialization.js";
 
 const ALLOWED_TARGET_SCHEMA = [
   "display_name",
