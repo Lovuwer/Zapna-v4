@@ -4,6 +4,15 @@ import type { CatalogMappingProposalRecord, CatalogState } from "./catalog-state
 import { readCatalogEnrichmentSessionState, registerCatalogEnrichmentRoutes } from "./catalog-enrichment.js";
 import { registerCatalogImportReviewRoutes } from "./catalog-import-review.js";
 import { registerCatalogPublicationRoutes } from "./catalog-publication.js";
+import {
+  ImportModuleConflict,
+  ImportModuleNotFound,
+  InvalidImportSelection,
+  type ImportMappingInput,
+  type ImportModule,
+  type PilotAuthority,
+  type PilotAuthorityProvider,
+} from "./import-snapshot.js";
 import type { GtinReferenceLookup } from "./open-food-facts-reference.js";
 import {
   bindCurrentSourceColumns,
@@ -30,12 +39,16 @@ const ALLOWED_TARGET_SCHEMA = [
 ] as const;
 
 const MAX_MAPPING_SAMPLE_ROWS = 100;
+const IMPORT_MAPPING_SAMPLE_ROWS = 50;
+const IMPORT_IDENTITY_SAMPLE_ROWS = 20;
 
 type MappingTargetField = (typeof ALLOWED_TARGET_SCHEMA)[number];
 type ValueShape = "empty" | "integer-like" | "decimal-like" | "barcode-like" | "text" | "mixed";
 
 type MappingProfileProposalRequest = Readonly<{
   aiSampleDisclosureAcknowledged?: unknown;
+  importSnapshotId?: unknown;
+  importSnapshotVersion?: unknown;
   parseRunId?: unknown;
   parseRunVersion?: unknown;
   sheetName?: unknown;
@@ -67,6 +80,18 @@ type OwnerImportSessionQuery = Readonly<{
   parseRunVersion?: string;
 }>;
 
+type ImportSnapshotMappingQuery = Readonly<{
+  importSnapshotId?: string;
+  importSnapshotVersion?: string;
+}>;
+
+type SourceProductIdentityRecommendation = Readonly<{
+  sourceHeader: string | null;
+  recommendation: string;
+  explanation: string;
+  example: string;
+}>;
+
 type ColumnEvidence = Readonly<{
   sourceHeader: string;
   examples: readonly string[];
@@ -95,12 +120,19 @@ type SourceShape = Readonly<{
   headers: readonly string[];
 }>;
 
+type ImportSnapshotBinding = Readonly<{
+  snapshotId: string;
+  version: number;
+  sourceShapeHash: string;
+}>;
+
 type ProposalRecord = Readonly<{
   proposalId: string;
   storeId: string;
   outletId: string;
   parseRunId: string | null;
   parseRunVersion: number | null;
+  importSnapshot?: ImportSnapshotBinding | null;
   sourceShape: SourceShape;
   headers: readonly string[];
   response: MappingProfileProposalResponse;
@@ -142,6 +174,7 @@ type ConfirmedMappingProfile = Readonly<{
   mappingProfileId: string;
   profileVersion: 1;
   confirmationState: "human_confirmed";
+  importSnapshot?: ImportSnapshotBinding;
   sourceShape: SourceShape;
   sourceProductIdentity: Readonly<{
     sourceHeader: string;
@@ -160,6 +193,7 @@ type ProfileRecord = Readonly<{
 type ParsedProposalInput = Readonly<{
   parseRunId: string | null;
   parseRunVersion: number | null;
+  importSnapshot: ImportSnapshotBinding | null;
   sheetName: string;
   headerRowNumber: number;
   headers: readonly string[];
@@ -223,6 +257,8 @@ export function registerMappingProfileRoutes(
   app: FastifyInstance,
   catalogState: CatalogState,
   gtinReferenceLookup?: GtinReferenceLookup,
+  importModule?: ImportModule,
+  authorityProvider?: PilotAuthorityProvider,
 ): void {
   const readProfileRecord = async (mappingProfileId: string): Promise<ProfileRecord | null> => {
     const persisted = await catalogState.readMappingProfile(mappingProfileId);
@@ -297,13 +333,19 @@ export function registerMappingProfileRoutes(
   app.post<{ Params: MappingProfileParams; Body: MappingProfileProposalRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/mapping-profile-proposals",
     async (request, reply) => {
-      const parsed = parseProposalInput(request.body);
-      if (!parsed) {
-        return reply.code(400).send({
-          code: "mapping.invalid_sample",
-          title: "Choose a valid inventory table before reviewing its mapping.",
+      const resolved = await resolveProposalInput(
+        request.body,
+        request.params,
+        importModule,
+        authorityProvider,
+      );
+      if (!resolved.ok) {
+        return reply.code(resolved.statusCode).send({
+          code: resolved.code,
+          title: resolved.title,
         });
       }
+      const parsed = resolved.input;
 
       const duplicate = duplicateNormalizedHeader(parsed.headers);
       if (duplicate) {
@@ -476,6 +518,7 @@ export function registerMappingProfileRoutes(
         outletId: request.params.outletId,
         parseRunId: parsed.parseRunId,
         parseRunVersion: parsed.parseRunVersion,
+        importSnapshot: parsed.importSnapshot,
         sourceShape,
         headers: parsed.headers,
         response,
@@ -620,6 +663,7 @@ export function registerMappingProfileRoutes(
         mappingProfileId,
         profileVersion: 1,
         confirmationState: "human_confirmed",
+        ...(proposal.importSnapshot ? { importSnapshot: proposal.importSnapshot } : {}),
         sourceShape: proposal.sourceShape,
         sourceProductIdentity: {
           sourceHeader: parsed.sourceProductIdentity,
@@ -713,6 +757,131 @@ export function registerMappingProfileRoutes(
     },
   );
 
+  app.get<{
+    Params: MappingProfileParams;
+    Querystring: ImportSnapshotMappingQuery;
+  }>(
+    "/api/v1/stores/:storeId/outlets/:outletId/operator/import-snapshot-mapping",
+    async (request, reply) => {
+      const snapshotId = request.query.importSnapshotId?.trim() ?? "";
+      const snapshotVersion = parsePositiveInteger(request.query.importSnapshotVersion);
+      if (!snapshotId || snapshotVersion === null) {
+        return reply.code(400).send({
+          code: "mapping.import_snapshot_required",
+          title: "Use the current Import Snapshot revision to resume mapping review.",
+        });
+      }
+      if (!importModule || !authorityProvider) {
+        return reply.code(503).send({
+          code: "mapping.import_snapshot_unavailable",
+          title: "Durable inventory mapping state is unavailable.",
+        });
+      }
+      const authority = await readPilotAuthority(authorityProvider);
+      if (!authority) {
+        return reply.code(503).send({
+          code: "mapping.import_snapshot_authority_unavailable",
+          title: "The server-owned pilot store context is unavailable.",
+        });
+      }
+      if (authority.storeId !== request.params.storeId || authority.outletId !== request.params.outletId) {
+        return reply.code(403).send({
+          code: "auth.scope_forbidden",
+          title: "This Import Snapshot belongs to a different store or outlet.",
+        });
+      }
+
+      const snapshot = await importModule.read({ authority, snapshotId });
+      if (!snapshot) {
+        return reply.code(404).send({
+          code: "import_snapshot.not_found",
+          title: "The Import Snapshot was not found for this store and outlet.",
+        });
+      }
+      if (snapshot.version !== snapshotVersion) {
+        return reply.code(409).send({
+          code: "import_snapshot.version_conflict",
+          title: "The Import Snapshot changed. Refresh before resuming mapping review.",
+        });
+      }
+      if (snapshot.state !== "ready_for_mapping" || !snapshot.selection) {
+        return reply.code(409).send({
+          code: "mapping.table_selection_required",
+          title: "Confirm the inventory table before resuming mapping review.",
+        });
+      }
+
+      let sourceProductIdentityRecommendation: SourceProductIdentityRecommendation;
+      try {
+        const mappingInput = await importModule.readMappingInput({
+          authority,
+          snapshotId,
+          expectedVersion: snapshotVersion,
+          maxRows: IMPORT_IDENTITY_SAMPLE_ROWS,
+        });
+        sourceProductIdentityRecommendation = recommendSourceProductIdentity(mappingInput);
+      } catch (error) {
+        if (error instanceof ImportModuleNotFound) {
+          return reply.code(404).send({
+            code: "import_snapshot.not_found",
+            title: "The current Import Snapshot was not found for this store and outlet.",
+          });
+        }
+        if (error instanceof ImportModuleConflict) {
+          return reply.code(409).send({ code: error.code, title: error.message });
+        }
+        if (error instanceof InvalidImportSelection) {
+          return reply.code(422).send({ code: error.code, title: error.message });
+        }
+        throw error;
+      }
+
+      const session = await catalogState.readOwnerImportSession(
+        request.params.storeId,
+        request.params.outletId,
+        snapshotId,
+        snapshotVersion,
+      );
+      if (!session) {
+        return reply.send({
+          importSnapshotId: snapshotId,
+          importSnapshotVersion: snapshotVersion,
+          sourceProductIdentityRecommendation,
+          mappingProposal: null,
+          mappingProfile: null,
+        });
+      }
+
+      const proposal = session.mappingProposalId
+        ? await readProposalRecord(session.mappingProposalId)
+        : null;
+      const profileRecord = session.mappingProfileId
+        ? await readProfileRecord(session.mappingProfileId)
+        : null;
+      const expectedBinding: ImportSnapshotBinding = {
+        snapshotId,
+        version: snapshotVersion,
+        sourceShapeHash: snapshot.selection.sourceShapeHash,
+      };
+      if (
+        (proposal && !sameImportSnapshotBinding(proposal.importSnapshot ?? null, expectedBinding)) ||
+        (profileRecord && !sameImportSnapshotBinding(profileRecord.profile.importSnapshot ?? null, expectedBinding))
+      ) {
+        return reply.code(409).send({
+          code: "mapping.profile_snapshot_mismatch",
+          title: "Saved mapping state does not belong to this Import Snapshot revision.",
+        });
+      }
+      return reply.send({
+        importSnapshotId: snapshotId,
+        importSnapshotVersion: snapshotVersion,
+        sourceProductIdentityRecommendation,
+        mappingProposal: proposal?.response ?? null,
+        mappingProfile: profileRecord?.profile ?? null,
+      });
+    },
+  );
+
   app.get<{ Params: MappingProfileParams; Querystring: OwnerImportSessionQuery }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session",
     async (request, reply) => {
@@ -803,10 +972,50 @@ export function registerMappingProfileRoutes(
     },
   );
 
-  registerSourceSkuPreviewRoutes(app, getProfile);
+  registerSourceSkuPreviewRoutes(app, getProfile, importModule, authorityProvider);
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
   registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
+}
+
+function recommendSourceProductIdentity(
+  input: ImportMappingInput,
+): SourceProductIdentityRecommendation {
+  const rows = input.sampleRows.map((row) => row.values);
+  const evidence = input.sourceShape.headers.map((sourceHeader, columnIndex) =>
+    columnEvidence(sourceHeader, columnIndex, rows)
+  );
+  const mappings = evidence.map(deterministicMapping);
+  const qualifies = (
+    column: ColumnEvidence,
+    index: number,
+    target: "item_code" | "barcode",
+  ): boolean =>
+    mappings[index]?.targetField === target &&
+    column.populatedCount > 0 &&
+    column.uniqueCount === column.populatedCount;
+  const itemCodeCandidate = evidence.find((column, index) =>
+    qualifies(column, index, "item_code")
+  );
+  const barcodeCandidate = evidence.find((column, index) =>
+    qualifies(column, index, "barcode")
+  );
+  const candidate = itemCodeCandidate ?? barcodeCandidate;
+  if (!candidate) {
+    return {
+      sourceHeader: null,
+      recommendation: "Choose a stable product identifier",
+      explanation: "No safe Item Code or barcode recommendation was found. Choose a source column whose value stays the same for the same sellable product across exports.",
+      example: "Use a value copied from your store software; Zapna will not invent one.",
+    };
+  }
+  const label = candidate === itemCodeCandidate ? "Item Code" : "Barcode / GTIN";
+  return {
+    sourceHeader: candidate.sourceHeader,
+    recommendation: `Recommended: ${label}`,
+    explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+    example: `Example from this export: ${candidate.examples[0] ?? ""}`,
+  };
 }
 
 function isConfirmedMappingProfile(value: unknown): value is ConfirmedMappingProfile {
@@ -816,8 +1025,162 @@ function isConfirmedMappingProfile(value: unknown): value is ConfirmedMappingPro
   if (!isRecord(value.sourceProductIdentity) || typeof value.sourceProductIdentity.sourceHeader !== "string") return false;
   if (!["item_code", "barcode", "source_field"].includes(String(value.sourceProductIdentity.mappedFact))) return false;
   if (!Array.isArray(value.mappings)) return false;
+  if (value.importSnapshot !== undefined && !isImportSnapshotBinding(value.importSnapshot)) return false;
   return value.mappings.every((mapping) => isRecord(mapping) && typeof mapping.sourceHeader === "string" &&
     (mapping.targetField === null || typeof mapping.targetField === "string") && typeof mapping.ignored === "boolean");
+}
+
+type ProposalInputResolution =
+  | Readonly<{ ok: true; input: ParsedProposalInput }>
+  | Readonly<{
+      ok: false;
+      statusCode: 400 | 403 | 404 | 409 | 422 | 503;
+      code: string;
+      title: string;
+    }>;
+
+async function resolveProposalInput(
+  input: MappingProfileProposalRequest,
+  scope: MappingProfileParams,
+  importModule: ImportModule | undefined,
+  authorityProvider: PilotAuthorityProvider | undefined,
+): Promise<ProposalInputResolution> {
+  const hasSnapshotId = input.importSnapshotId !== undefined;
+  const hasSnapshotVersion = input.importSnapshotVersion !== undefined;
+  if (!hasSnapshotId && !hasSnapshotVersion) {
+    const parsed = parseProposalInput(input);
+    return parsed
+      ? { ok: true, input: parsed }
+      : {
+          ok: false,
+          statusCode: 400,
+          code: "mapping.invalid_sample",
+          title: "Choose a valid inventory table before reviewing its mapping.",
+        };
+  }
+  if (
+    !hasSnapshotId ||
+    !hasSnapshotVersion ||
+    typeof input.importSnapshotId !== "string" ||
+    input.importSnapshotId.trim().length === 0 ||
+    typeof input.importSnapshotVersion !== "number" ||
+    !Number.isSafeInteger(input.importSnapshotVersion) ||
+    input.importSnapshotVersion < 1 ||
+    typeof input.sourceProductIdentity !== "string" ||
+    input.sourceProductIdentity.trim().length === 0
+  ) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: "mapping.import_snapshot_required",
+      title: "Use the current Import Snapshot and choose its Source Product Identity before reviewing mapping.",
+    };
+  }
+  if (!importModule || !authorityProvider) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: "mapping.import_snapshot_unavailable",
+      title: "Durable inventory mapping input is unavailable.",
+    };
+  }
+
+  const authority = await readPilotAuthority(authorityProvider);
+  if (!authority) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: "mapping.import_snapshot_authority_unavailable",
+      title: "The server-owned pilot store context is unavailable.",
+    };
+  }
+  if (authority.storeId !== scope.storeId || authority.outletId !== scope.outletId) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: "auth.scope_forbidden",
+      title: "This Import Snapshot belongs to a different store or outlet.",
+    };
+  }
+
+  try {
+    const mappingInput = await importModule.readMappingInput({
+      authority,
+      snapshotId: input.importSnapshotId.trim(),
+      expectedVersion: input.importSnapshotVersion,
+      maxRows: IMPORT_MAPPING_SAMPLE_ROWS,
+    });
+    const sourceProductIdentity = input.sourceProductIdentity.trim();
+    if (!mappingInput.sourceShape.headers.includes(sourceProductIdentity)) {
+      return {
+        ok: false,
+        statusCode: 422,
+        code: "mapping.invalid_source_product_identity",
+        title: "Choose the product identifier from the server-detected source columns.",
+      };
+    }
+    if (mappingInput.sampleRows.length === 0) {
+      return {
+        ok: false,
+        statusCode: 422,
+        code: "mapping.no_valid_source_rows",
+        title: "The selected source table has no parse-valid product rows available for mapping review.",
+      };
+    }
+    return {
+      ok: true,
+      input: {
+        parseRunId: mappingInput.snapshotId,
+        parseRunVersion: mappingInput.version,
+        importSnapshot: {
+          snapshotId: mappingInput.snapshotId,
+          version: mappingInput.version,
+          sourceShapeHash: mappingInput.sourceShape.sourceShapeHash,
+        },
+        sheetName: mappingInput.sourceShape.sheetName,
+        headerRowNumber: mappingInput.sourceShape.headerRowNumber,
+        headers: mappingInput.sourceShape.headers,
+        rows: mappingInput.sampleRows.map((row) => row.values),
+        sourceProductIdentity,
+      },
+    };
+  } catch (error) {
+    if (error instanceof ImportModuleNotFound) {
+      return {
+        ok: false,
+        statusCode: 404,
+        code: "import_snapshot.not_found",
+        title: "The current Import Snapshot was not found for this store and outlet.",
+      };
+    }
+    if (error instanceof ImportModuleConflict) {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: error.code,
+        title: error.message,
+      };
+    }
+    if (error instanceof InvalidImportSelection) {
+      return {
+        ok: false,
+        statusCode: 422,
+        code: error.code,
+        title: error.message,
+      };
+    }
+    throw error;
+  }
+}
+
+async function readPilotAuthority(
+  provider: PilotAuthorityProvider,
+): Promise<PilotAuthority | null> {
+  try {
+    return await provider();
+  } catch {
+    return null;
+  }
 }
 
 function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposalInput | null {
@@ -860,6 +1223,7 @@ function parseProposalInput(input: MappingProfileProposalRequest): ParsedProposa
   return {
     parseRunId,
     parseRunVersion,
+    importSnapshot: null,
     sheetName: input.sheetName.trim(),
     headerRowNumber: input.headerRowNumber,
     headers,
@@ -903,6 +1267,7 @@ function isProposalRecord(value: Record<string, unknown>): value is ProposalReco
   if (!((parseRunId === null && parseRunVersion === null) ||
     (typeof parseRunId === "string" && parseRunId.length > 0 && typeof parseRunVersion === "number" && Number.isSafeInteger(parseRunVersion) && parseRunVersion > 0))) return false;
   if (!isSourceShape(value.sourceShape) || !Array.isArray(value.headers) || !value.headers.every((header) => typeof header === "string")) return false;
+  if (value.importSnapshot !== undefined && value.importSnapshot !== null && !isImportSnapshotBinding(value.importSnapshot)) return false;
   if (!isMappingProposalResponse(value.response) || value.response.proposalId !== value.proposalId) return false;
   return sameHeaders(value.sourceShape.headers, value.headers);
 }
@@ -912,6 +1277,13 @@ function isSourceShape(value: unknown): value is SourceShape {
     typeof value.sheetName === "string" && value.sheetName.length > 0 &&
     typeof value.headerRowNumber === "number" && Number.isSafeInteger(value.headerRowNumber) && value.headerRowNumber > 0 &&
     Array.isArray(value.headers) && value.headers.length > 0 && value.headers.every((header) => typeof header === "string" && header.length > 0);
+}
+
+function isImportSnapshotBinding(value: unknown): value is ImportSnapshotBinding {
+  return isRecord(value) &&
+    typeof value.snapshotId === "string" && value.snapshotId.length > 0 &&
+    typeof value.version === "number" && Number.isSafeInteger(value.version) && value.version > 0 &&
+    typeof value.sourceShapeHash === "string" && /^sha256:[0-9a-f]{64}$/.test(value.sourceShapeHash);
 }
 
 function isMappingProposalResponse(value: unknown): value is MappingProfileProposalResponse {
@@ -940,7 +1312,8 @@ function isMappingProposalResponse(value: unknown): value is MappingProfilePropo
 }
 
 function proposalMatchesSample(proposal: ProposalRecord, sample: ParsedProposalInput): boolean {
-  return proposal.sourceShape.sheetName === sample.sheetName &&
+  return sameImportSnapshotBinding(proposal.importSnapshot ?? null, sample.importSnapshot) &&
+    proposal.sourceShape.sheetName === sample.sheetName &&
     proposal.sourceShape.headerRowNumber === sample.headerRowNumber &&
     sameHeaders(proposal.sourceShape.headers, sample.headers) &&
     proposal.response.sourceProductIdentity.sourceHeader === sample.sourceProductIdentity;
@@ -952,6 +1325,7 @@ function sameHeaders(left: readonly string[], right: readonly string[]): boolean
 }
 
 function profileMatchesSample(profile: ConfirmedMappingProfile, sample: ParsedProposalInput): boolean {
+  if (sample.importSnapshot !== null && !sameImportSnapshotBinding(profile.importSnapshot ?? null, sample.importSnapshot)) return false;
   if (profile.sourceShape.sheetName !== sample.sheetName || profile.sourceShape.headerRowNumber !== sample.headerRowNumber) return false;
   if (sourceHeaderIdentity(profile.sourceProductIdentity.sourceHeader) !== sourceHeaderIdentity(sample.sourceProductIdentity)) return false;
   const relevantSavedHeaders = [...new Set([
@@ -965,6 +1339,16 @@ function profileMatchesSample(profile: ConfirmedMappingProfile, sample: ParsedPr
     values: binding.profileColumnIndexes.map((index) => index < 0 ? "" : row[index] ?? ""),
   }));
   return !hasStrongCommerceTypeDrift(profile, rows) && !hasStrongIdentityDrift(profile, rows);
+}
+
+function sameImportSnapshotBinding(
+  left: ImportSnapshotBinding | null,
+  right: ImportSnapshotBinding | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return left.snapshotId === right.snapshotId &&
+    left.version === right.version &&
+    left.sourceShapeHash === right.sourceShapeHash;
 }
 
 function parseConfirmationInput(
@@ -1328,4 +1712,10 @@ class MappingProviderError extends Error {
 
 function isRecord(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
+}
+
+function parsePositiveInteger(value: string | undefined): number | null {
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }

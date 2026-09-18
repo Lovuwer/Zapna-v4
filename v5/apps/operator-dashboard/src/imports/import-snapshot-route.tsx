@@ -7,10 +7,18 @@ import {
   createImportSnapshotClient,
   type ImportSnapshot,
   type ImportSnapshotClient,
+  type ImportSnapshotMappingState,
   type ImportSnapshotProblem,
   type ImportSnapshotTable,
   type ImportSnapshotTablePreview,
 } from "./import-snapshot-client";
+import type { MappingDecision } from "./mapping-profile-review";
+import {
+  MappingProfileReviewPanel,
+  type MappingProfileReviewViewState,
+} from "./mapping-profile-review-panel";
+import { SourceSkuPreviewPanel } from "./source-sku-preview-panel";
+import type { SourceSkuPreviewViewState } from "./source-sku-preview";
 
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
@@ -40,6 +48,10 @@ export function ImportSnapshotRoute({
   const [headerRowNumber, setHeaderRowNumber] = useState(1);
   const [tablePreview, setTablePreview] = useState<ImportSnapshotTablePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [sourceProductIdentity, setSourceProductIdentity] = useState("");
+  const [identityRecommendation, setIdentityRecommendation] = useState<ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null>(null);
+  const [mappingReview, setMappingReview] = useState<MappingProfileReviewViewState>({});
+  const [sourceSkuPreview, setSourceSkuPreview] = useState<SourceSkuPreviewViewState>({});
   const previewGeneration = useRef(0);
   const previewQueue = useRef<Promise<void>>(Promise.resolve());
   const previewMounted = useRef(false);
@@ -71,6 +83,9 @@ export function ImportSnapshotRoute({
           setProblem(result.problem);
           return;
         }
+        setSourceProductIdentity("");
+        setMappingReview({});
+        setSourceSkuPreview({});
         applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
       })
       .catch((error) => {
@@ -148,6 +163,62 @@ export function ImportSnapshotRoute({
     return () => window.clearTimeout(timeout);
   }, [client, snapshot, selectedSheetName, headerRowNumber]);
 
+  useEffect(() => {
+    if (!client || !snapshot || snapshot.state !== "ready_for_mapping" || !snapshot.selection) {
+      setSourceProductIdentity("");
+      setIdentityRecommendation(null);
+      setMappingReview({});
+      setSourceSkuPreview({});
+      return;
+    }
+    const lifecycle = new AbortController();
+    setSourceProductIdentity("");
+    setIdentityRecommendation(null);
+    setMappingReview((current) => ({ ...current, busy: true, problem: undefined }));
+    setSourceSkuPreview({});
+    void client.readMappingState({ snapshot, signal: lifecycle.signal })
+      .then(async (result) => {
+        if (lifecycle.signal.aborted) return;
+        if (!result.ok) {
+          setMappingReview({ problem: result.problem });
+          return;
+        }
+        setIdentityRecommendation(result.data.sourceProductIdentityRecommendation);
+        setSourceProductIdentity(
+          result.data.mappingProfile?.sourceProductIdentity.sourceHeader ??
+          result.data.mappingProposal?.sourceProductIdentity.sourceHeader ??
+          result.data.sourceProductIdentityRecommendation.sourceHeader ??
+          "",
+        );
+        const nextReview: MappingProfileReviewViewState = {
+          ...(result.data.mappingProposal ? { proposal: result.data.mappingProposal } : {}),
+          ...(result.data.mappingProfile ? { confirmed: result.data.mappingProfile } : {}),
+        };
+        setMappingReview(nextReview);
+        if (result.data.mappingProfile) {
+          await materializeSourceSkusForSnapshot(
+            client,
+            snapshot,
+            result.data.mappingProfile.mappingProfileId,
+            setSourceSkuPreview,
+            lifecycle.signal,
+          );
+        }
+      })
+      .catch((error) => {
+        if (!isAbortError(error) && !lifecycle.signal.aborted) {
+          setMappingReview({
+            problem: {
+              code: "system.dependency_unready",
+              title: "The saved mapping setup is unavailable.",
+              retryable: true,
+            },
+          });
+        }
+      });
+    return () => lifecycle.abort();
+  }, [client, snapshot]);
+
   if (!runtime && !injectedClient) {
     return <BoundaryMessage
       title="Workspace configuration is unavailable."
@@ -177,6 +248,10 @@ export function ImportSnapshotRoute({
         setProblem(result.problem);
         return;
       }
+      setSourceProductIdentity("");
+      setIdentityRecommendation(null);
+      setMappingReview({});
+      setSourceSkuPreview({});
       applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
     } catch (error) {
       if (!isAbortError(error)) {
@@ -218,13 +293,108 @@ export function ImportSnapshotRoute({
     }
   }
 
+  async function reviewMapping(aiSampleDisclosureAcknowledged: boolean) {
+    if (
+      !snapshot ||
+      snapshot.state !== "ready_for_mapping" ||
+      !snapshot.selection ||
+      !sourceProductIdentity
+    ) return;
+    setMappingReview((current) => ({ ...current, busy: true, problem: undefined }));
+    try {
+      const result = await client!.proposeMapping({
+        snapshot,
+        sourceProductIdentity,
+        aiSampleDisclosureAcknowledged,
+      });
+      if (!result.ok) {
+        setMappingReview((current) => ({ ...current, busy: false, problem: result.problem }));
+        return;
+      }
+      if (result.data.kind === "reused_profile") {
+        setMappingReview({ confirmed: result.data.profile });
+        await materializeSourceSkusForSnapshot(
+          client!,
+          snapshot,
+          result.data.profile.mappingProfileId,
+          setSourceSkuPreview,
+        );
+        return;
+      }
+      setMappingReview({ proposal: result.data.proposal });
+    } catch (error) {
+      if (!isAbortError(error)) {
+        setMappingReview((current) => ({
+          ...current,
+          busy: false,
+          problem: {
+            code: "system.dependency_unready",
+            title: "The mapping review service is unavailable.",
+            retryable: true,
+          },
+        }));
+      }
+    }
+  }
+
+  async function confirmMapping(mappings: readonly MappingDecision[]) {
+    if (!snapshot || snapshot.state !== "ready_for_mapping" || !mappingReview.proposal) return;
+    setMappingReview((current) => ({ ...current, busy: true, problem: undefined }));
+    try {
+      const result = await client!.confirmMapping({
+        snapshot,
+        proposalId: mappingReview.proposal.proposalId,
+        mappings,
+      });
+      if (!result.ok) {
+        setMappingReview((current) => ({ ...current, busy: false, problem: result.problem }));
+        return;
+      }
+      setMappingReview({ confirmed: result.data });
+      await materializeSourceSkusForSnapshot(
+        client!,
+        snapshot,
+        result.data.mappingProfileId,
+        setSourceSkuPreview,
+      );
+    } catch (error) {
+      if (!isAbortError(error)) {
+        setMappingReview((current) => ({
+          ...current,
+          busy: false,
+          problem: {
+            code: "system.dependency_unready",
+            title: "The confirmed mapping could not be saved.",
+            retryable: true,
+          },
+        }));
+      }
+    }
+  }
+
+  async function materializeSourceSkus(cursor?: string) {
+    if (!snapshot || snapshot.state !== "ready_for_mapping" || !mappingReview.confirmed) return;
+    await materializeSourceSkusForSnapshot(
+      client!,
+      snapshot,
+      mappingReview.confirmed.mappingProfileId,
+      setSourceSkuPreview,
+      undefined,
+      cursor,
+    );
+  }
+
   const stageKey = loading ? "snapshot-loading" : snapshot?.state ?? "snapshot-upload";
   const title = loading
     ? "Loading inventory setup"
     : snapshot?.state === "awaiting_table_selection"
       ? "Confirm your inventory table"
       : snapshot?.state === "ready_for_mapping"
-        ? "Inventory ready for mapping"
+        ? mappingReview.confirmed && sourceSkuPreview.data
+          ? "Source SKUs ready for review"
+          : mappingReview.proposal
+            ? "Review mapping"
+            : "Inventory ready for mapping"
         : "Upload your inventory";
 
   return <CatalogSetupShell
@@ -261,6 +431,14 @@ export function ImportSnapshotRoute({
               snapshot={snapshot}
               busy={busy}
               problem={problem}
+              sourceProductIdentity={sourceProductIdentity}
+              identityRecommendation={identityRecommendation}
+              mappingReview={mappingReview}
+              sourceSkuPreview={sourceSkuPreview}
+              onSourceProductIdentity={setSourceProductIdentity}
+              onReview={(acknowledged) => { void reviewMapping(acknowledged); }}
+              onConfirm={(mappings) => { void confirmMapping(mappings); }}
+              onMaterialize={(cursor) => { void materializeSourceSkus(cursor); }}
               onReplace={(file) => { void upload(file); }}
             />
           : <UploadStep busy={busy} problem={problem} onFile={(file) => { void upload(file); }} />}
@@ -363,19 +541,36 @@ function ReadyForMappingStep({
   snapshot,
   busy,
   problem,
+  sourceProductIdentity,
+  identityRecommendation,
+  mappingReview,
+  sourceSkuPreview,
+  onSourceProductIdentity,
+  onReview,
+  onConfirm,
+  onMaterialize,
   onReplace,
 }: {
   snapshot: ImportSnapshot;
   busy: boolean;
   problem: ImportSnapshotProblem | null;
+  sourceProductIdentity: string;
+  identityRecommendation: ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null;
+  mappingReview: MappingProfileReviewViewState;
+  sourceSkuPreview: SourceSkuPreviewViewState;
+  onSourceProductIdentity(value: string): void;
+  onReview(acknowledged: boolean): void;
+  onConfirm(mappings: readonly MappingDecision[]): void;
+  onMaterialize(cursor?: string): void;
   onReplace(file: File): void;
 }) {
   const selection = snapshot.selection;
   if (!selection) return <ProblemNote problem={{ code: "contract.incompatible", title: "The selected inventory table is unavailable.", retryable: false }} />;
+  const mappingStarted = Boolean(mappingReview.proposal || mappingReview.confirmed);
   return <section aria-labelledby="ready-for-mapping-title">
     <p className="section-label">Inventory table saved</p>
     <h3 id="ready-for-mapping-title">Table selection saved</h3>
-    <p className="muted-copy">Your inventory table is saved durably and ready for the next catalog setup step.</p>
+    <p className="muted-copy">Your inventory table is saved durably. Confirm how Zapna should identify products and understand these source columns before any Source SKU is materialized.</p>
     <p><strong>{snapshot.file.name}</strong> · Sheet {selection.sheetName} · Header row {selection.headerRowNumber}</p>
     <dl className="evidence-list">
       <div><dt>Detected</dt><dd>{selection.counts.detected}</dd></div>
@@ -384,10 +579,45 @@ function ReadyForMappingStep({
     </dl>
     <p>{productCount(selection.counts.parseValid, "parsed cleanly")}</p>
     <p>{issueCount(selection.counts.parserError)}</p>
+    {!mappingStarted ? <fieldset className="source-identity-review">
+      <legend>Which code stays the same for this product in future inventory files?</legend>
+      <p className="muted-copy">This is the Source Product Identity. Item Code and barcode remain separate source facts; choose the field your store keeps stable for the same sellable product.</p>
+      {identityRecommendation ? <div className="mapping-identity-confirmed" role="status">
+        <strong>{identityRecommendation.recommendation}</strong>
+        {identityRecommendation.sourceHeader ? <span>{identityRecommendation.sourceHeader}</span> : null}
+        <small>{identityRecommendation.example}</small>
+        <small>{identityRecommendation.explanation}</small>
+      </div> : null}
+      <div className="catalog-field">Source Product Identity <AnimatedSelect
+        ariaLabel="Source Product Identity"
+        value={sourceProductIdentity}
+        onValueChange={onSourceProductIdentity}
+        disabled={busy || Boolean(mappingReview.busy)}
+        options={[
+          { value: "", label: "Choose a stable product identifier" },
+          ...selection.headers.map((header) => ({
+            value: header,
+            label: `${header}${header === identityRecommendation?.sourceHeader ? " — recommended" : ""}`,
+          })),
+        ]}
+      /></div>
+    </fieldset> : null}
+    <MappingProfileReviewPanel
+      enabled={Boolean(sourceProductIdentity) && !busy}
+      state={mappingReview}
+      onReview={onReview}
+      onConfirm={onConfirm}
+    />
+    {mappingReview.confirmed ? <SourceSkuPreviewPanel
+      enabled={!busy}
+      profile={mappingReview.confirmed}
+      state={sourceSkuPreview}
+      onPreview={onMaterialize}
+    /> : null}
     {problem ? <ProblemNote problem={problem} /> : null}
     <details className="technical-details">
       <summary>Choose another inventory file</summary>
-      <FileUpload disabled={busy} fileName={snapshot.file.name} onFile={onReplace} />
+      <FileUpload disabled={busy || Boolean(mappingReview.busy) || Boolean(sourceSkuPreview.busy)} fileName={snapshot.file.name} onFile={onReplace} />
     </details>
   </section>;
 }
@@ -411,6 +641,41 @@ function SnapshotTechnicalDetails({ snapshot }: { snapshot: ImportSnapshot }) {
 
 function BoundaryMessage({ title, detail }: { title: string; detail: string }) {
   return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>{title}</h1><p>{detail}</p></section>;
+}
+
+async function materializeSourceSkusForSnapshot(
+  client: ImportSnapshotClient,
+  snapshot: ImportSnapshot,
+  mappingProfileId: string,
+  setState: React.Dispatch<React.SetStateAction<SourceSkuPreviewViewState>>,
+  signal?: AbortSignal,
+  cursor?: string,
+): Promise<void> {
+  setState((current) => ({ ...current, busy: true, problem: undefined }));
+  try {
+    const result = await client.materializeSourceSkus({
+      snapshot,
+      mappingProfileId,
+      pageSize: 100,
+      ...(cursor ? { cursor } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    if (!result.ok) {
+      if (!signal?.aborted) setState({ problem: result.problem });
+      return;
+    }
+    if (!signal?.aborted) setState({ data: result.data });
+  } catch (error) {
+    if (!isAbortError(error) && !signal?.aborted) {
+      setState({
+        problem: {
+          code: "system.dependency_unready",
+          title: "Source SKU materialization is unavailable.",
+          retryable: true,
+        },
+      });
+    }
+  }
 }
 
 function applySnapshot(

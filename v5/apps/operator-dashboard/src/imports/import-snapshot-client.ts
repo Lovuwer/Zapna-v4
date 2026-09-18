@@ -1,3 +1,18 @@
+import {
+  parseConfirmedMappingProfile,
+  parseMappingProfileProposal,
+} from "./mapping-profile-review-client";
+import type {
+  HumanConfirmedMappingProfile,
+  MappingDecision,
+  MappingProfileProposal,
+  MappingProfileProposalOutcome,
+} from "./mapping-profile-review";
+import {
+  parseSourceSkuPreviewResponse,
+  type SourceSkuPreviewResponse,
+} from "./source-sku-preview";
+
 export type ImportSnapshotState = "awaiting_table_selection" | "ready_for_mapping";
 
 export type ImportSnapshotTable = Readonly<{
@@ -55,6 +70,19 @@ export type ImportSnapshotResult<T> =
   | Readonly<{ ok: true; data: T }>
   | Readonly<{ ok: false; problem: ImportSnapshotProblem }>;
 
+export type ImportSnapshotMappingState = Readonly<{
+  importSnapshotId: string;
+  importSnapshotVersion: number;
+  sourceProductIdentityRecommendation: Readonly<{
+    sourceHeader: string | null;
+    recommendation: string;
+    explanation: string;
+    example: string;
+  }>;
+  mappingProposal: MappingProfileProposal | null;
+  mappingProfile: HumanConfirmedMappingProfile | null;
+}>;
+
 export type ImportSnapshotClient = Readonly<{
   upload(input: Readonly<{ file: File; idempotencyKey: string; signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot>>;
   readCurrent(input?: Readonly<{ signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot | null>>;
@@ -72,6 +100,29 @@ export type ImportSnapshotClient = Readonly<{
     headerRowNumber: number;
     signal?: AbortSignal;
   }>): Promise<ImportSnapshotResult<ImportSnapshot>>;
+  readMappingState(input: Readonly<{
+    snapshot: ImportSnapshot;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<ImportSnapshotMappingState>>;
+  proposeMapping(input: Readonly<{
+    snapshot: ImportSnapshot;
+    sourceProductIdentity: string;
+    aiSampleDisclosureAcknowledged: boolean;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<MappingProfileProposalOutcome>>;
+  confirmMapping(input: Readonly<{
+    snapshot: ImportSnapshot;
+    proposalId: string;
+    mappings: readonly MappingDecision[];
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<HumanConfirmedMappingProfile>>;
+  materializeSourceSkus(input: Readonly<{
+    snapshot: ImportSnapshot;
+    mappingProfileId: string;
+    pageSize?: number;
+    cursor?: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<SourceSkuPreviewResponse>>;
 }>;
 
 const CSV_CONTENT_TYPE = "text/csv";
@@ -97,6 +148,27 @@ export function createImportSnapshotClient(options: Readonly<{
     } catch (error) {
       if (isAbortError(error)) throw error;
       return problemResult("system.dependency_unready", "The inventory import service is unavailable.", true);
+    }
+  }
+
+  async function requestJson<T>(
+    path: string,
+    init: RequestInit,
+    parse: (value: unknown) => T | null,
+    signal?: AbortSignal,
+  ): Promise<ImportSnapshotResult<T>> {
+    try {
+      const response = await fetchImpl(`${baseUrl}${path}`, { ...init, signal });
+      const payload = await response.json().catch(() => null) as unknown;
+      if (!response.ok) return responseProblem(payload, response.status);
+      const parsed = parse(payload);
+      if (!parsed) {
+        return problemResult("contract.incompatible", "The catalog mapping response is not usable.", false);
+      }
+      return { ok: true, data: parsed };
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return problemResult("system.dependency_unready", "The catalog mapping service is unavailable.", true);
     }
   }
 
@@ -170,7 +242,161 @@ export function createImportSnapshotClient(options: Readonly<{
         body: JSON.stringify({ expectedVersion, sheetName, headerRowNumber }),
       }, signal);
     },
+    readMappingState: async ({ snapshot, signal }) => {
+      const query = new URLSearchParams({
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: String(snapshot.version),
+      });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/import-snapshot-mapping?${query.toString()}`,
+        { method: "GET" },
+        (value) => parseImportSnapshotMappingState(value, snapshot),
+        signal,
+      );
+    },
+    proposeMapping: async ({ snapshot, sourceProductIdentity, aiSampleDisclosureAcknowledged, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/mapping-profile-proposals`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            aiSampleDisclosureAcknowledged,
+            importSnapshotId: snapshot.snapshotId,
+            importSnapshotVersion: snapshot.version,
+            sourceProductIdentity,
+          }),
+        },
+        (value) => {
+          const outcome = parseMappingProposalOutcome(value);
+          if (!outcome) return null;
+          if (outcome.kind === "reused_profile" && !mappingProfileMatchesSnapshot(outcome.profile, snapshot)) {
+            return null;
+          }
+          return outcome;
+        },
+        signal,
+      );
+    },
+    confirmMapping: async ({ snapshot, proposalId, mappings, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/mapping-profiles`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            proposalId,
+            humanConfirmed: true,
+            mappings,
+          }),
+        },
+        (value) => {
+          const profile = parseConfirmedMappingProfile(value);
+          return profile && mappingProfileMatchesSnapshot(profile, snapshot) ? profile : null;
+        },
+        signal,
+      );
+    },
+    materializeSourceSkus: async ({ snapshot, mappingProfileId, pageSize = 100, cursor, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/source-sku-previews`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            mappingProfileId,
+            importSnapshotId: snapshot.snapshotId,
+            importSnapshotVersion: snapshot.version,
+            pageSize,
+            ...(cursor ? { cursor } : {}),
+          }),
+        },
+        (value) => {
+          const preview = parseSourceSkuPreviewResponse(value);
+          if (
+            !preview ||
+            !("importSnapshotId" in preview) ||
+            preview.mappingProfileId !== mappingProfileId ||
+            preview.importSnapshotId !== snapshot.snapshotId ||
+            preview.importSnapshotVersion !== snapshot.version
+          ) return null;
+          return preview;
+        },
+        signal,
+      );
+    },
   };
+}
+
+function mappingScopePath(snapshot: ImportSnapshot): string {
+  return `/api/v1/stores/${encodeURIComponent(snapshot.scope.storeId)}/outlets/${encodeURIComponent(snapshot.scope.outletId)}/operator`;
+}
+
+function parseImportSnapshotMappingState(
+  input: unknown,
+  snapshot: ImportSnapshot,
+): ImportSnapshotMappingState | null {
+  if (!isRecord(input) ||
+    input.importSnapshotId !== snapshot.snapshotId ||
+    input.importSnapshotVersion !== snapshot.version ||
+    !isRecord(input.sourceProductIdentityRecommendation)) return null;
+  const recommendation = input.sourceProductIdentityRecommendation;
+  if (
+    !nullableString(recommendation.sourceHeader) ||
+    typeof recommendation.recommendation !== "string" ||
+    recommendation.recommendation.length === 0 ||
+    typeof recommendation.explanation !== "string" ||
+    recommendation.explanation.length === 0 ||
+    typeof recommendation.example !== "string" ||
+    recommendation.example.length === 0
+  ) return null;
+  const mappingProposal = input.mappingProposal === null
+    ? null
+    : parseMappingProfileProposal(input.mappingProposal);
+  const mappingProfile = input.mappingProfile === null
+    ? null
+    : parseConfirmedMappingProfile(input.mappingProfile);
+  if (
+    (input.mappingProposal !== null && !mappingProposal) ||
+    (input.mappingProfile !== null && (!mappingProfile || !mappingProfileMatchesSnapshot(mappingProfile, snapshot)))
+  ) return null;
+  return {
+    importSnapshotId: snapshot.snapshotId,
+    importSnapshotVersion: snapshot.version,
+    sourceProductIdentityRecommendation: {
+      sourceHeader: recommendation.sourceHeader as string | null,
+      recommendation: recommendation.recommendation,
+      explanation: recommendation.explanation,
+      example: recommendation.example,
+    },
+    mappingProposal,
+    mappingProfile,
+  };
+}
+
+function parseMappingProposalOutcome(input: unknown): MappingProfileProposalOutcome | null {
+  if (isRecord(input) && "reusedMappingProfile" in input) {
+    const profile = parseConfirmedMappingProfile(input.reusedMappingProfile);
+    return profile ? { kind: "reused_profile", profile } : null;
+  }
+  const proposal = parseMappingProfileProposal(input);
+  return proposal ? { kind: "proposal", proposal } : null;
+}
+
+function mappingProfileMatchesSnapshot(
+  profile: HumanConfirmedMappingProfile,
+  snapshot: ImportSnapshot,
+): boolean {
+  return Boolean(
+    snapshot.selection &&
+    profile.importSnapshot &&
+    profile.importSnapshot.snapshotId === snapshot.snapshotId &&
+    profile.importSnapshot.version === snapshot.version &&
+    profile.importSnapshot.sourceShapeHash === snapshot.selection.sourceShapeHash,
+  );
 }
 
 function parseTablePreview(input: unknown): ImportSnapshotTablePreview | null {
@@ -293,6 +519,10 @@ function positiveInteger(input: unknown): input is number {
 
 function nonNegativeInteger(input: unknown): input is number {
   return typeof input === "number" && Number.isSafeInteger(input) && input >= 0;
+}
+
+function nullableString(input: unknown): input is string | null {
+  return input === null || typeof input === "string";
 }
 
 function isSha256(input: string): boolean {

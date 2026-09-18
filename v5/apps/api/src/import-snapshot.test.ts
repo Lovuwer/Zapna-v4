@@ -1713,6 +1713,59 @@ test("supermarket-scale XLSX stays bounded at HTTP and complete through trusted 
     assert.equal(evidence[0]!.sourceRowNumber, 2);
     assert.equal(evidence[Math.floor(evidence.length / 2)]!.sourceRowNumber, 3074);
     assert.equal(evidence.at(-1)!.sourceRowNumber, 6145);
+
+    const materialized = await importModule.materializeSourceSkus({
+      authority: PILOT_AUTHORITY,
+      snapshotId,
+      expectedVersion: 2,
+      mappingProfile: {
+        mappingProfileId: "mapping-profile-scale",
+        profileVersion: 1,
+        confirmationState: "human_confirmed",
+        importSnapshot: {
+          snapshotId,
+          version: 2,
+          sourceShapeHash: selected.json().selection.sourceShapeHash as string,
+        },
+        sourceShape: {
+          sheetName: "FRESH637",
+          headerRowNumber: 1,
+          headers: mappingInput.sourceShape.headers,
+        },
+        sourceProductIdentity: {
+          sourceHeader: "Item Code",
+          mappedFact: "item_code",
+        },
+        mappings: [
+          { sourceHeader: "Slno", targetField: null, ignored: true },
+          { sourceHeader: "Item Code", targetField: "item_code", ignored: false },
+          { sourceHeader: "Commodity/Item", targetField: "display_name", ignored: false },
+          { sourceHeader: "MRP", targetField: "mrp_paise", ignored: false },
+          { sourceHeader: "Tx%", targetField: null, ignored: true },
+          { sourceHeader: "Quantity", targetField: "stock_quantity", ignored: false },
+          { sourceHeader: "Rate", targetField: "selling_price_paise", ignored: false },
+          { sourceHeader: "Stk. Value", targetField: null, ignored: true },
+        ],
+      },
+    });
+    assert.equal(materialized.rows.length, 6144);
+    assert.equal(materialized.summary.total, 6144);
+    assert.equal(materialized.reconciliation.detected, 6144);
+    assert.equal(materialized.reconciliation.materialized, 6144);
+    assert.equal(
+      materialized.reconciliation.ready + materialized.reconciliation.errors,
+      6144,
+    );
+    assert.equal(materialized.rows[0]!.sourceRowNumber, 2);
+    assert.equal(
+      materialized.rows[Math.floor(materialized.rows.length / 2)]!.sourceRowNumber,
+      3074,
+    );
+    assert.equal(materialized.rows.at(-1)!.sourceRowNumber, 6145);
+    assert.equal(
+      materialized.rows[0]!.sourceFacts.sourceProductIdentity,
+      evidence[0]!.values[1],
+    );
   } finally {
     await app.close();
   }

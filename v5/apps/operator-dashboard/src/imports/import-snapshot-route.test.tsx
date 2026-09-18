@@ -22,7 +22,7 @@ const awaiting: ImportSnapshot = {
     tables: [{
       sheetName: "CSV",
       suggestedHeaderRowNumber: 1,
-      headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+      headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
       detectedRowCount: 2,
     }],
   },
@@ -35,7 +35,7 @@ const ready: ImportSnapshot = {
   selection: {
     sheetName: "CSV",
     headerRowNumber: 1,
-    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
     sourceShapeHash: `sha256:${"b".repeat(64)}`,
     counts: { detected: 2, parseValid: 1, parserError: 1 },
   },
@@ -44,8 +44,114 @@ const ready: ImportSnapshot = {
 const suggestedPreview = {
   sheetName: "CSV",
   headerRowNumber: 1,
-  headers: ["Item Code", "Commodity/Item", "MRP", "Quantity"],
+  headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
   detectedRowCount: 2,
+} as const;
+
+function mappingClientDefaults(): Pick<
+  ImportSnapshotClient,
+  "readMappingState" | "proposeMapping" | "confirmMapping" | "materializeSourceSkus"
+> {
+  return {
+    readMappingState: vi.fn(async ({ snapshot }) => ({
+      ok: true as const,
+      data: {
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+          example: "Example from this export: 1001",
+        },
+        mappingProposal: null,
+        mappingProfile: null,
+      },
+    })),
+    proposeMapping: vi.fn(async () => { throw new Error("unexpected mapping proposal"); }),
+    confirmMapping: vi.fn(async () => { throw new Error("unexpected mapping confirmation"); }),
+    materializeSourceSkus: vi.fn(async () => { throw new Error("unexpected Source SKU materialization"); }),
+  };
+}
+
+const mappingProposal = {
+  proposalId: "proposal-95",
+  mappingRows: [
+    { sourceHeader: "Item Code", examples: ["1001", "1002"], valueShape: "integer-like", suggestedField: "item_code", providerSuggestedField: "item_code", explanation: "Stable item code.", providerExplanation: "Stable item code.", needsReview: false, canIgnore: true },
+    { sourceHeader: "Commodity/Item", examples: ["Milk", "Bread"], valueShape: "text", suggestedField: "display_name", providerSuggestedField: "display_name", explanation: "Product name.", providerExplanation: "Product name.", needsReview: false, canIgnore: true },
+    { sourceHeader: "MRP", examples: ["30", "45"], valueShape: "integer-like", suggestedField: "mrp_paise", providerSuggestedField: "mrp_paise", explanation: "MRP.", providerExplanation: "MRP.", needsReview: false, canIgnore: true },
+    { sourceHeader: "Quantity", examples: ["4", "2"], valueShape: "integer-like", suggestedField: "stock_quantity", providerSuggestedField: "stock_quantity", explanation: "Current stock.", providerExplanation: "Current stock.", needsReview: false, canIgnore: true },
+    { sourceHeader: "Rate", examples: ["28", "42"], valueShape: "integer-like", suggestedField: "selling_price_paise", providerSuggestedField: "selling_price_paise", explanation: "Selling price.", providerExplanation: "Selling price.", needsReview: false, canIgnore: true },
+  ],
+  sourceProductIdentity: {
+    sourceHeader: "Item Code",
+    recommendedSourceHeader: "Item Code",
+    recommendation: "Confirmed: Item Code",
+    explanation: "Zapna uses this to recognize the same product the next time you upload inventory.",
+    example: "1001",
+  },
+} as const;
+
+const confirmedProfile = {
+  mappingProfileId: "profile-95",
+  profileVersion: 1,
+  confirmationState: "human_confirmed",
+  importSnapshot: {
+    snapshotId: ready.snapshotId,
+    version: ready.version,
+    sourceShapeHash: ready.selection!.sourceShapeHash,
+  },
+  sourceShape: {
+    sheetName: "CSV",
+    headerRowNumber: 1,
+    headers: ["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"],
+  },
+  sourceProductIdentity: { sourceHeader: "Item Code", mappedFact: "item_code" },
+  mappings: [
+    { sourceHeader: "Item Code", targetField: "item_code", ignored: false },
+    { sourceHeader: "Commodity/Item", targetField: "display_name", ignored: false },
+    { sourceHeader: "MRP", targetField: "mrp_paise", ignored: false },
+    { sourceHeader: "Quantity", targetField: "stock_quantity", ignored: false },
+    { sourceHeader: "Rate", targetField: "selling_price_paise", ignored: false },
+  ],
+} as const;
+
+const sourceSkuPreview = {
+  mappingProfileId: "profile-95",
+  mappingProfileVersion: 1,
+  importSnapshotId: ready.snapshotId,
+  importSnapshotVersion: ready.version,
+  sourceShapeHash: ready.selection!.sourceShapeHash,
+  reconciliation: {
+    detected: 2,
+    parseValid: 1,
+    parserError: 1,
+    materialized: 2,
+    ready: 1,
+    errors: 1,
+  },
+  summary: { total: 2, ready: 1, errors: 1, warnings: 0 },
+  rows: [
+    {
+      sourceRowNumber: 2,
+      sourceRowHash: "sha256:row-2",
+      status: "ready",
+      sourceFacts: { sourceProductIdentity: "1001", itemCode: "1001", barcode: null, rawName: "Milk", mrp: "30", sellingPrice: "28", stock: "4" },
+      normalized: { itemCode: "1001", barcode: null, rawName: "Milk", mrpPaise: 3000, sellingPricePaise: 2800, stockQuantity: 4, onlineStockQuantity: 4 },
+      errors: [],
+      warnings: [],
+    },
+    {
+      sourceRowNumber: 3,
+      sourceRowHash: "sha256:row-3",
+      status: "error",
+      sourceFacts: { sourceProductIdentity: "1002", itemCode: "1002", barcode: null, rawName: "Bread", mrp: "45", sellingPrice: null, stock: null },
+      normalized: { itemCode: "1002", barcode: null, rawName: "Bread", mrpPaise: 4500, sellingPricePaise: null, stockQuantity: null, onlineStockQuantity: null },
+      errors: [{ code: "import_snapshot.source_row_column_count_mismatch", field: "sourceRow", message: "Source row has fewer columns than the confirmed inventory table." }],
+      warnings: [],
+    },
+  ],
+  page: { pageSize: 100 },
 } as const;
 
 describe("ImportSnapshotRoute", () => {
@@ -59,6 +165,7 @@ describe("ImportSnapshotRoute", () => {
     const selectTable = vi.fn(async (_input: Parameters<ImportSnapshotClient["selectTable"]>[0]) => ({ ok: true as const, data: ready }));
     const readCurrent = vi.fn(async () => ({ ok: true as const, data: null }));
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload,
       selectTable,
       readCurrent,
@@ -67,7 +174,7 @@ describe("ImportSnapshotRoute", () => {
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
     expect(await screen.findByRole("heading", { name: "Upload your inventory" })).toBeTruthy();
-    const file = new File(["Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n"], "stock.csv", { type: "text/csv" });
+    const file = new File(["Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n"], "stock.csv", { type: "text/csv" });
     fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
 
     expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
@@ -89,7 +196,8 @@ describe("ImportSnapshotRoute", () => {
       sheetName: "CSV",
       headerRowNumber: 1,
     }));
-    expect(screen.queryByRole("button", { name: /mapping/i })).toBeNull();
+    expect(screen.getByRole("heading", { name: /review the sample-data disclosure/i })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /review mapping with ai/i })).toBeDisabled();
   });
 
   it("resumes the durable current snapshot after re-entry without re-uploading", async () => {
@@ -97,6 +205,7 @@ describe("ImportSnapshotRoute", () => {
     const selectTable = vi.fn(async (_input: Parameters<ImportSnapshotClient["selectTable"]>[0]) => ({ ok: true as const, data: ready }));
     const readCurrent = vi.fn(async () => ({ ok: true as const, data: ready }));
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload,
       selectTable,
       readCurrent,
@@ -119,6 +228,7 @@ describe("ImportSnapshotRoute", () => {
     };
     const upload = vi.fn(async (_input: Parameters<ImportSnapshotClient["upload"]>[0]) => ({ ok: true as const, data: replacement }));
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload,
       readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
       readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
@@ -127,8 +237,9 @@ describe("ImportSnapshotRoute", () => {
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Inventory file")).toBeEnabled());
     const file = new File(
-      ["Item Code,Commodity/Item,MRP,Quantity\n2001,Curd,35,8\n"],
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n2001,Curd,35,8,33\n"],
       "corrected.csv",
       { type: "text/csv" },
     );
@@ -138,6 +249,65 @@ describe("ImportSnapshotRoute", () => {
     expect(screen.getAllByText("corrected.csv")).not.toHaveLength(0);
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0]?.[0].file).toBe(file);
+  });
+
+  it("blocks old-snapshot confirmation once replacement upload has started", async () => {
+    const replacement: ImportSnapshot = {
+      ...awaiting,
+      snapshotId: "22222222-2222-4222-8222-222222222222",
+      file: { ...awaiting.file, name: "corrected.csv" },
+    };
+    let resolveUpload!: (value: { ok: true; data: ImportSnapshot }) => void;
+    const uploadResult = new Promise<{ ok: true; data: ImportSnapshot }>((resolve) => {
+      resolveUpload = resolve;
+    });
+    const upload = vi.fn(() => uploadResult);
+    const confirmMapping = vi.fn(async () => ({ ok: true as const, data: confirmedProfile }));
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload,
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async (_input) => ({ ok: true as const, data: ready })),
+      readMappingState: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+            example: "Example from this export: 1001",
+          },
+          mappingProposal,
+          mappingProfile: null,
+        },
+      })),
+      confirmMapping,
+    };
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: /confirm mapping/i });
+    expect(confirm).toBeEnabled();
+
+    const file = new File(
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n2001,Curd,35,8,33\n"],
+      "corrected.csv",
+      { type: "text/csv" },
+    );
+    fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
+
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(confirmMapping).not.toHaveBeenCalled();
+
+    resolveUpload({ ok: true, data: replacement });
+    expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /confirm mapping/i })).toBeNull();
+    expect(confirmMapping).not.toHaveBeenCalled();
   });
 
   it("starts a fresh idempotency attempt when the exact same file replaces a confirmed table", async () => {
@@ -150,6 +320,7 @@ describe("ImportSnapshotRoute", () => {
       data: upload.mock.calls.length === 1 ? awaiting : replacement,
     }));
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload,
       readCurrent: vi.fn(async () => ({ ok: true as const, data: null })),
       readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
@@ -159,7 +330,7 @@ describe("ImportSnapshotRoute", () => {
 
     expect(await screen.findByRole("heading", { name: "Upload your inventory" })).toBeTruthy();
     const file = new File(
-      ["Item Code,Commodity/Item,MRP,Quantity\n1001,Milk,30,4\n1002,Bread,45,2\n"],
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n1001,Milk,30,4,28\n1002,Bread,45,2,42\n"],
       "stock.csv",
       { type: "text/csv", lastModified: 1_725_000_000_000 },
     );
@@ -168,6 +339,7 @@ describe("ImportSnapshotRoute", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Use this table" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Inventory file")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
 
     expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
@@ -190,6 +362,7 @@ describe("ImportSnapshotRoute", () => {
     }));
     const selectTable = vi.fn(async (_input: Parameters<ImportSnapshotClient["selectTable"]>[0]) => ({ ok: true as const, data: ready }));
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload: vi.fn(async (_input) => ({ ok: true as const, data: awaiting })),
       readCurrent: vi.fn(async () => ({ ok: true as const, data: awaiting })),
       readTablePreview,
@@ -239,6 +412,7 @@ describe("ImportSnapshotRoute", () => {
       });
     });
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload: vi.fn(async (_input) => ({ ok: true as const, data: awaiting })),
       readCurrent: vi.fn(async () => ({ ok: true as const, data: awaiting })),
       readTablePreview,
@@ -270,6 +444,97 @@ describe("ImportSnapshotRoute", () => {
     expect(readTablePreview.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ headerRowNumber: 6 }));
   });
 
+  it("reviews, confirms, and materializes Source SKUs only through the durable snapshot flow", async () => {
+    const proposeMapping = vi.fn(async () => ({ ok: true as const, data: { kind: "proposal" as const, proposal: mappingProposal } }));
+    const confirmMapping = vi.fn(async () => ({ ok: true as const, data: confirmedProfile }));
+    const materializeSourceSkus = vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview }));
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async (_input) => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async (_input) => ({ ok: true as const, data: ready })),
+      proposeMapping,
+      confirmMapping,
+      materializeSourceSkus,
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: /review the sample-data disclosure/i })).toBeTruthy();
+    expect(await screen.findByText("Recommended: Item Code")).toBeTruthy();
+    expect(screen.getByText("Example from this export: 1001")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Source Product Identity" })).toHaveTextContent(/Item Code/);
+    const review = await screen.findByRole("button", { name: /review mapping with ai/i });
+    expect(review).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /i understand what sample data will be sent/i }));
+    expect(review).toBeEnabled();
+    fireEvent.click(review);
+
+    expect(await screen.findByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
+    expect(screen.getAllByText(/matched 5 of 5 columns/i).length).toBeGreaterThan(0);
+    expect(proposeMapping).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      sourceProductIdentity: "Item Code",
+      aiSampleDisclosureAcknowledged: true,
+    }));
+
+    const confirm = screen.getByRole("button", { name: /confirm mapping/i });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+
+    expect(await screen.findByRole("heading", { name: /preview validated source skus/i })).toBeTruthy();
+    expect(screen.getByText(/1 ready/i)).toBeTruthy();
+    expect(screen.getByText(/1 needs attention/i)).toBeTruthy();
+    expect(screen.getByText(/Source row has fewer columns/i)).toBeTruthy();
+    expect(screen.getByText(/AI does not create or change item identity, price, MRP, or stock/i)).toBeTruthy();
+    expect(confirmMapping).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(materializeSourceSkus).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      mappingProfileId: "profile-95",
+      pageSize: 100,
+    })));
+  });
+
+  it("resumes a confirmed Mapping Profile and deterministic Source SKUs after re-entry", async () => {
+    const readMappingState = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        importSnapshotId: ready.snapshotId,
+        importSnapshotVersion: ready.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+          example: "Example from this export: 1001",
+        },
+        mappingProposal,
+        mappingProfile: confirmedProfile,
+      },
+    }));
+    const materializeSourceSkus = vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview }));
+    const proposeMapping = vi.fn(async () => { throw new Error("provider review must not repeat"); });
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async (_input) => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async (_input) => ({ ok: true as const, data: ready })),
+      readMappingState,
+      proposeMapping,
+      materializeSourceSkus,
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: /this export format is confirmed/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /preview validated source skus/i })).toBeTruthy();
+    expect(readMappingState).toHaveBeenCalledWith(expect.objectContaining({ snapshot: ready }));
+    expect(materializeSourceSkus).toHaveBeenCalledTimes(1);
+    expect(proposeMapping).not.toHaveBeenCalled();
+    expect(screen.queryByRole("checkbox", { name: /sample data/i })).toBeNull();
+  });
+
   it("requires an explicit sheet choice when server detection is ambiguous", async () => {
     const ambiguous: ImportSnapshot = {
       ...awaiting,
@@ -288,6 +553,7 @@ describe("ImportSnapshotRoute", () => {
       },
     };
     const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
       upload: vi.fn(async (_input) => ({ ok: true as const, data: ambiguous })),
       readCurrent: vi.fn(async () => ({ ok: true as const, data: ambiguous })),
       readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),

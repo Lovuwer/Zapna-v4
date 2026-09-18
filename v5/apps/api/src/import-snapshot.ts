@@ -4,6 +4,11 @@ import { inflateRawSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import ExcelJS from "exceljs";
 import postgres from "postgres";
+import {
+  materializeSourceSkuEvidence,
+  type SourceSkuMappingProfile,
+  type SourceSkuMaterialization,
+} from "./source-sku-materialization.js";
 
 type ImportSqlClient = ReturnType<typeof postgres>;
 
@@ -166,6 +171,7 @@ export type ImportModule = Readonly<{
   previewTable(input: SelectTableInput): Promise<ImportSnapshotTablePreview>;
   selectTable(input: SelectTableInput): Promise<ImportSnapshotSummary>;
   readMappingInput(input: MappingInputRequest): Promise<ImportMappingInput>;
+  materializeSourceSkus(input: SourceSkuMaterializationRequest): Promise<SourceSkuMaterialization>;
   close(): Promise<void>;
 }>;
 
@@ -188,6 +194,11 @@ type MappingInputRequest = ReadSnapshotInput & Readonly<{
   maxRows: number;
 }>;
 
+type SourceSkuMaterializationRequest = ReadSnapshotInput & Readonly<{
+  expectedVersion: number;
+  mappingProfile: SourceSkuMappingProfile;
+}>;
+
 type EvidenceReadRequest = ReadSnapshotInput & Readonly<{
   expectedVersion: number;
 }>;
@@ -206,6 +217,7 @@ function publicImportModule(
     previewTable: implementation.previewTable,
     selectTable: implementation.selectTable,
     readMappingInput: implementation.readMappingInput,
+    materializeSourceSkus: implementation.materializeSourceSkus,
     close: implementation.close,
   };
 }
@@ -349,6 +361,20 @@ function createMemoryImportModuleImplementation(): ImportModuleTestHarness {
       if (!stored) throw new ImportModuleNotFound();
       requireSnapshotVersion(stored.summary, input.expectedVersion);
       return mappingInputFromEvidence(stored.summary, stored.evidence, input.maxRows);
+    },
+    async materializeSourceSkus(input) {
+      const stored = readAuthorizedSnapshot(snapshots, input.authority, input.snapshotId);
+      if (!stored) throw new ImportModuleNotFound();
+      const selection = requireSourceSkuMaterializationProfile(
+        stored.summary,
+        input.expectedVersion,
+        input.mappingProfile,
+      );
+      return materializeSourceSkuEvidence(
+        input.mappingProfile,
+        selection,
+        stored.evidence,
+      );
     },
     async *scanSourceEvidence(input) {
       const stored = readAuthorizedSnapshot(snapshots, input.authority, input.snapshotId);
@@ -682,6 +708,42 @@ function createPostgresImportModuleImplementation(
         input.maxRows,
       );
       return mappingInputFromEvidence(summary, evidenceRows, input.maxRows);
+    },
+    async materializeSourceSkus(input) {
+      const db = await ensureSchema();
+      const snapshotRows = await db<readonly { snapshot_json: unknown }[]>`
+        SELECT snapshot_json
+        FROM zapna_v5_import_snapshots
+        WHERE snapshot_id = ${input.snapshotId}
+          AND actor_id = ${input.authority.actorId}
+          AND store_id = ${input.authority.storeId}
+          AND outlet_id = ${input.authority.outletId}
+        LIMIT 1
+      `;
+      const summary = decodeSnapshotSummary(snapshotRows[0]?.snapshot_json);
+      if (!summary) throw new ImportModuleNotFound();
+      const selection = requireSourceSkuMaterializationProfile(
+        summary,
+        input.expectedVersion,
+        input.mappingProfile,
+      );
+      const evidence: SourceEvidenceRow[] = [];
+      let afterSourceRowNumber = 0;
+      while (true) {
+        const chunk = await readPostgresEvidenceChunk(
+          db,
+          input.snapshotId,
+          afterSourceRowNumber,
+        );
+        if (chunk.length === 0) break;
+        evidence.push(...chunk);
+        afterSourceRowNumber = chunk.at(-1)!.sourceRowNumber;
+      }
+      return materializeSourceSkuEvidence(
+        input.mappingProfile,
+        selection,
+        evidence,
+      );
     },
     async *scanSourceEvidence(input) {
       const db = await ensureSchema();
@@ -1054,7 +1116,7 @@ const KNOWN_PRODUCT_HEADERS = new Set([
   "quantity",
 ]);
 
-class ImportModuleConflict extends Error {
+export class ImportModuleConflict extends Error {
   constructor(
     readonly code: string,
     message: string,
@@ -1072,7 +1134,7 @@ class UnsupportedImportFile extends Error {
   }
 }
 
-class InvalidImportSelection extends Error {
+export class InvalidImportSelection extends Error {
   constructor(
     readonly code: string,
     message: string,
@@ -1081,7 +1143,7 @@ class InvalidImportSelection extends Error {
   }
 }
 
-class ImportModuleNotFound extends Error {}
+export class ImportModuleNotFound extends Error {}
 
 async function requireAuthority(
   reply: FastifyReply,
@@ -1540,6 +1602,38 @@ function mappingInputFromEvidence(
     },
     sampleRows,
   };
+}
+
+function requireSourceSkuMaterializationProfile(
+  summary: ImportSnapshotSummary,
+  expectedVersion: number,
+  profile: SourceSkuMappingProfile,
+): ImportSnapshotSelection {
+  requireSnapshotVersion(summary, expectedVersion);
+  if (summary.state !== "ready_for_mapping" || !summary.selection) {
+    throw new InvalidImportSelection(
+      "import_snapshot.table_selection_required",
+      "Confirm the source table before materializing Source SKUs.",
+    );
+  }
+  const binding = profile.importSnapshot;
+  const selection = summary.selection;
+  if (
+    profile.confirmationState !== "human_confirmed" ||
+    binding.snapshotId !== summary.snapshotId ||
+    binding.version !== summary.version ||
+    binding.sourceShapeHash !== selection.sourceShapeHash ||
+    profile.sourceShape.sheetName !== selection.sheetName ||
+    profile.sourceShape.headerRowNumber !== selection.headerRowNumber ||
+    profile.sourceShape.headers.length !== selection.headers.length ||
+    !profile.sourceShape.headers.every((header, index) => header === selection.headers[index])
+  ) {
+    throw new ImportModuleConflict(
+      "mapping.profile_snapshot_mismatch",
+      "The confirmed Mapping Profile does not belong to this Import Snapshot source shape.",
+    );
+  }
+  return selection;
 }
 
 function representativeRows(
