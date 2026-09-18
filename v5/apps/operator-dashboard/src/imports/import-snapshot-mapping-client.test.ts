@@ -71,7 +71,7 @@ const profile = {
     { sourceHeader: "Rate", targetField: "selling_price_paise", ignored: false },
     { sourceHeader: "Stock", targetField: "stock_quantity", ignored: false },
   ],
-};
+} as const;
 
 const preview = {
   mappingProfileId: "profile-1",
