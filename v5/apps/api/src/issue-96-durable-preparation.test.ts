@@ -138,6 +138,43 @@ test("cross-batch family reconciliation remains whole-import correct on the V5 S
   }
 });
 
+test("#96 preparation and durable restore allow only the configured Operator browser origin", async () => {
+  const operatorWebOrigin = "https://operator.example.test";
+  const app = buildApp({
+    importModule: createMemoryImportModule(),
+    pilotAuthorityProvider: async () => AUTHORITY,
+    operatorWebOrigin,
+  });
+  try {
+    for (const [method, path] of [
+      ["POST", `${scopePath(AUTHORITY)}/catalog-enrichment-proposals`],
+      ["GET", `${scopePath(AUTHORITY)}/owner-import-session`],
+    ] as const) {
+      const preflight = await app.inject({
+        method: "OPTIONS",
+        url: path,
+        headers: {
+          origin: operatorWebOrigin,
+          "access-control-request-method": method,
+          ...(method === "POST" ? { "access-control-request-headers": "content-type" } : {}),
+        },
+      });
+      assert.equal(preflight.statusCode, 204, `${method} ${path}: ${preflight.body}`);
+      assert.equal(preflight.headers["access-control-allow-origin"], operatorWebOrigin);
+    }
+
+    const denied = await app.inject({
+      method: "GET",
+      url: `${scopePath(AUTHORITY)}/owner-import-session?importSnapshotId=${randomUUID()}&importSnapshotVersion=1`,
+      headers: { origin: "https://evil.example.test" },
+    });
+    assert.equal(denied.statusCode, 403, denied.body);
+    assert.equal(denied.json().code, "mapping.operator_origin_not_allowed");
+  } finally {
+    await app.close();
+  }
+});
+
 test("Postgres API-process recreation resumes V5 preparation without rerunning completed batches", {
   skip: TEST_DATABASE_URL ? false : "ZAPNA_V5_TEST_DATABASE_URL is required",
 }, async () => {
