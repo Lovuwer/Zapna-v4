@@ -30,7 +30,8 @@ const CSV = [
   "ITEMCODE,BARCODE,ITEMNAME,MRP,SELLINGPRICE,STOCK",
   "100482,8901234567890,Coca-Cola 750ml,45.00,42.00,17",
   "100483,8901234567891,Pepsi 1L,80.00,72.00,32",
-  "100484,8901234567892,Broken source row",
+  "100484,8901234567892,Milk 1L,60.00,42.00,-2",
+  "100485,8901234567893,Broken source row",
 ].join("\n");
 
 test("first catalog mapping uses the durable Import Snapshot and requires confirmation before Source SKU materialization", async () => {
@@ -44,10 +45,24 @@ test("first catalog mapping uses the durable Import Snapshot and requires confir
   try {
     const snapshot = await uploadAndSelect(app, AUTHORITY, "issue-95-first-catalog");
     assert.deepEqual(snapshot.selection.counts, {
-      detected: 3,
-      parseValid: 2,
+      detected: 4,
+      parseValid: 3,
       parserError: 1,
     });
+
+    const undisclosed = await app.inject({
+      method: "POST",
+      url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
+      payload: {
+        aiSampleDisclosureAcknowledged: false,
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        sourceProductIdentity: "ITEMCODE",
+      },
+    });
+    assert.equal(undisclosed.statusCode, 400, undisclosed.body);
+    assert.equal(undisclosed.json().code, "mapping.ai_disclosure_required");
+    assert.equal(provider.callCount, 0);
 
     const proposalResponse = await app.inject({
       method: "POST",
@@ -65,9 +80,11 @@ test("first catalog mapping uses the durable Import Snapshot and requires confir
 
     assert.ok(provider.providerInput);
     assert.deepEqual(provider.providerInput.headers, snapshot.selection.headers);
-    assert.equal((provider.providerInput.representativeRows as unknown[]).length, 2);
+    assert.equal((provider.providerInput.representativeRows as unknown[]).length, 3);
     assert.equal(JSON.stringify(provider.providerInput).includes("Broken source row"), false);
     assert.equal(JSON.stringify(provider.providerInput).includes(CSV), false);
+    assert.equal(JSON.stringify(provider.providerInput).includes("store-1"), false);
+    assert.equal(JSON.stringify(provider.providerInput).includes("outlet-1"), false);
 
     const proposedState = await app.inject({
       method: "GET",
@@ -119,17 +136,21 @@ test("first catalog mapping uses the durable Import Snapshot and requires confir
     assert.equal(body.importSnapshotId, snapshot.snapshotId);
     assert.equal(body.importSnapshotVersion, snapshot.version);
     assert.deepEqual(body.reconciliation, {
-      detected: 3,
-      parseValid: 2,
+      detected: 4,
+      parseValid: 3,
       parserError: 1,
-      materialized: 3,
-      ready: 2,
+      materialized: 4,
+      ready: 3,
       errors: 1,
     });
-    assert.equal(body.rows.length, 3);
+    assert.equal(body.rows.length, 4);
     assert.equal(body.rows[0].status, "ready");
-    assert.equal(body.rows[2].status, "error");
-    assert.match(JSON.stringify(body.rows[2].errors), /source row|column/i);
+    assert.equal(body.rows[2].status, "ready");
+    assert.equal(body.rows[2].normalized.stockQuantity, -2);
+    assert.equal(body.rows[2].normalized.onlineStockQuantity, 0);
+    assert.match(JSON.stringify(body.rows[2].warnings), /online availability is set to zero/i);
+    assert.equal(body.rows[3].status, "error");
+    assert.match(JSON.stringify(body.rows[3].errors), /source row|column/i);
     assert.deepEqual(body.rows[0].sourceFacts, {
       sourceProductIdentity: "100482",
       itemCode: "100482",
@@ -324,11 +345,11 @@ test("Postgres first Mapping Profile and Source SKUs survive API-process recreat
     });
     assert.equal(materialized.statusCode, 200, materialized.body);
     assert.deepEqual(materialized.json().reconciliation, {
-      detected: 3,
-      parseValid: 2,
+      detected: 4,
+      parseValid: 3,
       parserError: 1,
-      materialized: 3,
-      ready: 2,
+      materialized: 4,
+      ready: 3,
       errors: 1,
     });
     assert.equal(provider.callCount, providerCallsBeforeRecreation);
