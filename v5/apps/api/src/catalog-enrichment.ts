@@ -2033,7 +2033,11 @@ async function loadMaterializedProducts(
     if (error instanceof InvalidImportSelection) {
       return failure(422, error.code, error.message);
     }
-    throw error;
+    return failure(
+      503,
+      "catalog.import_snapshot_unavailable",
+      "The durable Import Snapshot could not be materialized for catalog preparation.",
+    );
   }
 }
 
