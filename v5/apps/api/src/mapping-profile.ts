@@ -973,7 +973,14 @@ export function registerMappingProfileRoutes(
   );
 
   registerSourceSkuPreviewRoutes(app, getProfile, importModule, authorityProvider);
-  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
+  const getEnrichmentReview = registerCatalogEnrichmentRoutes(
+    app,
+    getProfile,
+    catalogState,
+    gtinReferenceLookup,
+    importModule,
+    authorityProvider,
+  );
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
   registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }

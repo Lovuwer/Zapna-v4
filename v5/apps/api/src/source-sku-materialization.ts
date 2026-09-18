@@ -62,6 +62,12 @@ export type MaterializedSourceSku = Readonly<{
     sellingPrice: string | null;
     stock: string | null;
   }>;
+  presentationEvidence: Readonly<{
+    brand: string | null;
+    category: string | null;
+    packSize: string | null;
+    unit: string | null;
+  }>;
   normalized: Readonly<{
     itemCode: string | null;
     barcode: string | null;
@@ -181,6 +187,10 @@ type ColumnIndexes = Readonly<{
   itemCode?: number;
   barcode?: number;
   displayName?: number;
+  brand?: number;
+  category?: number;
+  packSize?: number;
+  unit?: number;
   mrp?: number;
   sellingPrice?: number;
   stock?: number;
@@ -258,6 +268,12 @@ function prepareRow(
     sourceRowNumber: row.sourceRowNumber,
     sourceRowHash: row.rowHash,
     sourceFacts,
+    presentationEvidence: {
+      brand: normalizedText(sourceValue(row.values, columns.brand)),
+      category: normalizedText(sourceValue(row.values, columns.category)),
+      packSize: normalizedText(sourceValue(row.values, columns.packSize)),
+      unit: normalizedText(sourceValue(row.values, columns.unit)),
+    },
     normalized: {
       itemCode: normalizedText(sourceFacts.itemCode),
       barcode: normalizedText(sourceFacts.barcode),
@@ -283,6 +299,10 @@ function columnIndexes(profile: SourceSkuMappingProfile): ColumnIndexes {
       case "item_code": indexes.itemCode = index; break;
       case "barcode": indexes.barcode = index; break;
       case "display_name": indexes.displayName = index; break;
+      case "brand": indexes.brand = index; break;
+      case "category": indexes.category = index; break;
+      case "pack_size": indexes.packSize = index; break;
+      case "unit": indexes.unit = index; break;
       case "mrp_paise": indexes.mrp = index; break;
       case "selling_price_paise": indexes.sellingPrice = index; break;
       case "stock_quantity": indexes.stock = index; break;

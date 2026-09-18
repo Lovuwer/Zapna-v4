@@ -452,6 +452,7 @@ test("a newly Verified unattempted SKU does not leave phantom preparation progre
       totalBatches: 3,
       completedBatches: 3,
       failedBatches: 0,
+      retriedBatches: 0,
       remainingBatches: 0,
     });
   } finally {
@@ -844,6 +845,7 @@ test("regression 47 rejects one invalid batch atomically and retries only unfini
       totalBatches: 3,
       completedBatches: 2,
       failedBatches: 1,
+      retriedBatches: 0,
       remainingBatches: 1,
     });
     assert.equal(callsByFirstRef.get("p1"), 1);
@@ -973,6 +975,7 @@ test("provider categories outside the fixed taxonomy reject the whole batch befo
       totalBatches: 1,
       completedBatches: 0,
       failedBatches: 1,
+      retriedBatches: 0,
       remainingBatches: 1,
     });
 
