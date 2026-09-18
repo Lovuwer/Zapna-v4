@@ -644,9 +644,10 @@ describe("ImportSnapshotRoute", () => {
 
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
-    expect(await screen.findByRole("heading", { name: /preparing your catalog/i })).toBeTruthy();
-    expect(screen.getByText(/5,800 of 6,144 products prepared and saved/i)).toBeTruthy();
-    expect(screen.getByText(/58 of 62 preparation groups saved/i)).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: /preparing your catalog/i })).toBeTruthy();
+    const preparationProgress = screen.getByLabelText("Catalog preparation progress");
+    expect(preparationProgress).toHaveTextContent(/5,800\s*of\s*6,144\s*products prepared and saved/i);
+    expect(preparationProgress).toHaveTextContent(/58\s*of\s*62\s*preparation groups saved/i);
     expect(screen.getByText(/you can leave or close this page/i)).toBeTruthy();
     expect(readPreparation).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(prepareCatalog).toHaveBeenCalledTimes(1));
@@ -734,11 +735,11 @@ describe("ImportSnapshotRoute", () => {
 
     const retry = await screen.findByRole("button", { name: /try preparation again/i });
     expect(prepareCatalog).not.toHaveBeenCalled();
-    expect(screen.getByText(/100 products need another try/i)).toBeTruthy();
+    expect(screen.getByLabelText("Catalog preparation progress")).toHaveTextContent(/100\s*products?\s*need another try/i);
     fireEvent.click(retry);
 
     expect(await screen.findByText(/catalog preparation is complete and saved for the next catalog step/i)).toBeTruthy();
-    expect(screen.getByText(/1 preparation group retried from saved progress/i)).toBeTruthy();
+    expect(screen.getByLabelText("Catalog preparation progress")).toHaveTextContent(/1\s*preparation group\s*retried from saved progress/i);
     expect(prepareCatalog).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { name: /review products/i })).toBeNull();
   });
