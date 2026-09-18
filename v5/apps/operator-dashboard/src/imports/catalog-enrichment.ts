@@ -468,8 +468,10 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
   if (
     input.completedProducts > input.totalProducts ||
     input.failedProducts > input.totalProducts ||
+    input.completedProducts + input.failedProducts > input.totalProducts ||
     input.completedBatches > input.totalBatches ||
     input.failedBatches > input.totalBatches ||
+    input.failedBatches > input.remainingBatches ||
     (input.retriedBatches !== undefined && input.retriedBatches > input.totalBatches) ||
     input.remainingBatches > input.totalBatches ||
     input.completedBatches + input.remainingBatches !== input.totalBatches
