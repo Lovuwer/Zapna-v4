@@ -1,17 +1,30 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import {
+  ImportModuleConflict,
+  ImportModuleNotFound,
+  InvalidImportSelection,
+  type ImportModule,
+  type PilotAuthorityProvider,
+} from "./import-snapshot.js";
+import {
   bindCurrentSourceColumns,
   hasStrongCommerceTypeDrift,
   hasStrongIdentityDrift,
   inferredSourceHeaderRowNumber,
   sameSourceColumns,
 } from "./source-column-shape.js";
+import type { SourceSkuMappingProfile as BoundSourceSkuMappingProfile } from "./source-sku-materialization.js";
 
 type SourceSkuMappingProfile = Readonly<{
   mappingProfileId: string;
   profileVersion: 1;
   confirmationState: "human_confirmed";
+  importSnapshot?: Readonly<{
+    snapshotId: string;
+    version: number;
+    sourceShapeHash: string;
+  }>;
   sourceShape: Readonly<{
     sheetName: string;
     headerRowNumber: number;
@@ -41,6 +54,8 @@ type SourceSkuPreviewParams = Readonly<{
 
 type SourceSkuPreviewRequest = Readonly<{
   mappingProfileId?: unknown;
+  importSnapshotId?: unknown;
+  importSnapshotVersion?: unknown;
   parseRunId?: unknown;
   parseRunVersion?: unknown;
   pageSize?: unknown;
@@ -158,6 +173,21 @@ const STAGED_PAGE_SIZE = 100;
 const MAX_STAGED_PAGES = Math.ceil(MAX_PREVIEW_ROWS / STAGED_PAGE_SIZE) + 1;
 const MAX_RESPONSE_PAGE_SIZE = 100;
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
+const SOURCE_SKU_MAPPING_TARGETS = new Set([
+  "display_name",
+  "item_code",
+  "barcode",
+  "brand",
+  "category",
+  "pack_size",
+  "unit",
+  "mrp_paise",
+  "selling_price_paise",
+  "stock_quantity",
+  "tax_hints",
+  "active_marker",
+  "image_reference",
+]);
 
 export function decorateSourceSkuPreviewBackend(
   app: FastifyInstance,
@@ -169,6 +199,8 @@ export function decorateSourceSkuPreviewBackend(
 export function registerSourceSkuPreviewRoutes(
   app: FastifyInstance,
   getProfile: SourceSkuProfileLookup,
+  importModule?: ImportModule,
+  authorityProvider?: PilotAuthorityProvider,
 ): void {
   app.post<{ Params: SourceSkuPreviewParams; Body: SourceSkuPreviewRequest }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
@@ -190,6 +222,98 @@ export function registerSourceSkuPreviewRoutes(
           code: "source_sku.mapping_profile_not_found",
           title: "The confirmed mapping profile was not found for this store and outlet.",
         });
+      }
+
+      const hasSnapshotCoordinates = request.body.importSnapshotId !== undefined ||
+        request.body.importSnapshotVersion !== undefined;
+      const snapshotCoordinates = parseImportSnapshotCoordinates(request.body);
+      if (hasSnapshotCoordinates && snapshotCoordinates === null) {
+        return reply.code(400).send({
+          code: "source_sku.import_snapshot_required",
+          title: "Use the current Import Snapshot revision when materializing Source SKUs.",
+        });
+      }
+      if (snapshotCoordinates !== null) {
+        if (!importModule || !authorityProvider) {
+          return reply.code(503).send({
+            code: "source_sku.import_snapshot_unavailable",
+            title: "Durable Source SKU materialization is unavailable.",
+          });
+        }
+        if (!isBoundSourceSkuMappingProfile(profile)) {
+          return reply.code(409).send({
+            code: "source_sku.mapping_profile_not_snapshot_bound",
+            title: "Confirm this Import Snapshot Mapping Profile before materializing Source SKUs.",
+          });
+        }
+        if (
+          profile.importSnapshot.snapshotId !== snapshotCoordinates.importSnapshotId ||
+          profile.importSnapshot.version !== snapshotCoordinates.importSnapshotVersion
+        ) {
+          return reply.code(409).send({
+            code: "mapping.profile_snapshot_mismatch",
+            title: "The confirmed Mapping Profile belongs to a different Import Snapshot revision.",
+          });
+        }
+        let authority;
+        try {
+          authority = await authorityProvider();
+        } catch {
+          authority = null;
+        }
+        if (!authority) {
+          return reply.code(503).send({
+            code: "source_sku.import_snapshot_authority_unavailable",
+            title: "The server-owned pilot store context is unavailable.",
+          });
+        }
+        if (authority.storeId !== request.params.storeId || authority.outletId !== request.params.outletId) {
+          return reply.code(403).send({
+            code: "auth.scope_forbidden",
+            title: "This Import Snapshot belongs to a different store or outlet.",
+          });
+        }
+        try {
+          const materialized = await importModule.materializeSourceSkus({
+            authority,
+            snapshotId: snapshotCoordinates.importSnapshotId,
+            expectedVersion: snapshotCoordinates.importSnapshotVersion,
+            mappingProfile: profile,
+          });
+          if (snapshotCoordinates.offset > materialized.rows.length) {
+            return reply.code(400).send({
+              code: "source_sku.invalid_cursor",
+              title: "Refresh the Source SKU preview before requesting another page.",
+            });
+          }
+          const end = Math.min(
+            snapshotCoordinates.offset + snapshotCoordinates.pageSize,
+            materialized.rows.length,
+          );
+          const nextCursor = end < materialized.rows.length ? encodeCursor(end) : undefined;
+          return reply.send({
+            ...materialized,
+            rows: materialized.rows.slice(snapshotCoordinates.offset, end),
+            page: {
+              pageSize: snapshotCoordinates.pageSize,
+              ...(nextCursor ? { nextCursor } : {}),
+            },
+          });
+        } catch (error) {
+          if (error instanceof ImportModuleNotFound) {
+            return reply.code(404).send({
+              code: "import_snapshot.not_found",
+              title: "The Import Snapshot was not found for this store and outlet.",
+            });
+          }
+          if (error instanceof ImportModuleConflict) {
+            return reply.code(409).send({ code: error.code, title: error.message });
+          }
+          if (error instanceof InvalidImportSelection) {
+            return reply.code(422).send({ code: error.code, title: error.message });
+          }
+          throw error;
+        }
       }
 
       const coordinates = parsePreviewCoordinates(request.body);
@@ -301,6 +425,41 @@ type PreviewCoordinates = Readonly<{
   pageSize: number;
   offset: number;
 }>;
+
+type ImportSnapshotCoordinates = Readonly<{
+  importSnapshotId: string;
+  importSnapshotVersion: number;
+  pageSize: number;
+  offset: number;
+}>;
+
+function parseImportSnapshotCoordinates(
+  input: SourceSkuPreviewRequest,
+): ImportSnapshotCoordinates | null {
+  if (typeof input.importSnapshotId !== "string" || input.importSnapshotId.trim().length === 0) return null;
+  if (typeof input.importSnapshotVersion !== "number" || !Number.isSafeInteger(input.importSnapshotVersion) || input.importSnapshotVersion < 1) return null;
+  const pageSize = input.pageSize === undefined ? MAX_RESPONSE_PAGE_SIZE : input.pageSize;
+  if (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > MAX_RESPONSE_PAGE_SIZE) return null;
+  const offset = decodeCursor(input.cursor);
+  if (offset === null) return null;
+  return {
+    importSnapshotId: input.importSnapshotId.trim(),
+    importSnapshotVersion: input.importSnapshotVersion,
+    pageSize,
+    offset,
+  };
+}
+
+function isBoundSourceSkuMappingProfile(
+  profile: SourceSkuMappingProfile,
+): profile is SourceSkuMappingProfile & BoundSourceSkuMappingProfile {
+  return profile.importSnapshot !== undefined &&
+    typeof profile.importSnapshot.snapshotId === "string" && profile.importSnapshot.snapshotId.length > 0 &&
+    Number.isSafeInteger(profile.importSnapshot.version) && profile.importSnapshot.version > 0 &&
+    /^sha256:[0-9a-f]{64}$/.test(profile.importSnapshot.sourceShapeHash) &&
+    profile.mappings.every((mapping) =>
+      mapping.targetField === null || SOURCE_SKU_MAPPING_TARGETS.has(mapping.targetField));
+}
 
 function parsePreviewCoordinates(input: SourceSkuPreviewRequest): PreviewCoordinates | null {
   if (typeof input.parseRunId !== "string" || input.parseRunId.trim().length === 0) return null;
