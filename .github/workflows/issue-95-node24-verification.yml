@@ -60,6 +60,10 @@ jobs:
         working-directory: v5
         run: pnpm check
 
+      - name: Operator production build
+        working-directory: v5
+        run: pnpm --filter @zapna/operator-dashboard build
+
       - name: Install Chromium
         working-directory: v5
         run: pnpm --filter @zapna/operator-dashboard exec playwright install --with-deps chromium
@@ -71,10 +75,6 @@ jobs:
       - name: Operator accessibility tests
         working-directory: v5
         run: pnpm --filter @zapna/operator-dashboard test:imports:accessibility
-
-      - name: Operator production build
-        working-directory: v5
-        run: pnpm --filter @zapna/operator-dashboard build
 
       - name: Diff hygiene
         run: |
