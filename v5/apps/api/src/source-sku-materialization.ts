@@ -210,6 +210,12 @@ function prepareRow(
     sellingPrice: sourceValue(row.values, columns.sellingPrice),
     stock: sourceValue(row.values, columns.stock),
   };
+  const presentationEvidence = {
+    brand: sourceValue(row.values, columns.brand),
+    category: sourceValue(row.values, columns.category),
+    packSize: sourceValue(row.values, columns.packSize),
+    unit: sourceValue(row.values, columns.unit),
+  };
   const errors: SourceSkuIssue[] = row.issues.map((issue) => ({
     code: issue.code,
     field: "sourceRow",
