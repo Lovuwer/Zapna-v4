@@ -538,13 +538,19 @@ export function registerCatalogEnrichmentRoutes(
         }
       }
 
-      const loaded = importModule && authorityProvider && profile.importSnapshot
-        ? await loadMaterializedProducts(importModule, authorityProvider, profile, {
-            storeId: request.params.storeId,
-            outletId: request.params.outletId,
-            parseRunId: coordinates.parseRunId,
-            parseRunVersion: coordinates.parseRunVersion,
-          })
+      const loaded = profile.importSnapshot
+        ? importModule && authorityProvider
+          ? await loadMaterializedProducts(importModule, authorityProvider, profile, {
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: coordinates.parseRunId,
+              parseRunVersion: coordinates.parseRunVersion,
+            })
+          : failure(
+              503,
+              "catalog.import_snapshot_unavailable",
+              "Durable Import Snapshot preparation is unavailable.",
+            )
         : await loadLegacyStagedProducts(app, profile, {
             storeId: request.params.storeId,
             outletId: request.params.outletId,
@@ -1982,7 +1988,13 @@ async function loadMaterializedProducts(
       if (row.status !== "ready") continue;
       const sourceProductIdentity = row.sourceFacts.sourceProductIdentity?.trim() ?? "";
       const sourceName = row.normalized.rawName?.trim() ?? "";
-      if (!sourceProductIdentity || !sourceName) continue;
+      if (!sourceProductIdentity || !sourceName) {
+        return failure(
+          503,
+          "contract.incompatible",
+          "A materialized Ready Source SKU is missing required identity or name evidence.",
+        );
+      }
       const sourcePack = materializedPackEvidence(
         row.presentationEvidence.packSize,
         row.presentationEvidence.unit,
@@ -2028,10 +2040,17 @@ async function loadMaterializedProducts(
 function isMaterializationProfile(
   profile: CatalogEnrichmentMappingProfile,
 ): profile is CatalogEnrichmentMappingProfile & SourceSkuMappingProfile {
-  return profile.profileVersion !== undefined &&
+  return profile.profileVersion === 1 &&
     profile.confirmationState === "human_confirmed" &&
     profile.importSnapshot !== undefined &&
-    profile.sourceProductIdentity.mappedFact !== undefined;
+    typeof profile.importSnapshot.snapshotId === "string" &&
+    profile.importSnapshot.snapshotId.length > 0 &&
+    Number.isSafeInteger(profile.importSnapshot.version) &&
+    profile.importSnapshot.version > 0 &&
+    /^sha256:[0-9a-f]{64}$/.test(profile.importSnapshot.sourceShapeHash) &&
+    (profile.sourceProductIdentity.mappedFact === "item_code" ||
+      profile.sourceProductIdentity.mappedFact === "barcode" ||
+      profile.sourceProductIdentity.mappedFact === "source_field");
 }
 
 function materializedPackEvidence(
