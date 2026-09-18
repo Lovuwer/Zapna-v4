@@ -128,7 +128,7 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
   await expect(page.getByText(/2 ready/)).toBeVisible();
   await expect(page.getByText(/1 needs attention/)).toBeVisible();
-  await expect(page.getByText(/fewer columns/i)).toBeVisible();
+  await expect(page.getByText(/does not match the selected header column count/i)).toBeVisible();
   await expect(page.getByText(/AI does not create or change item identity, price, MRP, or stock/i)).toBeVisible();
   expect(providerCalls).toBe(1);
   expect(boundary.mappingProposalPayload).toEqual(expect.objectContaining({
