@@ -267,10 +267,15 @@ export function parseConfirmedMappingProfile(input: unknown): HumanConfirmedMapp
     if (!isRecord(raw) || typeof raw.sourceHeader !== "string" || !validTarget(raw.targetField) || typeof raw.ignored !== "boolean") return null;
     mappings.push({ sourceHeader: raw.sourceHeader, targetField: raw.targetField as MappingTargetField | null, ignored: raw.ignored });
   }
+  const importSnapshot = input.importSnapshot === undefined
+    ? undefined
+    : parseImportSnapshotBinding(input.importSnapshot);
+  if (input.importSnapshot !== undefined && !importSnapshot) return null;
   return {
     mappingProfileId: input.mappingProfileId,
     profileVersion: input.profileVersion,
     confirmationState: "human_confirmed",
+    ...(importSnapshot ? { importSnapshot } : {}),
     sourceShape: {
       sheetName: sourceShape.sheetName,
       headerRowNumber: sourceShape.headerRowNumber,
@@ -281,6 +286,18 @@ export function parseConfirmedMappingProfile(input: unknown): HumanConfirmedMapp
       mappedFact: input.sourceProductIdentity.mappedFact as "item_code" | "barcode" | "source_field"
     },
     mappings
+  };
+}
+
+function parseImportSnapshotBinding(input: unknown): HumanConfirmedMappingProfile["importSnapshot"] | null {
+  if (!isRecord(input) ||
+    typeof input.snapshotId !== "string" || input.snapshotId.length === 0 ||
+    !positiveInteger(input.version) ||
+    typeof input.sourceShapeHash !== "string" || !/^sha256:[0-9a-f]{64}$/.test(input.sourceShapeHash)) return null;
+  return {
+    snapshotId: input.snapshotId,
+    version: input.version,
+    sourceShapeHash: input.sourceShapeHash,
   };
 }
 
