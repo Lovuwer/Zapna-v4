@@ -1272,10 +1272,11 @@ async function readSourceTables(
     }];
   }
   validateXlsxArchive(bytes);
+  const workbookBytes = xlsxBytesForExcelJs(bytes);
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(
-      bytes as unknown as Parameters<typeof workbook.xlsx.load>[0],
+      workbookBytes as unknown as Parameters<typeof workbook.xlsx.load>[0],
     );
   } catch {
     throw new UnsupportedImportFile(
@@ -2091,10 +2092,16 @@ function validateXlsxArchive(bytes: Buffer): void {
     entries.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset });
     offset = nextOffset;
   }
+  const workbookBudget: XlsxWorkbookLoadBudget = {
+    rowCount: 0,
+    cellCount: 0,
+    rowExtentCount: 0,
+    cellExtentCount: 0,
+  };
   for (const entry of entries) {
     const expanded = readZipEntryExpansion(bytes, entry);
     if (/^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name)) {
-      validateXlsxWorksheetXmlBounds(expanded);
+      validateXlsxWorksheetXmlBounds(expanded, workbookBudget);
     }
   }
 }
@@ -2156,16 +2163,35 @@ function readZipEntryExpansion(bytes: Buffer, entry: ZipDirectoryEntry): Buffer 
   return inflated;
 }
 
-function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
+type XlsxWorkbookLoadBudget = {
+  rowCount: number;
+  cellCount: number;
+  rowExtentCount: number;
+  cellExtentCount: number;
+};
+
+function validateXlsxWorksheetXmlBounds(
+  xml: Buffer,
+  workbookBudget: XlsxWorkbookLoadBudget,
+): void {
   let offset = 0;
   let rowCount = 0;
   let cellCount = 0;
   let mergedCellCount = 0;
   let cellsInRow = 0;
+  let currentRowNumber = 0;
+  let currentCellColumn = 0;
+  let rowExtent = 0;
+  const rowWidths = new Uint16Array(MAX_SOURCE_ROWS + 1);
 
   while (offset < xml.length) {
     const tagStart = xml.indexOf(0x3c, offset);
-    if (tagStart === -1) return;
+    if (tagStart === -1) break;
+    const nonDocumentMarkupEnd = findXmlNonDocumentMarkupEnd(xml, tagStart);
+    if (nonDocumentMarkupEnd !== null) {
+      offset = nonDocumentMarkupEnd;
+      continue;
+    }
     const tag = readXmlStartTag(xml, tagStart);
     if (!tag) {
       offset = tagStart + 1;
@@ -2174,8 +2200,13 @@ function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
 
     if (xmlLocalNameEquals(xml, tag, "row")) {
       rowCount += 1;
+      workbookBudget.rowCount += 1;
       cellsInRow = 0;
-      if (rowCount > MAX_SOURCE_ROWS) throw xlsxTableTooLarge();
+      currentCellColumn = 0;
+      if (
+        rowCount > MAX_SOURCE_ROWS ||
+        workbookBudget.rowCount > MAX_SOURCE_ROWS
+      ) throw xlsxTableTooLarge();
       const rowReference = parsePositiveXmlAttribute(
         xml,
         tag.nameEnd,
@@ -2185,16 +2216,20 @@ function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
       if (rowReference !== null && rowReference > MAX_SOURCE_ROWS) {
         throw xlsxTableTooLarge();
       }
+      currentRowNumber = rowReference ?? rowCount;
+      rowExtent = Math.max(rowExtent, currentRowNumber);
       offset = tag.tagEnd + 1;
       continue;
     }
 
     if (xmlLocalNameEquals(xml, tag, "c")) {
       cellCount += 1;
+      workbookBudget.cellCount += 1;
       cellsInRow += 1;
       if (
         cellCount > MAX_SOURCE_CELLS ||
         cellCount + mergedCellCount > MAX_SOURCE_CELLS ||
+        workbookBudget.cellCount > MAX_SOURCE_CELLS ||
         cellsInRow > MAX_SOURCE_COLUMNS
       ) {
         throw xlsxTableTooLarge();
@@ -2204,12 +2239,21 @@ function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
         tag.nameEnd,
         tag.tagEnd,
       );
+      const referenceRow = reference?.row ?? currentRowNumber;
+      currentCellColumn = reference?.column ?? currentCellColumn + 1;
       if (
-        reference &&
-        (reference.column > MAX_SOURCE_COLUMNS || reference.row > MAX_SOURCE_ROWS)
+        referenceRow < 1 ||
+        currentCellColumn > MAX_SOURCE_COLUMNS ||
+        (reference &&
+          (reference.column > MAX_SOURCE_COLUMNS || reference.row > MAX_SOURCE_ROWS))
       ) {
         throw xlsxTableTooLarge();
       }
+      rowExtent = Math.max(rowExtent, referenceRow);
+      rowWidths[referenceRow] = Math.max(
+        rowWidths[referenceRow] ?? 0,
+        currentCellColumn,
+      );
       offset = tag.tagEnd + 1;
       continue;
     }
@@ -2231,9 +2275,15 @@ function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
           !Number.isSafeInteger(area) ||
           area > MAX_SOURCE_CELLS ||
           mergedCellCount > MAX_SOURCE_CELLS - area ||
-          cellCount > MAX_SOURCE_CELLS - mergedCellCount - area
+          cellCount > MAX_SOURCE_CELLS - mergedCellCount - area ||
+          workbookBudget.cellCount > MAX_SOURCE_CELLS - area
         ) throw xlsxTableTooLarge();
         mergedCellCount += area;
+        workbookBudget.cellCount += area;
+        rowExtent = Math.max(rowExtent, range.bottom);
+        for (let row = range.top; row <= range.bottom; row += 1) {
+          rowWidths[row] = Math.max(rowWidths[row] ?? 0, range.right);
+        }
       }
       offset = tag.tagEnd + 1;
       continue;
@@ -2262,6 +2312,54 @@ function validateXlsxWorksheetXmlBounds(xml: Buffer): void {
 
     offset = tag.tagEnd + 1;
   }
+
+  workbookBudget.rowExtentCount += rowExtent;
+  if (workbookBudget.rowExtentCount > MAX_SOURCE_ROWS) {
+    throw xlsxTableTooLarge();
+  }
+
+  let cellExtentCount = 0;
+  for (let row = 1; row <= rowExtent; row += 1) {
+    cellExtentCount += rowWidths[row] ?? 0;
+    if (
+      cellExtentCount > MAX_SOURCE_CELLS ||
+      workbookBudget.cellExtentCount > MAX_SOURCE_CELLS - cellExtentCount
+    ) {
+      throw xlsxTableTooLarge();
+    }
+  }
+  workbookBudget.cellExtentCount += cellExtentCount;
+}
+
+function findXmlNonDocumentMarkupEnd(xml: Buffer, tagStart: number): number | null {
+  if (xmlAsciiStartsWith(xml, tagStart, "<!--")) {
+    return findRequiredXmlTerminator(xml, tagStart + 4, "-->");
+  }
+  if (xmlAsciiStartsWith(xml, tagStart, "<![CDATA[")) {
+    return findRequiredXmlTerminator(xml, tagStart + 9, "]]>");
+  }
+  if (xmlAsciiStartsWith(xml, tagStart, "<?")) {
+    return findRequiredXmlTerminator(xml, tagStart + 2, "?>");
+  }
+  return null;
+}
+
+function findRequiredXmlTerminator(
+  xml: Buffer,
+  start: number,
+  terminator: string,
+): number {
+  const end = xml.indexOf(terminator, start, "ascii");
+  if (end === -1) throw malformedXlsx();
+  return end + terminator.length;
+}
+
+function xmlAsciiStartsWith(xml: Buffer, offset: number, expected: string): boolean {
+  if (offset < 0 || offset + expected.length > xml.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (xml[offset + index] !== expected.charCodeAt(index)) return false;
+  }
+  return true;
 }
 
 type XmlStartTag = Readonly<{
@@ -2573,11 +2671,37 @@ function findZipEnd(view: DataView): number {
   throw unsafeXlsx("XLSX ZIP file");
 }
 
+function xlsxBytesForExcelJs(bytes: Buffer): Buffer {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const endOffset = findZipEnd(view);
+  const commentLength = view.getUint16(endOffset + 20, true);
+  if (commentLength === 0) return bytes;
+  const normalized = Buffer.from(bytes.subarray(0, endOffset + 22));
+  normalized.writeUInt16LE(0, endOffset + 20);
+  return normalized;
+}
+
 function findZipEndOrNull(view: DataView): number | null {
   if (view.byteLength < 22) return null;
   const minimumOffset = Math.max(0, view.byteLength - 65_557);
   for (let offset = view.byteLength - 22; offset >= minimumOffset; offset -= 1) {
-    if (view.getUint32(offset, true) === 0x06054b50) return offset;
+    if (view.getUint32(offset, true) !== 0x06054b50) continue;
+    const diskNumber = view.getUint16(offset + 4, true);
+    const centralDirectoryDisk = view.getUint16(offset + 6, true);
+    const diskEntryCount = view.getUint16(offset + 8, true);
+    const entryCount = view.getUint16(offset + 10, true);
+    const centralDirectorySize = view.getUint32(offset + 12, true);
+    const centralDirectoryOffset = view.getUint32(offset + 16, true);
+    const commentLength = view.getUint16(offset + 20, true);
+    if (
+      diskNumber !== 0 ||
+      centralDirectoryDisk !== 0 ||
+      diskEntryCount !== entryCount ||
+      offset + 22 + commentLength !== view.byteLength ||
+      centralDirectoryOffset > offset ||
+      centralDirectorySize > offset - centralDirectoryOffset
+    ) continue;
+    return offset;
   }
   return null;
 }

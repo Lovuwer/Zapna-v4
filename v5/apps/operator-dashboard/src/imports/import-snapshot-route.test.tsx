@@ -49,7 +49,10 @@ const suggestedPreview = {
 } as const;
 
 describe("ImportSnapshotRoute", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
 
   it("uploads once, renders server detection, saves explicit table selection, and stops ready for mapping", async () => {
     const upload = vi.fn(async (_input: Parameters<ImportSnapshotClient["upload"]>[0]) => ({ ok: true as const, data: awaiting }));
@@ -210,6 +213,61 @@ describe("ImportSnapshotRoute", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Use this table" }));
     await waitFor(() => expect(selectTable).toHaveBeenCalledWith(expect.objectContaining({ headerRowNumber: 2 })));
+  });
+
+  it("debounces rapid header changes and serializes full table previews", async () => {
+    const firstPreview = {
+      sheetName: "CSV",
+      headerRowNumber: 4,
+      headers: ["Row 4 SKU", "Row 4 Name"],
+      detectedRowCount: 1,
+    } as const;
+    let resolveFirstPreview!: (value: { ok: true; data: typeof firstPreview }) => void;
+    const firstPreviewResult = new Promise<{ ok: true; data: typeof firstPreview }>((resolve) => {
+      resolveFirstPreview = resolve;
+    });
+    const readTablePreview = vi.fn((input: Parameters<ImportSnapshotClient["readTablePreview"]>[0]) => {
+      if (readTablePreview.mock.calls.length === 1) return firstPreviewResult;
+      return Promise.resolve({
+        ok: true as const,
+        data: {
+          sheetName: "CSV",
+          headerRowNumber: input.headerRowNumber,
+          headers: [`Row ${input.headerRowNumber} SKU`, `Row ${input.headerRowNumber} Name`],
+          detectedRowCount: 1,
+        },
+      });
+    });
+    const client: ImportSnapshotClient = {
+      upload: vi.fn(async (_input) => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readTablePreview,
+      selectTable: vi.fn(async (_input) => ({ ok: true as const, data: ready })),
+    };
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    vi.useFakeTimers();
+    const headerRow = screen.getByLabelText("Header row");
+
+    fireEvent.change(headerRow, { target: { value: "2" } });
+    fireEvent.change(headerRow, { target: { value: "3" } });
+    fireEvent.change(headerRow, { target: { value: "4" } });
+    expect(readTablePreview).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(readTablePreview).toHaveBeenCalledTimes(1);
+    expect(readTablePreview.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ headerRowNumber: 4 }));
+
+    fireEvent.change(headerRow, { target: { value: "5" } });
+    fireEvent.change(headerRow, { target: { value: "6" } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(readTablePreview).toHaveBeenCalledTimes(1);
+
+    resolveFirstPreview({ ok: true, data: firstPreview });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readTablePreview).toHaveBeenCalledTimes(2);
+    expect(readTablePreview.mock.calls[1]?.[0]).toEqual(expect.objectContaining({ headerRowNumber: 6 }));
   });
 
   it("requires an explicit sheet choice when server detection is ambiguous", async () => {

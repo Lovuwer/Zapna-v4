@@ -18,6 +18,7 @@ type RuntimeInput = Readonly<{
 }>;
 
 const setupStages = ["Products", "Review", "Go live"] as const;
+const TABLE_PREVIEW_DEBOUNCE_MS = 200;
 
 export function ImportSnapshotRoute({
   runtimeInput,
@@ -39,6 +40,9 @@ export function ImportSnapshotRoute({
   const [headerRowNumber, setHeaderRowNumber] = useState(1);
   const [tablePreview, setTablePreview] = useState<ImportSnapshotTablePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const previewGeneration = useRef(0);
+  const previewQueue = useRef<Promise<void>>(Promise.resolve());
+  const previewMounted = useRef(false);
   const uploadAttempt = useRef<{
     fingerprint: string;
     contextSnapshotId: string | null;
@@ -79,6 +83,16 @@ export function ImportSnapshotRoute({
   }, [client]);
 
   useEffect(() => {
+    previewMounted.current = true;
+    return () => {
+      previewMounted.current = false;
+      previewGeneration.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const generation = previewGeneration.current + 1;
+    previewGeneration.current = generation;
     if (
       !client ||
       !snapshot ||
@@ -97,31 +111,41 @@ export function ImportSnapshotRoute({
       return;
     }
 
-    const lifecycle = new AbortController();
     setTablePreview(null);
     setPreviewLoading(true);
     setProblem(null);
-    void client.readTablePreview({
-      snapshotId: snapshot.snapshotId,
-      expectedVersion: snapshot.version,
-      sheetName: selectedSheetName,
-      headerRowNumber,
-      signal: lifecycle.signal,
-    }).then((result) => {
-      if (lifecycle.signal.aborted) return;
-      if (!result.ok) {
-        setProblem(result.problem);
-        return;
-      }
-      setTablePreview(result.data);
-    }).catch((error) => {
-      if (!isAbortError(error) && !lifecycle.signal.aborted) {
-        setProblem({ code: "system.dependency_unready", title: "The inventory import service is unavailable.", retryable: true });
-      }
-    }).finally(() => {
-      if (!lifecycle.signal.aborted) setPreviewLoading(false);
-    });
-    return () => lifecycle.abort();
+    const timeout = window.setTimeout(() => {
+      previewQueue.current = previewQueue.current.then(async () => {
+        if (!previewMounted.current || generation !== previewGeneration.current) return;
+        try {
+          const result = await client.readTablePreview({
+            snapshotId: snapshot.snapshotId,
+            expectedVersion: snapshot.version,
+            sheetName: selectedSheetName,
+            headerRowNumber,
+          });
+          if (!previewMounted.current || generation !== previewGeneration.current) return;
+          if (!result.ok) {
+            setProblem(result.problem);
+            return;
+          }
+          setTablePreview(result.data);
+        } catch (error) {
+          if (
+            !isAbortError(error) &&
+            previewMounted.current &&
+            generation === previewGeneration.current
+          ) {
+            setProblem({ code: "system.dependency_unready", title: "The inventory import service is unavailable.", retryable: true });
+          }
+        } finally {
+          if (previewMounted.current && generation === previewGeneration.current) {
+            setPreviewLoading(false);
+          }
+        }
+      });
+    }, TABLE_PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timeout);
   }, [client, snapshot, selectedSheetName, headerRowNumber]);
 
   if (!runtime && !injectedClient) {

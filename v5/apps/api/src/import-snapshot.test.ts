@@ -279,6 +279,179 @@ test("XLSX worksheet bounds are enforced before ExcelJS workbook materialization
   }
 });
 
+test("XLSX workbook bounds reject cumulative worksheet expansion before ExcelJS materialization", async () => {
+  const cellHeavyWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"/></row></sheetData><mergeCells><mergeCell ref="A1:IV10000"/></mergeCells></worksheet>`,
+  );
+  const rowHeavyWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${"<row/>".repeat(100_001)}</sheetData></worksheet>`,
+  );
+  const cases = [
+    {
+      id: "cells",
+      worksheet: cellHeavyWorksheet,
+    },
+    {
+      id: "rows",
+      worksheet: rowHeavyWorksheet,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = storedZipArchiveEntries([
+      ["xl/worksheets/sheet1.xml", testCase.worksheet],
+      ["xl/worksheets/sheet2.xml", testCase.worksheet],
+    ]);
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `too-many-workbook-${testCase.id}.xlsx`,
+          "idempotency-key": `too-many-workbook-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX workbook bounds include sparse row and cell extents before ExcelJS materialization", async () => {
+  const sparseRowWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="200000"><c r="A200000"/></row></sheetData></worksheet>`,
+  );
+  const sparseCellRows = Array.from(
+    { length: 10_000 },
+    (_, index) => {
+      const row = index + 1;
+      return `<row r="${row}"><c r="IV${row}"/></row>`;
+    },
+  ).join("");
+  const sparseCellWorksheet = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sparseCellRows}</sheetData></worksheet>`,
+  );
+  const cases = [
+    {
+      id: "sparse-rows",
+      worksheet: sparseRowWorksheet,
+    },
+    {
+      id: "sparse-cells",
+      worksheet: sparseCellWorksheet,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = storedZipArchiveEntries([
+      ["xl/worksheets/sheet1.xml", testCase.worksheet],
+      ["xl/worksheets/sheet2.xml", testCase.worksheet],
+    ]);
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `too-many-workbook-${testCase.id}.xlsx`,
+          "idempotency-key": `too-many-workbook-${testCase.id}`,
+        },
+        payload: bytes,
+      });
+
+      assert.equal(response.statusCode, 422, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().code, "import_snapshot.table_too_large");
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX worksheet bounds ignore tag-shaped text in XML non-document markup", async () => {
+  const cases = [
+    {
+      id: "comment",
+      markup: `<!-- <c r="XFD1"/> -->`,
+    },
+    {
+      id: "cdata",
+      markup: `<![CDATA[<c r="XFD1"/>]]>`,
+    },
+    {
+      id: "processing-instruction",
+      markup: `<?zapna <c r="XFD1"/>?>`,
+    },
+  ] as const;
+
+  for (const testCase of cases) {
+    const bytes = minimalStoredXlsx(
+      `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${testCase.markup}<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item Code</t></is></c><c r="B1" t="inlineStr"><is><t>Name</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>1001</t></is></c><c r="B2" t="inlineStr"><is><t>Milk</t></is></c></row></sheetData></worksheet>`,
+    );
+    const importModule = createMemoryImportModuleForTest();
+    const app = buildApp({ importModule, pilotAuthorityProvider });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/operator/import-snapshots",
+        headers: {
+          "content-type":
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "x-zapna-file-name": `${testCase.id}-markup.xlsx`,
+          "idempotency-key": `${testCase.id}-markup`,
+        },
+        payload: bytes,
+      });
+
+      assert.equal(response.statusCode, 201, `${testCase.id}: ${response.body}`);
+      assert.equal(response.json().detection.tables[0]?.detectedRowCount, 1);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("XLSX ZIP end detection ignores EOCD signatures inside the archive comment", async () => {
+  const source = new ExcelJS.Workbook();
+  const worksheet = source.addWorksheet("Sheet1");
+  worksheet.addRow(["Item Code", "Commodity/Item", "MRP", "Quantity", "Rate"]);
+  worksheet.addRow(["1001", "Milk", 28, 4, 27]);
+  const workbook = Buffer.from(await source.xlsx.writeBuffer());
+  const comment = Buffer.alloc(32, 0x41);
+  comment.writeUInt32LE(0x06054b50, 0);
+  const bytes = withZipComment(workbook, comment);
+  const importModule = createMemoryImportModuleForTest();
+  const app = buildApp({ importModule, pilotAuthorityProvider });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/operator/import-snapshots",
+      headers: {
+        "content-type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "x-zapna-file-name": "zip-comment-signature.xlsx",
+        "idempotency-key": "zip-comment-signature",
+      },
+      payload: bytes,
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.equal(response.json().detection.tables[0]?.detectedRowCount, 1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("XLSX worksheet bounds cannot be bypassed with namespace-prefixed row tags", async () => {
   const oversizedWorksheet = Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?><x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>${"<x:row/>".repeat(200_001)}</x:sheetData></x:worksheet>`,
@@ -1737,50 +1910,113 @@ test("Postgres Import Snapshot survives API recreation without re-upload", {
 });
 
 function storedZipArchive(name: string, payload: Buffer): Buffer {
-  const encoded = Buffer.from(name, "utf8");
-  const localSize = 30 + encoded.length + payload.length;
-  const centralSize = 46 + encoded.length;
+  return storedZipArchiveEntries([[name, payload]]);
+}
+
+function minimalStoredXlsx(worksheetXml: string): Buffer {
+  return storedZipArchiveEntries([
+    [
+      "[Content_Types].xml",
+      Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+      ),
+    ],
+    [
+      "_rels/.rels",
+      Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+      ),
+    ],
+    [
+      "xl/workbook.xml",
+      Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+    ],
+    [
+      "xl/_rels/workbook.xml.rels",
+      Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+      ),
+    ],
+    ["xl/worksheets/sheet1.xml", Buffer.from(worksheetXml)],
+  ]);
+}
+
+function withZipComment(archive: Buffer, comment: Buffer): Buffer {
+  assert.ok(comment.length <= 0xffff);
+  const endOffset = archive.length - 22;
+  assert.equal(archive.readUInt32LE(endOffset), 0x06054b50);
+  assert.equal(archive.readUInt16LE(endOffset + 20), 0);
+  const bytes = Buffer.concat([archive, comment]);
+  bytes.writeUInt16LE(comment.length, endOffset + 20);
+  return bytes;
+}
+
+function storedZipArchiveEntries(
+  entries: readonly (readonly [name: string, payload: Buffer])[],
+): Buffer {
+  const encodedEntries = entries.map(([name, payload]) => ({
+    name: Buffer.from(name, "utf8"),
+    payload,
+  }));
+  const localSize = encodedEntries.reduce(
+    (total, entry) => total + 30 + entry.name.length + entry.payload.length,
+    0,
+  );
+  const centralSize = encodedEntries.reduce(
+    (total, entry) => total + 46 + entry.name.length,
+    0,
+  );
   const bytes = Buffer.alloc(localSize + centralSize + 22);
+  const localOffsets: number[] = [];
   let offset = 0;
 
-  bytes.writeUInt32LE(0x04034b50, offset);
-  bytes.writeUInt16LE(20, offset + 4);
-  bytes.writeUInt16LE(0, offset + 6);
-  bytes.writeUInt16LE(0, offset + 8);
-  bytes.writeUInt32LE(0, offset + 14);
-  bytes.writeUInt32LE(payload.length, offset + 18);
-  bytes.writeUInt32LE(payload.length, offset + 22);
-  bytes.writeUInt16LE(encoded.length, offset + 26);
-  bytes.writeUInt16LE(0, offset + 28);
-  encoded.copy(bytes, offset + 30);
-  payload.copy(bytes, offset + 30 + encoded.length);
+  for (const entry of encodedEntries) {
+    localOffsets.push(offset);
+    bytes.writeUInt32LE(0x04034b50, offset);
+    bytes.writeUInt16LE(20, offset + 4);
+    bytes.writeUInt16LE(0, offset + 6);
+    bytes.writeUInt16LE(0, offset + 8);
+    bytes.writeUInt32LE(0, offset + 14);
+    bytes.writeUInt32LE(entry.payload.length, offset + 18);
+    bytes.writeUInt32LE(entry.payload.length, offset + 22);
+    bytes.writeUInt16LE(entry.name.length, offset + 26);
+    bytes.writeUInt16LE(0, offset + 28);
+    entry.name.copy(bytes, offset + 30);
+    entry.payload.copy(bytes, offset + 30 + entry.name.length);
+    offset += 30 + entry.name.length + entry.payload.length;
+  }
 
-  offset = localSize;
-  bytes.writeUInt32LE(0x02014b50, offset);
-  bytes.writeUInt16LE(20, offset + 4);
-  bytes.writeUInt16LE(20, offset + 6);
-  bytes.writeUInt16LE(0, offset + 8);
-  bytes.writeUInt16LE(0, offset + 10);
-  bytes.writeUInt32LE(0, offset + 16);
-  bytes.writeUInt32LE(payload.length, offset + 20);
-  bytes.writeUInt32LE(payload.length, offset + 24);
-  bytes.writeUInt16LE(encoded.length, offset + 28);
-  bytes.writeUInt16LE(0, offset + 30);
-  bytes.writeUInt16LE(0, offset + 32);
-  bytes.writeUInt16LE(0, offset + 34);
-  bytes.writeUInt16LE(0, offset + 36);
-  bytes.writeUInt32LE(0, offset + 38);
-  bytes.writeUInt32LE(0, offset + 42);
-  encoded.copy(bytes, offset + 46);
+  const centralOffset = offset;
+  for (let index = 0; index < encodedEntries.length; index += 1) {
+    const entry = encodedEntries[index]!;
+    bytes.writeUInt32LE(0x02014b50, offset);
+    bytes.writeUInt16LE(20, offset + 4);
+    bytes.writeUInt16LE(20, offset + 6);
+    bytes.writeUInt16LE(0, offset + 8);
+    bytes.writeUInt16LE(0, offset + 10);
+    bytes.writeUInt32LE(0, offset + 16);
+    bytes.writeUInt32LE(entry.payload.length, offset + 20);
+    bytes.writeUInt32LE(entry.payload.length, offset + 24);
+    bytes.writeUInt16LE(entry.name.length, offset + 28);
+    bytes.writeUInt16LE(0, offset + 30);
+    bytes.writeUInt16LE(0, offset + 32);
+    bytes.writeUInt16LE(0, offset + 34);
+    bytes.writeUInt16LE(0, offset + 36);
+    bytes.writeUInt32LE(0, offset + 38);
+    bytes.writeUInt32LE(localOffsets[index]!, offset + 42);
+    entry.name.copy(bytes, offset + 46);
+    offset += 46 + entry.name.length;
+  }
 
-  offset += centralSize;
   bytes.writeUInt32LE(0x06054b50, offset);
   bytes.writeUInt16LE(0, offset + 4);
   bytes.writeUInt16LE(0, offset + 6);
-  bytes.writeUInt16LE(1, offset + 8);
-  bytes.writeUInt16LE(1, offset + 10);
+  bytes.writeUInt16LE(encodedEntries.length, offset + 8);
+  bytes.writeUInt16LE(encodedEntries.length, offset + 10);
   bytes.writeUInt32LE(centralSize, offset + 12);
-  bytes.writeUInt32LE(localSize, offset + 16);
+  bytes.writeUInt32LE(centralOffset, offset + 16);
   bytes.writeUInt16LE(0, offset + 20);
   return bytes;
 }
