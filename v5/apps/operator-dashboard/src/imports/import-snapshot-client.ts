@@ -262,7 +262,14 @@ export function createImportSnapshotClient(options: Readonly<{
             sourceProductIdentity,
           }),
         },
-        parseMappingProposalOutcome,
+        (value) => {
+          const outcome = parseMappingProposalOutcome(value);
+          if (!outcome) return null;
+          if (outcome.kind === "reused_profile" && !mappingProfileMatchesSnapshot(outcome.profile, snapshot)) {
+            return null;
+          }
+          return outcome;
+        },
         signal,
       );
     },
