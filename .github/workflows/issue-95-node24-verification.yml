@@ -70,11 +70,11 @@ jobs:
 
       - name: Operator browser tests
         working-directory: v5
-        run: pnpm --filter @zapna/operator-dashboard test:imports:browser
+        run: pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/import-snapshot.spec.ts --grep-invert=@a11y
 
       - name: Operator accessibility tests
         working-directory: v5
-        run: pnpm --filter @zapna/operator-dashboard test:imports:accessibility
+        run: pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/import-snapshot.spec.ts --grep=@a11y
 
       - name: Diff hygiene
         run: |
