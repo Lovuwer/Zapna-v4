@@ -191,7 +191,7 @@ describe("ImportSnapshotRoute", () => {
       headerRowNumber: 1,
     }));
     expect(screen.getByRole("heading", { name: /review the sample-data disclosure/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /review mapping with ai/i })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /review mapping with ai/i })).toBeDisabled();
   });
 
   it("resumes the durable current snapshot after re-entry without re-uploading", async () => {
@@ -231,6 +231,7 @@ describe("ImportSnapshotRoute", () => {
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Inventory file")).toBeEnabled());
     const file = new File(
       ["Item Code,Commodity/Item,MRP,Quantity,Rate\n2001,Curd,35,8,33\n"],
       "corrected.csv",
@@ -273,6 +274,7 @@ describe("ImportSnapshotRoute", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Use this table" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Inventory ready for mapping" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Inventory file")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
 
     expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
@@ -396,7 +398,7 @@ describe("ImportSnapshotRoute", () => {
 
     expect(await screen.findByRole("heading", { name: /review the sample-data disclosure/i })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Source Product Identity" })).toHaveTextContent(/Item Code/);
-    const review = screen.getByRole("button", { name: /review mapping with ai/i });
+    const review = await screen.findByRole("button", { name: /review mapping with ai/i });
     expect(review).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: /i understand what sample data will be sent/i }));
     expect(review).toBeEnabled();
