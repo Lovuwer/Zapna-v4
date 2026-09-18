@@ -44,6 +44,7 @@ describe("mapping profile review", () => {
     />);
 
     expect(screen.getByText(/only the selected sheet headers and a small sample of rows/i)).toBeTruthy();
+    expect(screen.getByText(/source product identity.*barcode.*gtin.*price.*mrp.*stock.*source-controlled/i)).toBeTruthy();
     const reviewButton = screen.getByRole("button", { name: /review mapping with ai/i });
     expect(reviewButton).toBeDisabled();
     expect(reviews).toEqual([]);

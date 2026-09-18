@@ -73,6 +73,12 @@ export type ImportSnapshotResult<T> =
 export type ImportSnapshotMappingState = Readonly<{
   importSnapshotId: string;
   importSnapshotVersion: number;
+  sourceProductIdentityRecommendation: Readonly<{
+    sourceHeader: string | null;
+    recommendation: string;
+    explanation: string;
+    example: string;
+  }>;
   mappingProposal: MappingProfileProposal | null;
   mappingProfile: HumanConfirmedMappingProfile | null;
 }>;
@@ -335,7 +341,18 @@ function parseImportSnapshotMappingState(
 ): ImportSnapshotMappingState | null {
   if (!isRecord(input) ||
     input.importSnapshotId !== snapshot.snapshotId ||
-    input.importSnapshotVersion !== snapshot.version) return null;
+    input.importSnapshotVersion !== snapshot.version ||
+    !isRecord(input.sourceProductIdentityRecommendation)) return null;
+  const recommendation = input.sourceProductIdentityRecommendation;
+  if (
+    !nullableString(recommendation.sourceHeader) ||
+    typeof recommendation.recommendation !== "string" ||
+    recommendation.recommendation.length === 0 ||
+    typeof recommendation.explanation !== "string" ||
+    recommendation.explanation.length === 0 ||
+    typeof recommendation.example !== "string" ||
+    recommendation.example.length === 0
+  ) return null;
   const mappingProposal = input.mappingProposal === null
     ? null
     : parseMappingProfileProposal(input.mappingProposal);
@@ -349,6 +366,12 @@ function parseImportSnapshotMappingState(
   return {
     importSnapshotId: snapshot.snapshotId,
     importSnapshotVersion: snapshot.version,
+    sourceProductIdentityRecommendation: {
+      sourceHeader: recommendation.sourceHeader as string | null,
+      recommendation: recommendation.recommendation,
+      explanation: recommendation.explanation,
+      example: recommendation.example,
+    },
     mappingProposal,
     mappingProfile,
   };
@@ -496,6 +519,10 @@ function positiveInteger(input: unknown): input is number {
 
 function nonNegativeInteger(input: unknown): input is number {
   return typeof input === "number" && Number.isSafeInteger(input) && input >= 0;
+}
+
+function nullableString(input: unknown): input is string | null {
+  return input === null || typeof input === "string";
 }
 
 function isSha256(input: string): boolean {

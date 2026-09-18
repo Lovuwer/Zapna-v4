@@ -50,6 +50,21 @@ test("first catalog mapping uses the durable Import Snapshot and requires confir
       parserError: 1,
     });
 
+    const initialMappingState = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-1/outlets/outlet-1/operator/import-snapshot-mapping?importSnapshotId=${encodeURIComponent(snapshot.snapshotId)}&importSnapshotVersion=${snapshot.version}`,
+    });
+    assert.equal(initialMappingState.statusCode, 200, initialMappingState.body);
+    assert.equal(initialMappingState.json().mappingProposal, null);
+    assert.equal(initialMappingState.json().mappingProfile, null);
+    assert.deepEqual(initialMappingState.json().sourceProductIdentityRecommendation, {
+      sourceHeader: "ITEMCODE",
+      recommendation: "Recommended: Item Code",
+      explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+      example: "Example from this export: 100482",
+    });
+    assert.equal(provider.callCount, 0);
+
     const undisclosed = await app.inject({
       method: "POST",
       url: "/api/v1/stores/store-1/outlets/outlet-1/operator/mapping-profile-proposals",
@@ -160,6 +175,42 @@ test("first catalog mapping uses the durable Import Snapshot and requires confir
       sellingPrice: "42.00",
       stock: "17",
     });
+  } finally {
+    provider.restore();
+    await app.close();
+  }
+});
+
+test("pre-provider Source Product Identity recommendation prefers Item Code over an earlier Barcode column", async () => {
+  const provider = stubGemini();
+  const app = buildApp({
+    importModule: createMemoryImportModule(),
+    pilotAuthorityProvider: async () => AUTHORITY,
+  });
+  try {
+    const barcodeFirstCsv = [
+      "BARCODE,ITEMCODE,ITEMNAME,MRP,SELLINGPRICE,STOCK",
+      "8901234567890,100482,Coca-Cola 750ml,45.00,42.00,17",
+      "8901234567891,100483,Pepsi 1L,80.00,72.00,32",
+    ].join("\n");
+    const snapshot = await uploadAndSelect(
+      app,
+      AUTHORITY,
+      "issue-95-item-code-priority",
+      barcodeFirstCsv,
+    );
+    const state = await app.inject({
+      method: "GET",
+      url: `/api/v1/stores/store-1/outlets/outlet-1/operator/import-snapshot-mapping?importSnapshotId=${encodeURIComponent(snapshot.snapshotId)}&importSnapshotVersion=${snapshot.version}`,
+    });
+    assert.equal(state.statusCode, 200, state.body);
+    assert.deepEqual(state.json().sourceProductIdentityRecommendation, {
+      sourceHeader: "ITEMCODE",
+      recommendation: "Recommended: Item Code",
+      explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+      example: "Example from this export: 100482",
+    });
+    assert.equal(provider.callCount, 0);
   } finally {
     provider.restore();
     await app.close();
@@ -368,7 +419,12 @@ function mappingRequest(snapshot: any) {
   };
 }
 
-async function uploadAndSelect(app: ReturnType<typeof buildApp>, authority: PilotAuthority, idempotencyKey: string) {
+async function uploadAndSelect(
+  app: ReturnType<typeof buildApp>,
+  authority: PilotAuthority,
+  idempotencyKey: string,
+  csv = CSV,
+) {
   const upload = await app.inject({
     method: "POST",
     url: "/api/v1/operator/import-snapshots",
@@ -377,7 +433,7 @@ async function uploadAndSelect(app: ReturnType<typeof buildApp>, authority: Pilo
       "x-zapna-file-name": "stock.csv",
       "idempotency-key": idempotencyKey,
     },
-    payload: CSV,
+    payload: csv,
   });
   assert.equal(upload.statusCode, 201, upload.body);
   const uploadedSnapshot = upload.json();

@@ -110,6 +110,12 @@ describe("snapshot-bound Operator mapping client", () => {
         return json({
           importSnapshotId: snapshot.snapshotId,
           importSnapshotVersion: snapshot.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+            example: "Example from this export: 1001",
+          },
           mappingProposal: null,
           mappingProfile: null,
         });
@@ -126,6 +132,21 @@ describe("snapshot-bound Operator mapping client", () => {
 
     const state = await client.readMappingState({ snapshot });
     expect(state.ok).toBe(true);
+    expect(state).toEqual({
+      ok: true,
+      data: {
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+          example: "Example from this export: 1001",
+        },
+        mappingProposal: null,
+        mappingProfile: null,
+      },
+    });
 
     const reviewed = await client.proposeMapping({
       snapshot,

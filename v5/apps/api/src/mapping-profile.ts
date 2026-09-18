@@ -8,6 +8,7 @@ import {
   ImportModuleConflict,
   ImportModuleNotFound,
   InvalidImportSelection,
+  type ImportMappingInput,
   type ImportModule,
   type PilotAuthority,
   type PilotAuthorityProvider,
@@ -39,6 +40,7 @@ const ALLOWED_TARGET_SCHEMA = [
 
 const MAX_MAPPING_SAMPLE_ROWS = 100;
 const IMPORT_MAPPING_SAMPLE_ROWS = 50;
+const IMPORT_IDENTITY_SAMPLE_ROWS = 20;
 
 type MappingTargetField = (typeof ALLOWED_TARGET_SCHEMA)[number];
 type ValueShape = "empty" | "integer-like" | "decimal-like" | "barcode-like" | "text" | "mixed";
@@ -81,6 +83,13 @@ type OwnerImportSessionQuery = Readonly<{
 type ImportSnapshotMappingQuery = Readonly<{
   importSnapshotId?: string;
   importSnapshotVersion?: string;
+}>;
+
+type SourceProductIdentityRecommendation = Readonly<{
+  sourceHeader: string | null;
+  recommendation: string;
+  explanation: string;
+  example: string;
 }>;
 
 type ColumnEvidence = Readonly<{
@@ -802,6 +811,31 @@ export function registerMappingProfileRoutes(
         });
       }
 
+      let sourceProductIdentityRecommendation: SourceProductIdentityRecommendation;
+      try {
+        const mappingInput = await importModule.readMappingInput({
+          authority,
+          snapshotId,
+          expectedVersion: snapshotVersion,
+          maxRows: IMPORT_IDENTITY_SAMPLE_ROWS,
+        });
+        sourceProductIdentityRecommendation = recommendSourceProductIdentity(mappingInput);
+      } catch (error) {
+        if (error instanceof ImportModuleNotFound) {
+          return reply.code(404).send({
+            code: "import_snapshot.not_found",
+            title: "The current Import Snapshot was not found for this store and outlet.",
+          });
+        }
+        if (error instanceof ImportModuleConflict) {
+          return reply.code(409).send({ code: error.code, title: error.message });
+        }
+        if (error instanceof InvalidImportSelection) {
+          return reply.code(422).send({ code: error.code, title: error.message });
+        }
+        throw error;
+      }
+
       const session = await catalogState.readOwnerImportSession(
         request.params.storeId,
         request.params.outletId,
@@ -812,6 +846,7 @@ export function registerMappingProfileRoutes(
         return reply.send({
           importSnapshotId: snapshotId,
           importSnapshotVersion: snapshotVersion,
+          sourceProductIdentityRecommendation,
           mappingProposal: null,
           mappingProfile: null,
         });
@@ -840,6 +875,7 @@ export function registerMappingProfileRoutes(
       return reply.send({
         importSnapshotId: snapshotId,
         importSnapshotVersion: snapshotVersion,
+        sourceProductIdentityRecommendation,
         mappingProposal: proposal?.response ?? null,
         mappingProfile: profileRecord?.profile ?? null,
       });
@@ -940,6 +976,46 @@ export function registerMappingProfileRoutes(
   const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
   registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
+}
+
+function recommendSourceProductIdentity(
+  input: ImportMappingInput,
+): SourceProductIdentityRecommendation {
+  const rows = input.sampleRows.map((row) => row.values);
+  const evidence = input.sourceShape.headers.map((sourceHeader, columnIndex) =>
+    columnEvidence(sourceHeader, columnIndex, rows)
+  );
+  const mappings = evidence.map(deterministicMapping);
+  const qualifies = (
+    column: ColumnEvidence,
+    index: number,
+    target: "item_code" | "barcode",
+  ): boolean =>
+    mappings[index]?.targetField === target &&
+    column.populatedCount > 0 &&
+    column.uniqueCount === column.populatedCount;
+  const itemCodeCandidate = evidence.find((column, index) =>
+    qualifies(column, index, "item_code")
+  );
+  const barcodeCandidate = evidence.find((column, index) =>
+    qualifies(column, index, "barcode")
+  );
+  const candidate = itemCodeCandidate ?? barcodeCandidate;
+  if (!candidate) {
+    return {
+      sourceHeader: null,
+      recommendation: "Choose a stable product identifier",
+      explanation: "No safe Item Code or barcode recommendation was found. Choose a source column whose value stays the same for the same sellable product across exports.",
+      example: "Use a value copied from your store software; Zapna will not invent one.",
+    };
+  }
+  const label = candidate === itemCodeCandidate ? "Item Code" : "Barcode / GTIN";
+  return {
+    sourceHeader: candidate.sourceHeader,
+    recommendation: `Recommended: ${label}`,
+    explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+    example: `Example from this export: ${candidate.examples[0] ?? ""}`,
+  };
 }
 
 function isConfirmedMappingProfile(value: unknown): value is ConfirmedMappingProfile {

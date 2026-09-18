@@ -7,6 +7,7 @@ import {
   createImportSnapshotClient,
   type ImportSnapshot,
   type ImportSnapshotClient,
+  type ImportSnapshotMappingState,
   type ImportSnapshotProblem,
   type ImportSnapshotTable,
   type ImportSnapshotTablePreview,
@@ -48,6 +49,7 @@ export function ImportSnapshotRoute({
   const [tablePreview, setTablePreview] = useState<ImportSnapshotTablePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [sourceProductIdentity, setSourceProductIdentity] = useState("");
+  const [identityRecommendation, setIdentityRecommendation] = useState<ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null>(null);
   const [mappingReview, setMappingReview] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreview, setSourceSkuPreview] = useState<SourceSkuPreviewViewState>({});
   const previewGeneration = useRef(0);
@@ -164,16 +166,14 @@ export function ImportSnapshotRoute({
   useEffect(() => {
     if (!client || !snapshot || snapshot.state !== "ready_for_mapping" || !snapshot.selection) {
       setSourceProductIdentity("");
+      setIdentityRecommendation(null);
       setMappingReview({});
       setSourceSkuPreview({});
       return;
     }
     const lifecycle = new AbortController();
-    setSourceProductIdentity((current) =>
-      snapshot.selection!.headers.includes(current)
-        ? current
-        : recommendedSourceProductIdentity(snapshot.selection!.headers)
-    );
+    setSourceProductIdentity("");
+    setIdentityRecommendation(null);
     setMappingReview((current) => ({ ...current, busy: true, problem: undefined }));
     setSourceSkuPreview({});
     void client.readMappingState({ snapshot, signal: lifecycle.signal })
@@ -183,6 +183,13 @@ export function ImportSnapshotRoute({
           setMappingReview({ problem: result.problem });
           return;
         }
+        setIdentityRecommendation(result.data.sourceProductIdentityRecommendation);
+        setSourceProductIdentity(
+          result.data.mappingProfile?.sourceProductIdentity.sourceHeader ??
+          result.data.mappingProposal?.sourceProductIdentity.sourceHeader ??
+          result.data.sourceProductIdentityRecommendation.sourceHeader ??
+          "",
+        );
         const nextReview: MappingProfileReviewViewState = {
           ...(result.data.mappingProposal ? { proposal: result.data.mappingProposal } : {}),
           ...(result.data.mappingProfile ? { confirmed: result.data.mappingProfile } : {}),
@@ -242,6 +249,7 @@ export function ImportSnapshotRoute({
         return;
       }
       setSourceProductIdentity("");
+      setIdentityRecommendation(null);
       setMappingReview({});
       setSourceSkuPreview({});
       applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
@@ -424,6 +432,7 @@ export function ImportSnapshotRoute({
               busy={busy}
               problem={problem}
               sourceProductIdentity={sourceProductIdentity}
+              identityRecommendation={identityRecommendation}
               mappingReview={mappingReview}
               sourceSkuPreview={sourceSkuPreview}
               onSourceProductIdentity={setSourceProductIdentity}
@@ -533,6 +542,7 @@ function ReadyForMappingStep({
   busy,
   problem,
   sourceProductIdentity,
+  identityRecommendation,
   mappingReview,
   sourceSkuPreview,
   onSourceProductIdentity,
@@ -545,6 +555,7 @@ function ReadyForMappingStep({
   busy: boolean;
   problem: ImportSnapshotProblem | null;
   sourceProductIdentity: string;
+  identityRecommendation: ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null;
   mappingReview: MappingProfileReviewViewState;
   sourceSkuPreview: SourceSkuPreviewViewState;
   onSourceProductIdentity(value: string): void;
@@ -571,6 +582,12 @@ function ReadyForMappingStep({
     {!mappingStarted ? <fieldset className="source-identity-review">
       <legend>Which code stays the same for this product in future inventory files?</legend>
       <p className="muted-copy">This is the Source Product Identity. Item Code and barcode remain separate source facts; choose the field your store keeps stable for the same sellable product.</p>
+      {identityRecommendation ? <div className="mapping-identity-confirmed" role="status">
+        <strong>{identityRecommendation.recommendation}</strong>
+        {identityRecommendation.sourceHeader ? <span>{identityRecommendation.sourceHeader}</span> : null}
+        <small>{identityRecommendation.example}</small>
+        <small>{identityRecommendation.explanation}</small>
+      </div> : null}
       <div className="catalog-field">Source Product Identity <AnimatedSelect
         ariaLabel="Source Product Identity"
         value={sourceProductIdentity}
@@ -580,7 +597,7 @@ function ReadyForMappingStep({
           { value: "", label: "Choose a stable product identifier" },
           ...selection.headers.map((header) => ({
             value: header,
-            label: `${header}${header === recommendedSourceProductIdentity(selection.headers) ? " — recommended" : ""}`,
+            label: `${header}${header === identityRecommendation?.sourceHeader ? " — recommended" : ""}`,
           })),
         ]}
       /></div>
@@ -659,11 +676,6 @@ async function materializeSourceSkusForSnapshot(
       });
     }
   }
-}
-
-function recommendedSourceProductIdentity(headers: readonly string[]): string {
-  const aliases = new Set(["itemcode", "itmcode", "productcode", "sku"]);
-  return headers.find((header) => aliases.has(header.toLowerCase().replace(/[^a-z0-9]/g, ""))) ?? "";
 }
 
 function applySnapshot(

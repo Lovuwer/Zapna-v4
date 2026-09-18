@@ -58,6 +58,12 @@ function mappingClientDefaults(): Pick<
       data: {
         importSnapshotId: snapshot.snapshotId,
         importSnapshotVersion: snapshot.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+          example: "Example from this export: 1001",
+        },
         mappingProposal: null,
         mappingProfile: null,
       },
@@ -245,6 +251,65 @@ describe("ImportSnapshotRoute", () => {
     expect(upload.mock.calls[0]?.[0].file).toBe(file);
   });
 
+  it("blocks old-snapshot confirmation once replacement upload has started", async () => {
+    const replacement: ImportSnapshot = {
+      ...awaiting,
+      snapshotId: "22222222-2222-4222-8222-222222222222",
+      file: { ...awaiting.file, name: "corrected.csv" },
+    };
+    let resolveUpload!: (value: { ok: true; data: ImportSnapshot }) => void;
+    const uploadResult = new Promise<{ ok: true; data: ImportSnapshot }>((resolve) => {
+      resolveUpload = resolve;
+    });
+    const upload = vi.fn(() => uploadResult);
+    const confirmMapping = vi.fn(async () => ({ ok: true as const, data: confirmedProfile }));
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload,
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async (_input) => ({ ok: true as const, data: ready })),
+      readMappingState: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+            example: "Example from this export: 1001",
+          },
+          mappingProposal,
+          mappingProfile: null,
+        },
+      })),
+      confirmMapping,
+    };
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { name: /we think we understood your inventory file/i })).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: /confirm mapping/i });
+    expect(confirm).toBeEnabled();
+
+    const file = new File(
+      ["Item Code,Commodity/Item,MRP,Quantity,Rate\n2001,Curd,35,8,33\n"],
+      "corrected.csv",
+      { type: "text/csv" },
+    );
+    fireEvent.change(screen.getByLabelText("Inventory file"), { target: { files: [file] } });
+
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(confirmMapping).not.toHaveBeenCalled();
+
+    resolveUpload({ ok: true, data: replacement });
+    expect(await screen.findByRole("heading", { name: "Detected inventory table" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /confirm mapping/i })).toBeNull();
+    expect(confirmMapping).not.toHaveBeenCalled();
+  });
+
   it("starts a fresh idempotency attempt when the exact same file replaces a confirmed table", async () => {
     const replacement: ImportSnapshot = {
       ...awaiting,
@@ -397,6 +462,8 @@ describe("ImportSnapshotRoute", () => {
     render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
 
     expect(await screen.findByRole("heading", { name: /review the sample-data disclosure/i })).toBeTruthy();
+    expect(await screen.findByText("Recommended: Item Code")).toBeTruthy();
+    expect(screen.getByText("Example from this export: 1001")).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Source Product Identity" })).toHaveTextContent(/Item Code/);
     const review = await screen.findByRole("button", { name: /review mapping with ai/i });
     expect(review).toBeDisabled();
@@ -435,6 +502,12 @@ describe("ImportSnapshotRoute", () => {
       data: {
         importSnapshotId: ready.snapshotId,
         importSnapshotVersion: ready.version,
+        sourceProductIdentityRecommendation: {
+          sourceHeader: "Item Code",
+          recommendation: "Recommended: Item Code",
+          explanation: "Use this stable store identifier to recognize the same sellable product across exports. You can change it before AI review.",
+          example: "Example from this export: 1001",
+        },
         mappingProposal,
         mappingProfile: confirmedProfile,
       },
