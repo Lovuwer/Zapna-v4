@@ -998,8 +998,22 @@ export function registerMappingProfileRoutes(
     importModule,
     authorityProvider,
   );
-  registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
-  registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
+  registerCatalogPublicationRoutes(
+    app,
+    getProfile,
+    catalogState,
+    getEnrichmentReview,
+    importModule,
+    authorityProvider,
+  );
+  registerCatalogImportReviewRoutes(
+    app,
+    getProfile,
+    catalogState,
+    getEnrichmentReview,
+    importModule,
+    authorityProvider,
+  );
 }
 
 function recommendSourceProductIdentity(

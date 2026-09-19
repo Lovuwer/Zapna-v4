@@ -13,10 +13,19 @@ import {
   type SourceSkuPreviewResponse,
 } from "./source-sku-preview";
 import {
+  parseCatalogEnrichmentAcceptance,
   parseCatalogEnrichmentProgress,
   parseCatalogEnrichmentProposal,
+  type CatalogEnrichmentAcceptance,
+  type CatalogEnrichmentAttentionReview,
+  type CatalogEnrichmentProposal,
   type CatalogEnrichmentProgress,
 } from "./catalog-enrichment";
+import {
+  parseCatalogPublicationPreview,
+  type CatalogPublicationApplied,
+  type CatalogPublicationPreview,
+} from "./catalog-publication";
 
 export type ImportSnapshotState = "awaiting_table_selection" | "ready_for_mapping";
 
@@ -94,6 +103,9 @@ export type ImportSnapshotPreparationState = Readonly<{
   importSnapshotId: string;
   importSnapshotVersion: number;
   progress: CatalogEnrichmentProgress | null;
+  proposal?: CatalogEnrichmentProposal;
+  accepted?: CatalogEnrichmentAcceptance;
+  currentPublication?: CatalogPublicationApplied;
   retryAfterMs?: number;
   problem?: ImportSnapshotProblem;
 }>;
@@ -149,6 +161,29 @@ export type ImportSnapshotClient = Readonly<{
     onProgress?: (progress: CatalogEnrichmentProgress) => void;
     signal?: AbortSignal;
   }>): Promise<ImportSnapshotResult<ImportSnapshotPreparationState>>;
+  reviewCatalogAttention(input: Readonly<{
+    snapshot: ImportSnapshot;
+    proposalId: string;
+    review: CatalogEnrichmentAttentionReview;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<CatalogEnrichmentProposal>>;
+  acceptCatalogReady(input: Readonly<{
+    snapshot: ImportSnapshot;
+    proposalId: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<CatalogEnrichmentAcceptance>>;
+  previewCatalogPublication(input: Readonly<{
+    snapshot: ImportSnapshot;
+    mappingProfileId: string;
+    enrichmentReviewId: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<CatalogPublicationPreview>>;
+  publishCatalogPublication(input: Readonly<{
+    snapshot: ImportSnapshot;
+    preview: CatalogPublicationPreview;
+    enrichmentReviewId: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<CatalogPublicationApplied>>;
 }>;
 
 const CSV_CONTENT_TYPE = "text/csv";
@@ -426,6 +461,95 @@ export function createImportSnapshotClient(options: Readonly<{
         }
       }
     },
+    reviewCatalogAttention: async ({ snapshot, proposalId, review, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/catalog-enrichment-proposals/${encodeURIComponent(proposalId)}/review-attention`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(review),
+        },
+        (value) => {
+          const proposal = parseCatalogEnrichmentProposal(value);
+          return proposal && proposal.proposalId === proposalId
+            ? proposal
+            : null;
+        },
+        signal,
+      );
+    },
+    acceptCatalogReady: async ({ snapshot, proposalId, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/catalog-enrichment-proposals/${encodeURIComponent(proposalId)}/accept-ready`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            acceptReadyNames: true,
+            acceptReadyCategories: true,
+            acceptReadyFamilies: true,
+          }),
+        },
+        parseCatalogEnrichmentAcceptance,
+        signal,
+      );
+    },
+    previewCatalogPublication: async ({ snapshot, mappingProfileId, enrichmentReviewId, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      return requestJson(
+        `${mappingScopePath(snapshot)}/catalog-publication-previews`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            mappingProfileId,
+            importSnapshotId: snapshot.snapshotId,
+            importSnapshotVersion: snapshot.version,
+            enrichmentReviewId,
+          }),
+        },
+        (value) => {
+          const preview = parseCatalogPublicationPreview(value);
+          return preview &&
+            preview.mappingProfileId === mappingProfileId &&
+            preview.parseRunId === snapshot.snapshotId &&
+            preview.parseRunVersion === snapshot.version
+            ? preview
+            : null;
+        },
+        signal,
+      );
+    },
+    publishCatalogPublication: async ({ snapshot, preview, enrichmentReviewId, signal }) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      const result = await requestJson(
+        `${mappingScopePath(snapshot)}/catalog-publications`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            mappingProfileId: preview.mappingProfileId,
+            importSnapshotId: snapshot.snapshotId,
+            importSnapshotVersion: snapshot.version,
+            enrichmentReviewId,
+            previewToken: preview.previewToken,
+            ...(preview.disappearance
+              ? { disappearanceConfirmationToken: preview.disappearance.confirmationToken }
+              : {}),
+            ...(preview.disappearance?.massDisappearanceConfirmationToken
+              ? { massDisappearanceConfirmationToken: preview.disappearance.massDisappearanceConfirmationToken }
+              : {}),
+          }),
+        },
+        parsePublicationResult,
+        signal,
+      );
+      return result.ok
+        ? { ok: true, data: { importId: preview.importId } }
+        : result;
+    },
   };
 }
 
@@ -461,6 +585,14 @@ function parseOwnerPreparationState(
       proposal.parseRunVersion !== snapshot.version
     )
   ) return null;
+  const accepted = input.enrichmentReview === null || input.enrichmentReview === undefined
+    ? null
+    : parseCatalogEnrichmentAcceptance(input.enrichmentReview);
+  if (input.enrichmentReview !== null && input.enrichmentReview !== undefined && !accepted) return null;
+  const currentPublication = input.currentPublication === null || input.currentPublication === undefined
+    ? null
+    : parseCurrentPublication(input.currentPublication);
+  if (input.currentPublication !== null && input.currentPublication !== undefined && !currentPublication) return null;
   const state = proposal
     ? "complete"
     : progress
@@ -474,6 +606,9 @@ function parseOwnerPreparationState(
     importSnapshotId: snapshot.snapshotId,
     importSnapshotVersion: snapshot.version,
     progress,
+    ...(proposal ? { proposal } : {}),
+    ...(accepted ? { accepted } : {}),
+    ...(currentPublication ? { currentPublication } : {}),
     ...(state === "retry_required"
       ? {
           problem: {
@@ -483,6 +618,25 @@ function parseOwnerPreparationState(
           },
         }
       : {}),
+  };
+}
+
+function parseCurrentPublication(input: unknown): CatalogPublicationApplied | null {
+  if (!isRecord(input) || typeof input.importId !== "string" || !/^[0-9a-f]{64}$/i.test(input.importId)) return null;
+  return { importId: input.importId.toLowerCase() };
+}
+
+function parsePublicationResult(input: unknown): Readonly<{ published: number; unpublished: number }> | null {
+  if (
+    !isRecord(input) ||
+    !isRecord(input.summary) ||
+    !nonNegativeInteger(input.summary.published) ||
+    !nonNegativeInteger(input.summary.unpublished) ||
+    !Array.isArray(input.rows)
+  ) return null;
+  return {
+    published: input.summary.published,
+    unpublished: input.summary.unpublished,
   };
 }
 
@@ -505,6 +659,7 @@ function parsePreparationMutation(
       importSnapshotId: snapshot.snapshotId,
       importSnapshotVersion: snapshot.version,
       progress: proposal.progress ?? null,
+      proposal,
     };
   }
   if (isRecord(input) && input.state === "processing") {

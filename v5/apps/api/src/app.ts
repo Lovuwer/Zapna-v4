@@ -74,6 +74,10 @@ const FIRST_CATALOG_CORS_ROUTES = new Set([
   "POST /api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews",
   "GET /api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session",
   "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals",
+  "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/review-attention",
+  "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/accept-ready",
+  "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publication-previews",
+  "POST /api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications",
 ]);
 
 const MAPPING_PROFILE_CAPABILITIES = new Map<string, readonly string[]>([
@@ -270,6 +274,10 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/source-sku-previews", firstCatalogPreflight);
   app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session", firstCatalogPreflight);
   app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals", firstCatalogPreflight);
+  app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/review-attention", firstCatalogPreflight);
+  app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-enrichment-proposals/:proposalId/accept-ready", firstCatalogPreflight);
+  app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publication-previews", firstCatalogPreflight);
+  app.options("/api/v1/stores/:storeId/outlets/:outletId/operator/catalog-publications", firstCatalogPreflight);
 
   app.addHook("onClose", async () => {
     options.gtinReferenceLookup?.close();

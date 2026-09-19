@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { CatalogEnrichmentReviewLookup } from "./catalog-enrichment.js";
+import {
+  loadImportSnapshotPublicationRows,
+  type SnapshotPublicationProblem,
+} from "./catalog-publication-import-snapshot.js";
 import type {
   CanonicalCatalogDecision,
   CanonicalProductPresentation,
@@ -19,6 +23,7 @@ import {
   type CatalogPublicationPreparedRow,
 } from "./catalog-publication-preparation.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import type { ImportModule, PilotAuthorityProvider } from "./import-snapshot.js";
 import type { OpenFoodFactsReferenceCandidate } from "./open-food-facts-reference.js";
 import { categoryPlacement } from "./phase1-taxonomy.js";
 import type {
@@ -45,6 +50,8 @@ type MappingProfileLookup = (input: Readonly<{
 
 type PublicationRequest = Readonly<{
   mappingProfileId?: unknown;
+  importSnapshotId?: unknown;
+  importSnapshotVersion?: unknown;
   parseRunId?: unknown;
   parseRunVersion?: unknown;
   presentations?: unknown;
@@ -82,6 +89,7 @@ type ParsedPublicationRequest = Readonly<{
   mappingProfileId: string;
   parseRunId: string;
   parseRunVersion: number;
+  sourceKind: "import_snapshot" | "legacy_parse_run";
   presentations: readonly Presentation[] | null;
   enrichmentReviewId: string | null;
   disappearanceConfirmationToken: string | null;
@@ -98,8 +106,8 @@ type TrustedPresentation = CatalogPublicationTrustedPresentation;
 type PreparedRow = CatalogPublicationPreparedRow;
 
 type PublicationLoadResult =
-  | Readonly<{ ok: true; rows: readonly PreparedRow[]; sourceSnapshot: Readonly<{ parseRunId: string; createdAt: string }> }>
-  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+  | Readonly<{ ok: true; rows: readonly PreparedRow[]; sourceSnapshot?: Readonly<{ parseRunId: string; createdAt: string }> }>
+  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem | SnapshotPublicationProblem }>;
 
 const SOURCE_SKU_BACKEND_DECORATOR = "sourceSkuPreviewBackend";
 const STAGED_PAGE_SIZE = 100;
@@ -111,6 +119,8 @@ export function registerCatalogPublicationRoutes(
   getProfile: MappingProfileLookup,
   catalogState: CatalogState,
   getEnrichmentReview: CatalogEnrichmentReviewLookup = () => null,
+  importModule?: ImportModule,
+  authorityProvider?: PilotAuthorityProvider,
 ): void {
   app.post<{
     Params: { storeId: string; outletId: string };
@@ -218,21 +228,22 @@ export function registerCatalogPublicationRoutes(
         trustedPresentations = [];
       }
 
-      const backend = readDecoratedBackend(app);
-      if (!backend) {
-        return reply.code(503).send({
-          code: "system.dependency_unready",
-          title: "The staged inventory service is unavailable.",
-        });
-      }
-
-      const loaded = await loadValidatedRows(backend, profile, {
-        storeId: request.params.storeId,
-        outletId: request.params.outletId,
-        parseRunId: parsed.parseRunId,
-        parseRunVersion: parsed.parseRunVersion,
-        headers: request.headers,
-      });
+      const loaded: PublicationLoadResult = parsed.sourceKind === "import_snapshot"
+        ? importModule && authorityProvider
+          ? await loadImportSnapshotPublicationRows(importModule, authorityProvider, profile, {
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              importSnapshotId: parsed.parseRunId,
+              importSnapshotVersion: parsed.parseRunVersion,
+            })
+          : dependencyUnavailable()
+        : await loadLegacyRowsForPublication(app, profile, {
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: parsed.parseRunId,
+            parseRunVersion: parsed.parseRunVersion,
+            headers: request.headers,
+          });
       if (!loaded.ok) {
         return reply.code(loaded.problem.statusCode).send({
           code: loaded.problem.code,
@@ -243,7 +254,7 @@ export function registerCatalogPublicationRoutes(
         });
       }
 
-      if (existingScope?.sourceSnapshot &&
+      if (existingScope?.sourceSnapshot && loaded.sourceSnapshot &&
         snapshotIsOlderOrAmbiguous(loaded.sourceSnapshot, existingScope.sourceSnapshot)) {
         return reply.code(409).send({
           code: "catalog.stale_snapshot",
@@ -346,7 +357,12 @@ export function registerCatalogPublicationRoutes(
             request.params.storeId,
             request.params.outletId,
             existingScope.publicationKey,
-            { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
+            {
+              publicationKey,
+              products,
+              result,
+              ...(loaded.sourceSnapshot ? { sourceSnapshot: loaded.sourceSnapshot } : {}),
+            },
             canonicalDecisions,
             enrichmentGuard,
           );
@@ -385,7 +401,12 @@ export function registerCatalogPublicationRoutes(
         persisted = await catalogState.publishFirstScope(
           request.params.storeId,
           request.params.outletId,
-          { publicationKey, products, result, sourceSnapshot: loaded.sourceSnapshot },
+          {
+            publicationKey,
+            products,
+            result,
+            ...(loaded.sourceSnapshot ? { sourceSnapshot: loaded.sourceSnapshot } : {}),
+          },
           canonicalDecisions,
           enrichmentGuard,
         );
@@ -1576,8 +1597,13 @@ function relevantSourceHeaders(profile: CatalogPublicationMappingProfile): reado
 
 function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRequest | null {
   if (typeof input?.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
-  if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
-  if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
+  const snapshotCoordinates = parseCoordinatePair(input.importSnapshotId, input.importSnapshotVersion);
+  const legacyCoordinates = parseCoordinatePair(input.parseRunId, input.parseRunVersion);
+  const hasSnapshotCoordinates = input.importSnapshotId !== undefined || input.importSnapshotVersion !== undefined;
+  const hasLegacyCoordinates = input.parseRunId !== undefined || input.parseRunVersion !== undefined;
+  if (hasSnapshotCoordinates === hasLegacyCoordinates) return null;
+  const coordinates = hasSnapshotCoordinates ? snapshotCoordinates : legacyCoordinates;
+  if (!coordinates) return null;
 
   if (input.enrichmentReviewId !== undefined &&
     (typeof input.enrichmentReviewId !== "string" || input.enrichmentReviewId.trim().length === 0)) return null;
@@ -1606,8 +1632,9 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   if (hasReview) {
     return {
       mappingProfileId: input.mappingProfileId.trim(),
-      parseRunId: input.parseRunId.trim(),
-      parseRunVersion: input.parseRunVersion,
+      parseRunId: coordinates.id,
+      parseRunVersion: coordinates.version,
+      sourceKind: hasSnapshotCoordinates ? "import_snapshot" : "legacy_parse_run",
       presentations: null,
       enrichmentReviewId: (input.enrichmentReviewId as string).trim(),
       disappearanceConfirmationToken,
@@ -1619,8 +1646,9 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   if (!hasPresentations) {
     return {
       mappingProfileId: input.mappingProfileId.trim(),
-      parseRunId: input.parseRunId.trim(),
-      parseRunVersion: input.parseRunVersion,
+      parseRunId: coordinates.id,
+      parseRunVersion: coordinates.version,
+      sourceKind: hasSnapshotCoordinates ? "import_snapshot" : "legacy_parse_run",
       presentations: null,
       enrichmentReviewId: null,
       disappearanceConfirmationToken,
@@ -1644,14 +1672,40 @@ function parsePublicationRequest(input: PublicationRequest): ParsedPublicationRe
   }
   return {
     mappingProfileId: input.mappingProfileId.trim(),
-    parseRunId: input.parseRunId.trim(),
-    parseRunVersion: input.parseRunVersion,
+    parseRunId: coordinates.id,
+    parseRunVersion: coordinates.version,
+    sourceKind: hasSnapshotCoordinates ? "import_snapshot" : "legacy_parse_run",
     presentations,
     enrichmentReviewId: null,
     disappearanceConfirmationToken,
     massDisappearanceConfirmationToken,
     previewToken,
   };
+}
+
+function parseCoordinatePair(
+  id: unknown,
+  version: unknown,
+): Readonly<{ id: string; version: number }> | null {
+  if (typeof id !== "string" || !id.trim()) return null;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) return null;
+  return { id: id.trim(), version };
+}
+
+async function loadLegacyRowsForPublication(
+  app: FastifyInstance,
+  profile: CatalogPublicationMappingProfile,
+  input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    parseRunVersion: number;
+    headers: IncomingHttpHeaders;
+  }>,
+): Promise<PublicationLoadResult> {
+  const backend = readDecoratedBackend(app);
+  if (!backend) return dependencyUnavailable();
+  return loadValidatedRows(backend, profile, input);
 }
 
 function exactPublicationKey(input: ParsedPublicationRequest): string {
