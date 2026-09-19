@@ -17,9 +17,11 @@ const testGlobals = globalThis as typeof globalThis & {
   IS_REACT_ACT_ENVIRONMENT: boolean;
   __DEV__: boolean;
   expo: Record<string, unknown>;
+  React: typeof React;
 };
 testGlobals.IS_REACT_ACT_ENVIRONMENT = true;
 testGlobals.__DEV__ = false;
+testGlobals.React = React;
 testGlobals.expo = {
   EventEmitter: TestExpoEventEmitter,
   NativeModule: TestExpoEventEmitter,
