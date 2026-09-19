@@ -8,6 +8,7 @@ import {
   type ImportSnapshot,
   type ImportSnapshotClient,
   type ImportSnapshotMappingState,
+  type ImportSnapshotPreparationState,
   type ImportSnapshotProblem,
   type ImportSnapshotTable,
   type ImportSnapshotTablePreview,
@@ -19,6 +20,8 @@ import {
 } from "./mapping-profile-review-panel";
 import { SourceSkuPreviewPanel } from "./source-sku-preview-panel";
 import type { SourceSkuPreviewViewState } from "./source-sku-preview";
+import { CatalogPreparationPanel } from "./catalog-enrichment-panel";
+import type { CatalogEnrichmentViewState } from "./catalog-enrichment";
 
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
@@ -52,6 +55,7 @@ export function ImportSnapshotRoute({
   const [identityRecommendation, setIdentityRecommendation] = useState<ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null>(null);
   const [mappingReview, setMappingReview] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreview, setSourceSkuPreview] = useState<SourceSkuPreviewViewState>({});
+  const [preparation, setPreparation] = useState<ImportSnapshotPreparationState | null>(null);
   const previewGeneration = useRef(0);
   const previewQueue = useRef<Promise<void>>(Promise.resolve());
   const previewMounted = useRef(false);
@@ -86,6 +90,7 @@ export function ImportSnapshotRoute({
         setSourceProductIdentity("");
         setMappingReview({});
         setSourceSkuPreview({});
+        setPreparation(null);
         applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
       })
       .catch((error) => {
@@ -169,6 +174,7 @@ export function ImportSnapshotRoute({
       setIdentityRecommendation(null);
       setMappingReview({});
       setSourceSkuPreview({});
+      setPreparation(null);
       return;
     }
     const lifecycle = new AbortController();
@@ -176,6 +182,7 @@ export function ImportSnapshotRoute({
     setIdentityRecommendation(null);
     setMappingReview((current) => ({ ...current, busy: true, problem: undefined }));
     setSourceSkuPreview({});
+    setPreparation(null);
     void client.readMappingState({ snapshot, signal: lifecycle.signal })
       .then(async (result) => {
         if (lifecycle.signal.aborted) return;
@@ -196,13 +203,22 @@ export function ImportSnapshotRoute({
         };
         setMappingReview(nextReview);
         if (result.data.mappingProfile) {
-          await materializeSourceSkusForSnapshot(
+          const materialized = await materializeSourceSkusForSnapshot(
             client,
             snapshot,
             result.data.mappingProfile.mappingProfileId,
             setSourceSkuPreview,
             lifecycle.signal,
           );
+          if (materialized) {
+            await restorePreparationForSnapshot(
+              client,
+              snapshot,
+              result.data.mappingProfile.mappingProfileId,
+              setPreparation,
+              lifecycle.signal,
+            );
+          }
         }
       })
       .catch((error) => {
@@ -252,6 +268,7 @@ export function ImportSnapshotRoute({
       setIdentityRecommendation(null);
       setMappingReview({});
       setSourceSkuPreview({});
+      setPreparation(null);
       applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
     } catch (error) {
       if (!isAbortError(error)) {
@@ -313,14 +330,23 @@ export function ImportSnapshotRoute({
       }
       if (result.data.kind === "reused_profile") {
         setMappingReview({ confirmed: result.data.profile });
-        await materializeSourceSkusForSnapshot(
+        const materialized = await materializeSourceSkusForSnapshot(
           client!,
           snapshot,
           result.data.profile.mappingProfileId,
           setSourceSkuPreview,
         );
+        if (materialized) {
+          await restorePreparationForSnapshot(
+            client!,
+            snapshot,
+            result.data.profile.mappingProfileId,
+            setPreparation,
+          );
+        }
         return;
       }
+      setPreparation(null);
       setMappingReview({ proposal: result.data.proposal });
     } catch (error) {
       if (!isAbortError(error)) {
@@ -351,12 +377,20 @@ export function ImportSnapshotRoute({
         return;
       }
       setMappingReview({ confirmed: result.data });
-      await materializeSourceSkusForSnapshot(
+      const materialized = await materializeSourceSkusForSnapshot(
         client!,
         snapshot,
         result.data.mappingProfileId,
         setSourceSkuPreview,
       );
+      if (materialized) {
+        await restorePreparationForSnapshot(
+          client!,
+          snapshot,
+          result.data.mappingProfileId,
+          setPreparation,
+        );
+      }
     } catch (error) {
       if (!isAbortError(error)) {
         setMappingReview((current) => ({
@@ -384,14 +418,34 @@ export function ImportSnapshotRoute({
     );
   }
 
-  const stageKey = loading ? "snapshot-loading" : snapshot?.state ?? "snapshot-upload";
+  async function prepareCatalog() {
+    if (!snapshot || snapshot.state !== "ready_for_mapping" || !mappingReview.confirmed || !sourceSkuPreview.data) return;
+    await prepareCatalogForSnapshot(
+      client!,
+      snapshot,
+      mappingReview.confirmed.mappingProfileId,
+      setPreparation,
+    );
+  }
+
+  const stageKey = loading
+    ? "snapshot-loading"
+    : snapshot?.state === "ready_for_mapping"
+      ? `${snapshot.state}:${preparation?.state ?? "mapping"}`
+      : snapshot?.state ?? "snapshot-upload";
   const title = loading
     ? "Loading inventory setup"
     : snapshot?.state === "awaiting_table_selection"
       ? "Confirm your inventory table"
       : snapshot?.state === "ready_for_mapping"
         ? mappingReview.confirmed && sourceSkuPreview.data
-          ? "Source SKUs ready for review"
+          ? preparation?.state === "processing"
+            ? "Preparing your catalog"
+            : preparation?.state === "retry_required"
+              ? "Catalog preparation needs another try"
+              : preparation?.state === "complete"
+                ? "Catalog preparation complete"
+                : "Source SKUs ready for preparation"
           : mappingReview.proposal
             ? "Review mapping"
             : "Inventory ready for mapping"
@@ -435,10 +489,12 @@ export function ImportSnapshotRoute({
               identityRecommendation={identityRecommendation}
               mappingReview={mappingReview}
               sourceSkuPreview={sourceSkuPreview}
+              preparation={preparation}
               onSourceProductIdentity={setSourceProductIdentity}
               onReview={(acknowledged) => { void reviewMapping(acknowledged); }}
               onConfirm={(mappings) => { void confirmMapping(mappings); }}
               onMaterialize={(cursor) => { void materializeSourceSkus(cursor); }}
+              onPrepare={() => { void prepareCatalog(); }}
               onReplace={(file) => { void upload(file); }}
             />
           : <UploadStep busy={busy} problem={problem} onFile={(file) => { void upload(file); }} />}
@@ -545,10 +601,12 @@ function ReadyForMappingStep({
   identityRecommendation,
   mappingReview,
   sourceSkuPreview,
+  preparation,
   onSourceProductIdentity,
   onReview,
   onConfirm,
   onMaterialize,
+  onPrepare,
   onReplace,
 }: {
   snapshot: ImportSnapshot;
@@ -558,10 +616,12 @@ function ReadyForMappingStep({
   identityRecommendation: ImportSnapshotMappingState["sourceProductIdentityRecommendation"] | null;
   mappingReview: MappingProfileReviewViewState;
   sourceSkuPreview: SourceSkuPreviewViewState;
+  preparation: ImportSnapshotPreparationState | null;
   onSourceProductIdentity(value: string): void;
   onReview(acknowledged: boolean): void;
   onConfirm(mappings: readonly MappingDecision[]): void;
   onMaterialize(cursor?: string): void;
+  onPrepare(): void;
   onReplace(file: File): void;
 }) {
   const selection = snapshot.selection;
@@ -614,10 +674,19 @@ function ReadyForMappingStep({
       state={sourceSkuPreview}
       onPreview={onMaterialize}
     /> : null}
+    {mappingReview.confirmed && sourceSkuPreview.data ? <CatalogPreparationPanel
+      enabled={!busy}
+      state={preparationViewState(preparation)}
+      onReview={onPrepare}
+    /> : null}
     {problem ? <ProblemNote problem={problem} /> : null}
     <details className="technical-details">
       <summary>Choose another inventory file</summary>
-      <FileUpload disabled={busy || Boolean(mappingReview.busy) || Boolean(sourceSkuPreview.busy)} fileName={snapshot.file.name} onFile={onReplace} />
+      <FileUpload
+        disabled={busy || Boolean(mappingReview.busy) || Boolean(sourceSkuPreview.busy) || preparation?.state === "processing"}
+        fileName={snapshot.file.name}
+        onFile={onReplace}
+      />
     </details>
   </section>;
 }
@@ -650,7 +719,7 @@ async function materializeSourceSkusForSnapshot(
   setState: React.Dispatch<React.SetStateAction<SourceSkuPreviewViewState>>,
   signal?: AbortSignal,
   cursor?: string,
-): Promise<void> {
+): Promise<boolean> {
   setState((current) => ({ ...current, busy: true, problem: undefined }));
   try {
     const result = await client.materializeSourceSkus({
@@ -662,9 +731,10 @@ async function materializeSourceSkusForSnapshot(
     });
     if (!result.ok) {
       if (!signal?.aborted) setState({ problem: result.problem });
-      return;
+      return false;
     }
     if (!signal?.aborted) setState({ data: result.data });
+    return !signal?.aborted;
   } catch (error) {
     if (!isAbortError(error) && !signal?.aborted) {
       setState({
@@ -675,7 +745,97 @@ async function materializeSourceSkusForSnapshot(
         },
       });
     }
+    return false;
   }
+}
+
+async function restorePreparationForSnapshot(
+  client: ImportSnapshotClient,
+  snapshot: ImportSnapshot,
+  mappingProfileId: string,
+  setState: React.Dispatch<React.SetStateAction<ImportSnapshotPreparationState | null>>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const restored = await client.readPreparation({ snapshot, mappingProfileId, ...(signal ? { signal } : {}) });
+  if (!restored.ok) {
+    if (!signal?.aborted) {
+      setState({
+        state: "not_started",
+        mappingProfileId,
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        progress: null,
+        problem: restored.problem,
+      });
+    }
+    return;
+  }
+  if (signal?.aborted) return;
+  setState(restored.data);
+  if (restored.data.state !== "processing") return;
+  await prepareCatalogForSnapshot(client, snapshot, mappingProfileId, setState, signal);
+}
+
+async function prepareCatalogForSnapshot(
+  client: ImportSnapshotClient,
+  snapshot: ImportSnapshot,
+  mappingProfileId: string,
+  setState: React.Dispatch<React.SetStateAction<ImportSnapshotPreparationState | null>>,
+  signal?: AbortSignal,
+): Promise<void> {
+  setState((current) => ({
+    state: "processing",
+    mappingProfileId,
+    importSnapshotId: snapshot.snapshotId,
+    importSnapshotVersion: snapshot.version,
+    progress: current?.progress ?? null,
+  }));
+  const result = await client.prepareCatalog({
+    snapshot,
+    mappingProfileId,
+    onProgress: (progress) => {
+      if (signal?.aborted) return;
+      setState({
+        state: "processing",
+        mappingProfileId,
+        importSnapshotId: snapshot.snapshotId,
+        importSnapshotVersion: snapshot.version,
+        progress,
+      });
+    },
+    ...(signal ? { signal } : {}),
+  });
+  if (signal?.aborted) return;
+  if (!result.ok) {
+    setState((current) => ({
+      state: current?.progress?.failedBatches ? "retry_required" : "not_started",
+      mappingProfileId,
+      importSnapshotId: snapshot.snapshotId,
+      importSnapshotVersion: snapshot.version,
+      progress: current?.progress ?? null,
+      problem: result.problem,
+    }));
+    return;
+  }
+  setState(result.data);
+}
+
+function preparationViewState(
+  preparation: ImportSnapshotPreparationState | null,
+): CatalogEnrichmentViewState {
+  if (!preparation) return {};
+  return {
+    ...(preparation.progress ? { progress: preparation.progress } : {}),
+    ...(preparation.state === "processing" ? { busy: true } : {}),
+    ...(preparation.problem
+      ? {
+          problem: {
+            ...preparation.problem,
+            ...(preparation.progress ? { progress: preparation.progress } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 function applySnapshot(

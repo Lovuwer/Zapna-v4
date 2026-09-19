@@ -78,6 +78,8 @@ type MappingProfileReadParams = MappingProfileParams & Readonly<{
 type OwnerImportSessionQuery = Readonly<{
   parseRunId?: string;
   parseRunVersion?: string;
+  importSnapshotId?: string;
+  importSnapshotVersion?: string;
 }>;
 
 type ImportSnapshotMappingQuery = Readonly<{
@@ -885,14 +887,27 @@ export function registerMappingProfileRoutes(
   app.get<{ Params: MappingProfileParams; Querystring: OwnerImportSessionQuery }>(
     "/api/v1/stores/:storeId/outlets/:outletId/operator/owner-import-session",
     async (request, reply) => {
-      const parseRunId = typeof request.query.parseRunId === "string" ? request.query.parseRunId.trim() : "";
-      const parseRunVersion = typeof request.query.parseRunVersion === "string" && /^\d+$/.test(request.query.parseRunVersion)
+      const importSnapshotId = typeof request.query.importSnapshotId === "string" ? request.query.importSnapshotId.trim() : "";
+      const importSnapshotVersion = typeof request.query.importSnapshotVersion === "string" && /^\d+$/.test(request.query.importSnapshotVersion)
+        ? Number(request.query.importSnapshotVersion)
+        : NaN;
+      const legacyParseRunId = typeof request.query.parseRunId === "string" ? request.query.parseRunId.trim() : "";
+      const legacyParseRunVersion = typeof request.query.parseRunVersion === "string" && /^\d+$/.test(request.query.parseRunVersion)
         ? Number(request.query.parseRunVersion)
         : NaN;
-      if (!parseRunId || !Number.isSafeInteger(parseRunVersion) || parseRunVersion < 1) {
+      const hasSnapshotCoordinates = importSnapshotId.length > 0 || Number.isSafeInteger(importSnapshotVersion);
+      const hasLegacyCoordinates = legacyParseRunId.length > 0 || Number.isSafeInteger(legacyParseRunVersion);
+      const parseRunId = hasSnapshotCoordinates ? importSnapshotId : legacyParseRunId;
+      const parseRunVersion = hasSnapshotCoordinates ? importSnapshotVersion : legacyParseRunVersion;
+      if (
+        (hasSnapshotCoordinates && hasLegacyCoordinates) ||
+        !parseRunId ||
+        !Number.isSafeInteger(parseRunVersion) ||
+        parseRunVersion < 1
+      ) {
         return reply.code(400).send({
           code: "catalog.owner_import_session_coordinates_invalid",
-          title: "Choose a valid staged import before resuming catalog setup.",
+          title: "Choose a valid saved import before resuming catalog setup.",
         });
       }
 
@@ -905,7 +920,7 @@ export function registerMappingProfileRoutes(
       if (!session) {
         return reply.code(404).send({
           code: "catalog.owner_import_session_not_found",
-          title: "No saved catalog setup exists for this staged import yet.",
+          title: "No saved catalog setup exists for this import yet.",
         });
       }
 
@@ -959,6 +974,8 @@ export function registerMappingProfileRoutes(
       }
 
       return reply.send({
+        importSnapshotId: session.parseRunId,
+        importSnapshotVersion: session.parseRunVersion,
         parseRunId: session.parseRunId,
         parseRunVersion: session.parseRunVersion,
         mappingDraft,
@@ -973,7 +990,14 @@ export function registerMappingProfileRoutes(
   );
 
   registerSourceSkuPreviewRoutes(app, getProfile, importModule, authorityProvider);
-  const getEnrichmentReview = registerCatalogEnrichmentRoutes(app, getProfile, catalogState, gtinReferenceLookup);
+  const getEnrichmentReview = registerCatalogEnrichmentRoutes(
+    app,
+    getProfile,
+    catalogState,
+    gtinReferenceLookup,
+    importModule,
+    authorityProvider,
+  );
   registerCatalogPublicationRoutes(app, getProfile, catalogState, getEnrichmentReview);
   registerCatalogImportReviewRoutes(app, getProfile, catalogState, getEnrichmentReview);
 }

@@ -24,6 +24,19 @@ const awaitingSnapshot = {
   },
 } as const;
 
+const readySnapshot = {
+  ...awaitingSnapshot,
+  version: 2,
+  state: "ready_for_mapping",
+  selection: {
+    sheetName: "CSV",
+    headerRowNumber: 1,
+    headers: ["Item Code", "Name"],
+    sourceShapeHash: `sha256:${"b".repeat(64)}`,
+    counts: { detected: 6_144, parseValid: 6_144, parserError: 0 },
+  },
+} as const;
+
 describe("import snapshot client", () => {
   it("uploads the complete inventory file to the unscoped server-owned endpoint", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
@@ -197,4 +210,131 @@ describe("import snapshot client", () => {
       },
     });
   });
+
+  it("restores server-owned catalog preparation with a mutation-free Import Snapshot GET", async () => {
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const progress = {
+      stage: "preparing_products",
+      totalProducts: 6_144,
+      completedProducts: 300,
+      failedProducts: 0,
+      totalBatches: 62,
+      completedBatches: 3,
+      failedBatches: 0,
+      retriedBatches: 0,
+      remainingBatches: 59,
+    } as const;
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), init });
+        return Response.json({
+          importSnapshotId: readySnapshot.snapshotId,
+          importSnapshotVersion: readySnapshot.version,
+          mappingProfile: { mappingProfileId: "profile-96" },
+          enrichmentProposal: null,
+          enrichmentProgress: progress,
+        });
+      },
+    });
+
+    const result = await client.readPreparation({
+      snapshot: readySnapshot,
+      mappingProfileId: "profile-96",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        state: "processing",
+        mappingProfileId: "profile-96",
+        importSnapshotId: readySnapshot.snapshotId,
+        importSnapshotVersion: readySnapshot.version,
+        progress,
+      },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      `https://api.example.test/api/v1/stores/store%3Apilot/outlets/outlet%3Apilot/operator/owner-import-session?importSnapshotId=${readySnapshot.snapshotId}&importSnapshotVersion=2`,
+    );
+    expect(requests[0]?.init?.method).toBe("GET");
+    expect(requests[0]?.init?.body).toBeUndefined();
+  });
+
+  it("fails closed when a confirmed Mapping Profile has no durable owner import session", async () => {
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async () => Response.json({
+        code: "catalog.owner_import_session_not_found",
+        title: "No saved catalog setup exists for this import yet.",
+      }, { status: 404 }),
+    });
+
+    expect(await client.readPreparation({
+      snapshot: readySnapshot,
+      mappingProfileId: "profile-96",
+    })).toEqual({
+      ok: false,
+      problem: {
+        code: "catalog.owner_import_session_not_found",
+        title: "No saved catalog setup exists for this import yet.",
+        retryable: false,
+      },
+    });
+  });
+
+  it("uses snapshot-native preparation coordinates and preserves explicit failed/retried progress", async () => {
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const progress = {
+      stage: "preparing_products",
+      totalProducts: 6_144,
+      completedProducts: 6_044,
+      failedProducts: 100,
+      totalBatches: 62,
+      completedBatches: 61,
+      failedBatches: 1,
+      retriedBatches: 2,
+      remainingBatches: 1,
+    } as const;
+    const client = createImportSnapshotClient({
+      baseUrl: "https://api.example.test",
+      fetch: async (input, init) => {
+        requests.push({ url: String(input), init });
+        return Response.json({
+          code: "catalog.enrichment_provider_invalid_response",
+          title: "One preparation group needs another try.",
+          progress,
+        }, { status: 502 });
+      },
+    });
+
+    const result = await client.prepareCatalog({
+      snapshot: readySnapshot,
+      mappingProfileId: "profile-96",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        state: "retry_required",
+        mappingProfileId: "profile-96",
+        importSnapshotId: readySnapshot.snapshotId,
+        importSnapshotVersion: readySnapshot.version,
+        progress,
+        problem: {
+          code: "catalog.enrichment_provider_invalid_response",
+          title: "One preparation group needs another try.",
+          retryable: true,
+        },
+      },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.init?.method).toBe("POST");
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      mappingProfileId: "profile-96",
+      importSnapshotId: readySnapshot.snapshotId,
+      importSnapshotVersion: readySnapshot.version,
+    });
+  });
+
 });

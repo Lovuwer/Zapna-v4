@@ -16,6 +16,7 @@ export type CatalogEnrichmentProgress = Readonly<{
   totalBatches: number;
   completedBatches: number;
   failedBatches: number;
+  retriedBatches: number;
   remainingBatches: number;
 }>;
 
@@ -462,12 +463,16 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     !nonNegativeInteger(input.totalBatches) ||
     !nonNegativeInteger(input.completedBatches) ||
     !nonNegativeInteger(input.failedBatches) ||
+    !(input.retriedBatches === undefined || nonNegativeInteger(input.retriedBatches)) ||
     !nonNegativeInteger(input.remainingBatches)) return null;
   if (
     input.completedProducts > input.totalProducts ||
     input.failedProducts > input.totalProducts ||
+    input.completedProducts + input.failedProducts > input.totalProducts ||
     input.completedBatches > input.totalBatches ||
     input.failedBatches > input.totalBatches ||
+    input.failedBatches > input.remainingBatches ||
+    (input.retriedBatches !== undefined && input.retriedBatches > input.totalBatches) ||
     input.remainingBatches > input.totalBatches ||
     input.completedBatches + input.remainingBatches !== input.totalBatches
   ) return null;
@@ -479,6 +484,7 @@ export function parseCatalogEnrichmentProgress(input: unknown): CatalogEnrichmen
     totalBatches: input.totalBatches,
     completedBatches: input.completedBatches,
     failedBatches: input.failedBatches,
+    retriedBatches: input.retriedBatches ?? 0,
     remainingBatches: input.remainingBatches,
   };
 }

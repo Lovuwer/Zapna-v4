@@ -1,0 +1,40 @@
+name: issue-96-verification
+
+on:
+  pull_request:
+    paths:
+      - "v5/**"
+      - ".github/workflows/issue-96-verification.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  operator-proof:
+    name: issue-96-operator-proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install v5
+        run: cd v5 && corepack pnpm install --lockfile=false
+      - name: Operator UI guard and typecheck
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard typecheck
+      - name: Operator production build
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard build
+      - name: Install Chromium
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard exec playwright install --with-deps chromium
+      - name: Issue 96 browser proof
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/import-snapshot.spec.ts --grep-invert=@a11y
+      - name: Issue 96 accessibility proof
+        run: cd v5 && pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/import-snapshot.spec.ts --grep=@a11y
+      - name: Diff hygiene
+        run: git diff --check origin/main...HEAD

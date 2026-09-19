@@ -12,6 +12,11 @@ import {
   parseSourceSkuPreviewResponse,
   type SourceSkuPreviewResponse,
 } from "./source-sku-preview";
+import {
+  parseCatalogEnrichmentProgress,
+  parseCatalogEnrichmentProposal,
+  type CatalogEnrichmentProgress,
+} from "./catalog-enrichment";
 
 export type ImportSnapshotState = "awaiting_table_selection" | "ready_for_mapping";
 
@@ -83,6 +88,16 @@ export type ImportSnapshotMappingState = Readonly<{
   mappingProfile: HumanConfirmedMappingProfile | null;
 }>;
 
+export type ImportSnapshotPreparationState = Readonly<{
+  state: "not_started" | "processing" | "retry_required" | "complete";
+  mappingProfileId: string;
+  importSnapshotId: string;
+  importSnapshotVersion: number;
+  progress: CatalogEnrichmentProgress | null;
+  retryAfterMs?: number;
+  problem?: ImportSnapshotProblem;
+}>;
+
 export type ImportSnapshotClient = Readonly<{
   upload(input: Readonly<{ file: File; idempotencyKey: string; signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot>>;
   readCurrent(input?: Readonly<{ signal?: AbortSignal }>): Promise<ImportSnapshotResult<ImportSnapshot | null>>;
@@ -123,6 +138,17 @@ export type ImportSnapshotClient = Readonly<{
     cursor?: string;
     signal?: AbortSignal;
   }>): Promise<ImportSnapshotResult<SourceSkuPreviewResponse>>;
+  readPreparation(input: Readonly<{
+    snapshot: ImportSnapshot;
+    mappingProfileId: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<ImportSnapshotPreparationState>>;
+  prepareCatalog(input: Readonly<{
+    snapshot: ImportSnapshot;
+    mappingProfileId: string;
+    onProgress?: (progress: CatalogEnrichmentProgress) => void;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<ImportSnapshotPreparationState>>;
 }>;
 
 const CSV_CONTENT_TYPE = "text/csv";
@@ -169,6 +195,32 @@ export function createImportSnapshotClient(options: Readonly<{
     } catch (error) {
       if (isAbortError(error)) throw error;
       return problemResult("system.dependency_unready", "The catalog mapping service is unavailable.", true);
+    }
+  }
+
+  async function readPreparationState(input: Readonly<{
+    snapshot: ImportSnapshot;
+    mappingProfileId: string;
+    signal?: AbortSignal;
+  }>): Promise<ImportSnapshotResult<ImportSnapshotPreparationState>> {
+    const query = new URLSearchParams({
+      importSnapshotId: input.snapshot.snapshotId,
+      importSnapshotVersion: String(input.snapshot.version),
+    });
+    try {
+      const response = await fetchImpl(
+        `${baseUrl}${mappingScopePath(input.snapshot)}/owner-import-session?${query.toString()}`,
+        { method: "GET", signal: input.signal },
+      );
+      const payload = await response.json().catch(() => null) as unknown;
+      if (!response.ok) return responseProblem(payload, response.status);
+      const parsed = parseOwnerPreparationState(payload, input.snapshot, input.mappingProfileId);
+      return parsed
+        ? { ok: true, data: parsed }
+        : problemResult("contract.incompatible", "The saved catalog preparation response is not usable.", false);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return problemResult("system.dependency_unready", "The saved catalog preparation is unavailable.", true);
     }
   }
 
@@ -328,11 +380,178 @@ export function createImportSnapshotClient(options: Readonly<{
         signal,
       );
     },
+    readPreparation: readPreparationState,
+    prepareCatalog: async ({ snapshot, mappingProfileId, onProgress, signal }) => {
+      let lastCompletedProducts = -1;
+      for (;;) {
+        const headers = new Headers({ "content-type": "application/json" });
+        try {
+          const response = await fetchImpl(
+            `${baseUrl}${mappingScopePath(snapshot)}/catalog-enrichment-proposals`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                mappingProfileId,
+                importSnapshotId: snapshot.snapshotId,
+                importSnapshotVersion: snapshot.version,
+              }),
+              signal,
+            },
+          );
+          const payload = await response.json().catch(() => null) as unknown;
+          const state = parsePreparationMutation(payload, snapshot, mappingProfileId, response.status);
+          if (!response.ok) {
+            if (state?.state === "retry_required") {
+              if (state.progress) onProgress?.(state.progress);
+              return { ok: true, data: state };
+            }
+            return responseProblem(payload, response.status);
+          }
+          if (!state) {
+            return problemResult("contract.incompatible", "The catalog preparation response is not usable.", false);
+          }
+          if (state.progress) {
+            if (state.progress.completedProducts < lastCompletedProducts) {
+              return problemResult("contract.incompatible", "Catalog preparation did not advance durably.", true);
+            }
+            lastCompletedProducts = state.progress.completedProducts;
+            onProgress?.(state.progress);
+          }
+          if (state.state !== "processing") return { ok: true, data: state };
+          await waitForRetry(state.retryAfterMs ?? 50, signal);
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          return problemResult("system.dependency_unready", "Catalog preparation is unavailable.", true);
+        }
+      }
+    },
   };
 }
 
 function mappingScopePath(snapshot: ImportSnapshot): string {
   return `/api/v1/stores/${encodeURIComponent(snapshot.scope.storeId)}/outlets/${encodeURIComponent(snapshot.scope.outletId)}/operator`;
+}
+
+function parseOwnerPreparationState(
+  input: unknown,
+  snapshot: ImportSnapshot,
+  mappingProfileId: string,
+): ImportSnapshotPreparationState | null {
+  if (
+    !isRecord(input) ||
+    input.importSnapshotId !== snapshot.snapshotId ||
+    input.importSnapshotVersion !== snapshot.version ||
+    !isRecord(input.mappingProfile) ||
+    input.mappingProfile.mappingProfileId !== mappingProfileId
+  ) return null;
+  const progress = input.enrichmentProgress === null
+    ? null
+    : parseCatalogEnrichmentProgress(input.enrichmentProgress);
+  if (input.enrichmentProgress !== null && !progress) return null;
+  const proposal = input.enrichmentProposal === null
+    ? null
+    : parseCatalogEnrichmentProposal(input.enrichmentProposal);
+  if (
+    input.enrichmentProposal !== null &&
+    (
+      !proposal ||
+      proposal.mappingProfileId !== mappingProfileId ||
+      proposal.parseRunId !== snapshot.snapshotId ||
+      proposal.parseRunVersion !== snapshot.version
+    )
+  ) return null;
+  const state = proposal
+    ? "complete"
+    : progress
+      ? progress.failedBatches > 0
+        ? "retry_required"
+        : "processing"
+      : "not_started";
+  return {
+    state,
+    mappingProfileId,
+    importSnapshotId: snapshot.snapshotId,
+    importSnapshotVersion: snapshot.version,
+    progress,
+    ...(state === "retry_required"
+      ? {
+          problem: {
+            code: "catalog.enrichment_retry_required",
+            title: "Some catalog preparation work needs another try.",
+            retryable: true,
+          },
+        }
+      : {}),
+  };
+}
+
+function parsePreparationMutation(
+  input: unknown,
+  snapshot: ImportSnapshot,
+  mappingProfileId: string,
+  status: number,
+): ImportSnapshotPreparationState | null {
+  const proposal = parseCatalogEnrichmentProposal(input);
+  if (proposal) {
+    if (
+      proposal.mappingProfileId !== mappingProfileId ||
+      proposal.parseRunId !== snapshot.snapshotId ||
+      proposal.parseRunVersion !== snapshot.version
+    ) return null;
+    return {
+      state: "complete",
+      mappingProfileId,
+      importSnapshotId: snapshot.snapshotId,
+      importSnapshotVersion: snapshot.version,
+      progress: proposal.progress ?? null,
+    };
+  }
+  if (isRecord(input) && input.state === "processing") {
+    if (
+      input.mappingProfileId !== mappingProfileId ||
+      input.parseRunId !== snapshot.snapshotId ||
+      input.parseRunVersion !== snapshot.version
+    ) return null;
+    const progress = parseCatalogEnrichmentProgress(input.progress);
+    if (!progress) return null;
+    const retryAfterMs = input.retryAfterMs === undefined
+      ? undefined
+      : positiveInteger(input.retryAfterMs) && input.retryAfterMs <= 5_000
+        ? input.retryAfterMs
+        : null;
+    if (retryAfterMs === null) return null;
+    return {
+      state: "processing",
+      mappingProfileId,
+      importSnapshotId: snapshot.snapshotId,
+      importSnapshotVersion: snapshot.version,
+      progress,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    };
+  }
+  if (
+    status >= 400 &&
+    isRecord(input) &&
+    typeof input.code === "string" &&
+    typeof input.title === "string"
+  ) {
+    const progress = parseCatalogEnrichmentProgress(input.progress);
+    if (!progress || progress.failedBatches === 0) return null;
+    return {
+      state: "retry_required",
+      mappingProfileId,
+      importSnapshotId: snapshot.snapshotId,
+      importSnapshotVersion: snapshot.version,
+      progress,
+      problem: {
+        code: input.code,
+        title: input.title,
+        retryable: true,
+      },
+    };
+  }
+  return null;
 }
 
 function parseImportSnapshotMappingState(
@@ -531,6 +750,22 @@ function isSha256(input: string): boolean {
 
 function isRecord(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
+}
+
+function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timeout);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function isAbortError(error: unknown): boolean {

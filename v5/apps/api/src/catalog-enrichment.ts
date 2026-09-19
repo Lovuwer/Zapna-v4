@@ -10,6 +10,13 @@ import type {
   CatalogState,
 } from "./catalog-state.js";
 import { normalizeTrustworthyGtin } from "./gtin.js";
+import {
+  ImportModuleConflict,
+  ImportModuleNotFound,
+  InvalidImportSelection,
+  type ImportModule,
+  type PilotAuthorityProvider,
+} from "./import-snapshot.js";
 import type {
   GtinReferenceLookup,
   OpenFoodFactsReferenceCandidate,
@@ -22,6 +29,7 @@ import type {
   SourceSkuPreviewParseRunSummary,
   SourceSkuPreviewStagedRow,
 } from "./source-sku-preview.js";
+import type { SourceSkuMappingProfile } from "./source-sku-materialization.js";
 import {
   bindCurrentSourceColumns,
   hasStrongCommerceTypeDrift,
@@ -32,6 +40,13 @@ import {
 
 export type CatalogEnrichmentMappingProfile = Readonly<{
   mappingProfileId: string;
+  profileVersion?: number;
+  confirmationState?: "human_confirmed";
+  importSnapshot?: Readonly<{
+    snapshotId: string;
+    version: number;
+    sourceShapeHash: string;
+  }>;
   sourceShape: Readonly<{
     sheetName: string;
     headerRowNumber: number;
@@ -39,6 +54,7 @@ export type CatalogEnrichmentMappingProfile = Readonly<{
   }>;
   sourceProductIdentity: Readonly<{
     sourceHeader: string;
+    mappedFact?: "item_code" | "barcode" | "source_field";
   }>;
   mappings: readonly Readonly<{
     sourceHeader: string;
@@ -85,6 +101,8 @@ type ProposalRequest = Readonly<{
   mappingProfileId?: unknown;
   parseRunId?: unknown;
   parseRunVersion?: unknown;
+  importSnapshotId?: unknown;
+  importSnapshotVersion?: unknown;
 }>;
 
 type AcceptRequest = Readonly<{
@@ -268,6 +286,12 @@ type ParsedAttentionReview =
       decision: "keep_separate";
     }>;
 
+type LoadProblem = Readonly<{
+  statusCode: 401 | 403 | 404 | 409 | 422 | 503;
+  code: string;
+  title: string;
+}>;
+
 type LoadResult =
   | Readonly<{
       ok: true;
@@ -280,7 +304,7 @@ type LoadResult =
         issueCodes: readonly string[];
       }>[];
     }>
-  | Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }>;
+  | Readonly<{ ok: false; problem: LoadProblem }>;
 
 type EnrichmentProducts = Readonly<{
   products: readonly ProductEvidence[];
@@ -334,6 +358,7 @@ export type EnrichmentProgress = Readonly<{
   totalBatches: number;
   completedBatches: number;
   failedBatches: number;
+  retriedBatches: number;
   remainingBatches: number;
 }>;
 
@@ -342,6 +367,8 @@ export function registerCatalogEnrichmentRoutes(
   getProfile: MappingProfileLookup,
   catalogState: CatalogState,
   gtinReferenceLookup?: Pick<GtinReferenceLookup, "lookupByGtin">,
+  importModule?: ImportModule,
+  authorityProvider?: PilotAuthorityProvider,
 ): CatalogEnrichmentReviewLookup {
   const serverOwnedPreparations = new Map<string, Readonly<{
     task: Promise<void>;
@@ -365,9 +392,16 @@ export function registerCatalogEnrichmentRoutes(
     await catalogState.saveEnrichmentProposal(toCatalogEnrichmentProposalRecord(record));
   };
   const proposalWithProgress = async (record: ProposalRecord) => {
+    const persistedBatches = await catalogState.readEnrichmentBatches(
+      record.storeId,
+      record.outletId,
+      record.mappingProfileId,
+      record.parseRunId,
+      record.parseRunVersion,
+    );
     return {
       ...proposalResponse(record),
-      progress: completedProposalProgress(record),
+      progress: completedProposalProgress(record, persistedBatches),
     };
   };
   const continuePreparationOnServer = (
@@ -439,7 +473,7 @@ export function registerCatalogEnrichmentRoutes(
       if (!coordinates) {
         return reply.code(400).send({
           code: "catalog.enrichment_request_invalid",
-          title: "Use only the confirmed mapping and staged parse coordinates when reviewing names and categories.",
+          title: "Use the confirmed mapping and current Import Snapshot when preparing the catalog.",
         });
       }
 
@@ -504,21 +538,26 @@ export function registerCatalogEnrichmentRoutes(
         }
       }
 
-      const backend = readDecoratedBackend(app);
-      if (!backend) {
-        return reply.code(503).send({
-          code: "system.dependency_unready",
-          title: "The staged inventory service is unavailable.",
-        });
-      }
-
-      const loaded = await loadProducts(backend, profile, {
-        storeId: request.params.storeId,
-        outletId: request.params.outletId,
-        parseRunId: coordinates.parseRunId,
-        parseRunVersion: coordinates.parseRunVersion,
-        headers: request.headers,
-      });
+      const loaded = profile.importSnapshot
+        ? importModule && authorityProvider
+          ? await loadMaterializedProducts(importModule, authorityProvider, profile, {
+              storeId: request.params.storeId,
+              outletId: request.params.outletId,
+              parseRunId: coordinates.parseRunId,
+              parseRunVersion: coordinates.parseRunVersion,
+            })
+          : failure(
+              503,
+              "catalog.import_snapshot_unavailable",
+              "Durable Import Snapshot preparation is unavailable.",
+            )
+        : await loadLegacyStagedProducts(app, profile, {
+            storeId: request.params.storeId,
+            outletId: request.params.outletId,
+            parseRunId: coordinates.parseRunId,
+            parseRunVersion: coordinates.parseRunVersion,
+            headers: request.headers,
+          });
       if (!loaded.ok) {
         return reply.code(loaded.problem.statusCode).send({
           code: loaded.problem.code,
@@ -1402,7 +1441,14 @@ export async function readCatalogEnrichmentSessionState(
   let progressStateBroken = false;
   if (session.mappingProfileId) {
     if (proposal) {
-      progress = completedProposalProgress(proposal);
+      const batches = await catalogState.readEnrichmentBatches(
+        session.storeId,
+        session.outletId,
+        session.mappingProfileId,
+        session.parseRunId,
+        session.parseRunVersion,
+      );
+      progress = completedProposalProgress(proposal, batches);
     } else {
       const batches = await catalogState.readEnrichmentBatches(
         session.storeId,
@@ -1792,8 +1838,25 @@ function singletonFamily(
 function parseCoordinates(input: ProposalRequest): Coordinates | null {
   if (!isRecord(input)) return null;
   const keys = Object.keys(input).sort();
-  if (keys.length !== 3 || keys[0] !== "mappingProfileId" || keys[1] !== "parseRunId" || keys[2] !== "parseRunVersion") return null;
   if (typeof input.mappingProfileId !== "string" || !input.mappingProfileId.trim()) return null;
+  const snapshotRequest = keys.length === 3 &&
+    keys[0] === "importSnapshotId" &&
+    keys[1] === "importSnapshotVersion" &&
+    keys[2] === "mappingProfileId";
+  if (snapshotRequest) {
+    if (typeof input.importSnapshotId !== "string" || !input.importSnapshotId.trim()) return null;
+    if (typeof input.importSnapshotVersion !== "number" || !Number.isSafeInteger(input.importSnapshotVersion) || input.importSnapshotVersion < 1) return null;
+    return {
+      mappingProfileId: input.mappingProfileId.trim(),
+      parseRunId: input.importSnapshotId.trim(),
+      parseRunVersion: input.importSnapshotVersion,
+    };
+  }
+  const legacyRequest = keys.length === 3 &&
+    keys[0] === "mappingProfileId" &&
+    keys[1] === "parseRunId" &&
+    keys[2] === "parseRunVersion";
+  if (!legacyRequest) return null;
   if (typeof input.parseRunId !== "string" || !input.parseRunId.trim()) return null;
   if (typeof input.parseRunVersion !== "number" || !Number.isSafeInteger(input.parseRunVersion) || input.parseRunVersion < 1) return null;
   return {
@@ -1877,7 +1940,152 @@ function parseAttentionReview(input: AttentionReviewRequest): ParsedAttentionRev
   return null;
 }
 
-async function loadProducts(
+async function loadMaterializedProducts(
+  importModule: ImportModule,
+  authorityProvider: PilotAuthorityProvider,
+  profile: CatalogEnrichmentMappingProfile,
+  input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    parseRunVersion: number;
+  }>,
+): Promise<LoadResult> {
+  if (
+    !profile.importSnapshot ||
+    profile.importSnapshot.snapshotId !== input.parseRunId ||
+    profile.importSnapshot.version !== input.parseRunVersion
+  ) {
+    return failure(409, "mapping.profile_snapshot_mismatch", "The confirmed Mapping Profile belongs to a different Import Snapshot revision.");
+  }
+  if (!isMaterializationProfile(profile)) {
+    return failure(409, "source_sku.mapping_profile_not_snapshot_bound", "Confirm this Import Snapshot Mapping Profile before preparing the catalog.");
+  }
+
+  let authority;
+  try {
+    authority = await authorityProvider();
+  } catch {
+    authority = null;
+  }
+  if (!authority) {
+    return failure(503, "catalog.import_snapshot_authority_unavailable", "The server-owned pilot store context is unavailable.");
+  }
+  if (authority.storeId !== input.storeId || authority.outletId !== input.outletId) {
+    return failure(403, "auth.scope_forbidden", "This Import Snapshot belongs to a different store or outlet.");
+  }
+
+  try {
+    const materialized = await importModule.materializeSourceSkus({
+      authority,
+      snapshotId: profile.importSnapshot.snapshotId,
+      expectedVersion: profile.importSnapshot.version,
+      mappingProfile: profile,
+    });
+    const excludedRows = materialized.rows.filter((row) => row.status === "error");
+    const products: ProductEvidence[] = [];
+    for (const row of materialized.rows) {
+      if (row.status !== "ready") continue;
+      const sourceProductIdentity = row.sourceFacts.sourceProductIdentity?.trim() ?? "";
+      const sourceName = row.normalized.rawName?.trim() ?? "";
+      if (!sourceProductIdentity || !sourceName) {
+        return failure(
+          503,
+          "contract.incompatible",
+          "A materialized Ready Source SKU is missing required identity or name evidence.",
+        );
+      }
+      const sourcePack = materializedPackEvidence(
+        row.presentationEvidence.packSize,
+        row.presentationEvidence.unit,
+      );
+      products.push({
+        productRef: `p${products.length + 1}`,
+        sourceProductIdentity,
+        sourceName,
+        sourceBrand: row.presentationEvidence.brand,
+        sourceCategory: row.presentationEvidence.category,
+        barcode: row.normalized.barcode,
+        ...(sourcePack ? { sourcePack } : {}),
+      });
+    }
+    if (products.length === 0) {
+      return failure(409, "catalog.enrichment_no_understood_products", "No materialized Source SKUs have both a stable source identity and source name to review.");
+    }
+    return {
+      ok: true,
+      products,
+      excludedProductCount: excludedRows.length,
+      excludedProductExamples: excludedRows.slice(0, 5).map((row) => ({
+        sourceRowNumber: row.sourceRowNumber,
+        sourceProductIdentity: row.sourceFacts.sourceProductIdentity,
+        sourceName: row.sourceFacts.rawName,
+        issueCodes: [...new Set(row.errors.map((error) => error.code))],
+      })),
+    };
+  } catch (error) {
+    if (error instanceof ImportModuleNotFound) {
+      return failure(404, "import_snapshot.not_found", "The Import Snapshot was not found for this store and outlet.");
+    }
+    if (error instanceof ImportModuleConflict) {
+      return failure(409, error.code, error.message);
+    }
+    if (error instanceof InvalidImportSelection) {
+      return failure(422, error.code, error.message);
+    }
+    return failure(
+      503,
+      "catalog.import_snapshot_unavailable",
+      "The durable Import Snapshot could not be materialized for catalog preparation.",
+    );
+  }
+}
+
+function isMaterializationProfile(
+  profile: CatalogEnrichmentMappingProfile,
+): profile is CatalogEnrichmentMappingProfile & SourceSkuMappingProfile {
+  return profile.profileVersion === 1 &&
+    profile.confirmationState === "human_confirmed" &&
+    profile.importSnapshot !== undefined &&
+    typeof profile.importSnapshot.snapshotId === "string" &&
+    profile.importSnapshot.snapshotId.length > 0 &&
+    Number.isSafeInteger(profile.importSnapshot.version) &&
+    profile.importSnapshot.version > 0 &&
+    /^sha256:[0-9a-f]{64}$/.test(profile.importSnapshot.sourceShapeHash) &&
+    (profile.sourceProductIdentity.mappedFact === "item_code" ||
+      profile.sourceProductIdentity.mappedFact === "barcode" ||
+      profile.sourceProductIdentity.mappedFact === "source_field");
+}
+
+function materializedPackEvidence(
+  packSize: string | null,
+  unit: string | null,
+): UnderstoodPack | undefined {
+  if (!packSize) return undefined;
+  const pack = understoodPack(packSize);
+  if (pack) return pack;
+  return unit ? understoodPack(`${packSize} ${unit}`) : undefined;
+}
+
+async function loadLegacyStagedProducts(
+  app: FastifyInstance,
+  profile: CatalogEnrichmentMappingProfile,
+  input: Readonly<{
+    storeId: string;
+    outletId: string;
+    parseRunId: string;
+    parseRunVersion: number;
+    headers: IncomingHttpHeaders;
+  }>,
+): Promise<LoadResult> {
+  const backend = readDecoratedBackend(app);
+  if (!backend) {
+    return failure(503, "system.dependency_unready", "The staged inventory service is unavailable.");
+  }
+  return loadProductsFromStagedBackend(backend, profile, input);
+}
+
+async function loadProductsFromStagedBackend(
   backend: SourceSkuPreviewBackend,
   profile: CatalogEnrichmentMappingProfile,
   input: Readonly<{
@@ -2383,6 +2591,7 @@ function enrichmentProgress(
     totalBatches,
     completedBatches: completed.length,
     failedBatches: failed.length,
+    retriedBatches: batches.filter((batch) => batch.attemptCount > 1).length,
     remainingBatches,
   };
 }
@@ -2489,7 +2698,10 @@ async function runEnrichmentPreparationWave(input: Readonly<{
   return { acquired: false, persistedBatches };
 }
 
-function completedProposalProgress(record: Pick<ProposalRecord, "products">): EnrichmentProgress {
+function completedProposalProgress(
+  record: Pick<ProposalRecord, "products">,
+  batches: readonly CatalogEnrichmentBatchRecord[],
+): EnrichmentProgress {
   const totalProducts = record.products.length;
   const totalBatches = enrichmentBatches(record.products).length;
   return {
@@ -2500,6 +2712,7 @@ function completedProposalProgress(record: Pick<ProposalRecord, "products">): En
     totalBatches,
     completedBatches: totalBatches,
     failedBatches: 0,
+    retriedBatches: batches.filter((batch) => batch.attemptCount > 1).length,
     remainingBatches: 0,
   };
 }
@@ -3716,10 +3929,10 @@ function normalizedText(value: string): string | null {
 }
 
 function failure(
-  statusCode: 409,
+  statusCode: LoadProblem["statusCode"],
   code: string,
   title: string,
-): Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }> {
+): Readonly<{ ok: false; problem: LoadProblem }> {
   return { ok: false, problem: { statusCode, code, title } };
 }
 
@@ -3746,11 +3959,14 @@ function incompatibleContract(): Readonly<{ ok: false; problem: SourceSkuPreview
 }
 
 function mappingDriftFailure(): Readonly<{ ok: false; problem: SourceSkuPreviewBackendProblem }> {
-  return failure(
-    409,
-    "mapping.profile_drift_requires_review",
-    "The inventory export shape materially changed. Create and human-confirm a fresh Mapping Profile before reviewing enrichment.",
-  );
+  return {
+    ok: false,
+    problem: {
+      statusCode: 409,
+      code: "mapping.profile_drift_requires_review",
+      title: "The inventory export shape materially changed. Create and human-confirm a fresh Mapping Profile before reviewing enrichment.",
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -607,6 +607,7 @@ async function installGolden40Boundary(
             ...catalogPreparationProgress(300, 3),
             failedProducts: 100,
             failedBatches: 1,
+            retriedBatches: 0,
             remainingBatches: 59,
           };
           return fulfillJson(route, {
@@ -682,6 +683,7 @@ function catalogPreparationProgress(completedProducts: number, completedBatches:
     totalBatches,
     completedBatches,
     failedBatches: 0,
+    retriedBatches: 0,
     remainingBatches: totalBatches - completedBatches,
   };
 }

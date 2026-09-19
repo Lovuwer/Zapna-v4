@@ -118,6 +118,7 @@ describe("catalog enrichment review", () => {
           totalBatches: 60,
           completedBatches: 58,
           failedBatches: 1,
+          retriedBatches: 0,
           remainingBatches: 2,
         },
         problem: { code: "catalog.enrichment_provider_invalid_response", title: "One preparation batch needs retry.", retryable: true },
@@ -152,6 +153,7 @@ describe("catalog enrichment review", () => {
           totalBatches: 60,
           completedBatches: 60,
           failedBatches: 0,
+          retriedBatches: 0,
           remainingBatches: 0,
         },
       }}
