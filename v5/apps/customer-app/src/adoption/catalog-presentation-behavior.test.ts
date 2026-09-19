@@ -8,12 +8,33 @@ type HostProps = React.PropsWithChildren<Record<string, unknown>>;
 const host = (name: string) => React.forwardRef<unknown, HostProps>(
   ({ children, ...props }, ref) => React.createElement(name, { ...props, ref }, children),
 );
+class TestExpoEventEmitter {
+  addListener() { return { remove: () => undefined }; }
+  removeAllListeners() {}
+  emit() {}
+}
 const testGlobals = globalThis as typeof globalThis & {
   IS_REACT_ACT_ENVIRONMENT: boolean;
   __DEV__: boolean;
+  expo: Record<string, unknown>;
 };
 testGlobals.IS_REACT_ACT_ENVIRONMENT = true;
 testGlobals.__DEV__ = false;
+testGlobals.expo = {
+  EventEmitter: TestExpoEventEmitter,
+  NativeModule: TestExpoEventEmitter,
+  SharedObject: TestExpoEventEmitter,
+  SharedRef: TestExpoEventEmitter,
+  modules: {},
+  uuidv4: () => '00000000-0000-4000-8000-000000000000',
+  uuidv5: () => '00000000-0000-5000-8000-000000000000',
+  getViewConfig: () => ({}),
+  reloadAppAsync: async () => undefined,
+  installOnUIRuntime: () => undefined,
+  expoModulesCoreVersion: undefined,
+  cacheDir: undefined,
+  documentsDir: undefined,
+};
 
 const animationBuilder = {
   duration: () => animationBuilder,
@@ -27,7 +48,21 @@ mock.module('react-native', {
   namedExports: {
     BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
     Dimensions: { get: () => ({ width: 1080, height: 2340 }) },
-    Platform: { OS: 'web' },
+    Platform: {
+      OS: 'web',
+      select: <T>(values: { web?: T; default?: T }) => values.web ?? values.default,
+    },
+    NativeModules: {},
+    TurboModuleRegistry: { get: () => null },
+    NativeEventEmitter: class {
+      addListener() { return { remove: () => undefined }; }
+      listenerCount() { return 0; }
+      listeners() { return []; }
+      removeAllListeners() {}
+      emit() {}
+    },
+    UIManager: { getViewManagerConfig: () => null },
+    findNodeHandle: () => null,
     Pressable: host('Pressable'),
     Text: host('Text'),
     View: host('View'),
