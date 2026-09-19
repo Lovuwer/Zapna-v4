@@ -171,7 +171,7 @@ export function createCatalogPublicationClient(options: Readonly<{
         input.signal,
       );
       if (!result.ok) return result;
-      const preview = parsePreview(result.data);
+      const preview = parseCatalogPublicationPreview(result.data);
       if (!preview || preview.mappingProfileId !== input.mappingProfileId || preview.parseRunId !== input.parseRunId || preview.parseRunVersion !== input.parseRunVersion) {
         return { ok: false, problem: { code: "contract.incompatible", title: "The import preview does not match the current staged import.", retryable: false } };
       }
@@ -226,7 +226,7 @@ function scopePath(scope: Readonly<{ storeId: string; outletId: string }>, resou
   return `/api/v1/stores/${encodeURIComponent(scope.storeId)}/outlets/${encodeURIComponent(scope.outletId)}/operator/${resource}`;
 }
 
-function parsePreview(input: unknown): CatalogPublicationPreview | null {
+export function parseCatalogPublicationPreview(input: unknown): CatalogPublicationPreview | null {
   if (!isRecord(input) || !hexHash(input.importId) || !hexHash(input.previewToken) || typeof input.mappingProfileId !== "string" || typeof input.parseRunId !== "string" || !positiveInteger(input.parseRunVersion) || !isRecord(input.summary) || !isRecord(input.customerPreview) || !Array.isArray(input.rows)) return null;
   const summary = input.summary;
   const countKeys = ["createdListings", "priceMrpChanges", "stockChanges", "newlyUnavailable", "enrichmentExceptions", "validationFailures", "quarantinedConflicts", "anomalies"] as const;

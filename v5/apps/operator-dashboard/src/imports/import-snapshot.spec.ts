@@ -13,6 +13,7 @@ const PILOT_AUTHORITY = {
     "catalog.import.run.create",
     "catalog.import.run.read",
     "catalog.import.validate",
+    "catalog.import.apply",
     "mapping.run.create",
     "mapping.suggestion.review",
     "mapping.profile.create",
@@ -109,7 +110,7 @@ test.afterEach(async () => {
   else process.env.GEMINI_MODEL = originalModel;
 });
 
-test("first catalog confirms mapping, materializes Source SKUs, and resumes after reload", async ({ page }) => {
+test("first catalog reviews, previews, publishes only Ready products, and restores success after reload", async ({ page }) => {
   const boundary = await installRealApiAlias(page);
   await page.goto("/operator/imports");
 
@@ -155,7 +156,7 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
 
   await expect(page.getByRole("heading", { level: 1, name: "Source SKUs ready for preparation" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
-  await expect(page.getByText(/2 ready/)).toBeVisible();
+  await expect(page.getByText(/2 ready/).first()).toBeVisible();
   await expect(page.getByText(/1 needs attention/)).toBeVisible();
   await expect(page.getByText(/does not match the selected header column count/i)).toBeVisible();
   await expect(page.getByText(/AI does not create or change item identity, price, MRP, or stock/i)).toBeVisible();
@@ -172,8 +173,14 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   }));
 
   await page.getByRole("button", { name: "Prepare catalog" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
-  await expect(page.getByText(/catalog preparation is complete and saved/i)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Review products" })).toBeVisible();
+  const outcomes = page.getByLabel("Catalog product outcomes");
+  await expect(outcomes).toContainText("Ready2 products");
+  await expect(outcomes).toContainText("Needs attention0 products");
+  await expect(outcomes).toContainText("Excluded1 row");
+  await expect(page.getByText(/column count mismatch/i).last()).toBeVisible();
+  await expect(page.getByText(/missing price/i).last()).toBeVisible();
+  await expect(page.getByText(/missing stock/i).last()).toBeVisible();
   expect(enrichmentProviderCalls).toBe(1);
   expect(
     boundary.apiCalls.some((call) =>
@@ -187,10 +194,33 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
   });
   expect(boundary.catalogPreparationPayload).not.toHaveProperty("parseRunId");
 
+  await page.getByRole("button", { name: "Continue with 2 Ready products" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Preview and publish" })).toBeVisible();
+  await page.getByRole("button", { name: "Preview customer catalog" }).click();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
+  const previewSummary = page.getByLabel("Catalog review summary");
+  await expect(previewSummary).toContainText("Ready2");
+  await expect(previewSummary).toContainText("Needs attention0");
+  await expect(previewSummary).toContainText("Excluded1");
+  await expect(page.getByText("Milk", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText("Bread", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText("₹28", { exact: true })).toBeVisible();
+  await expect(page.getByText("In stock", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish 2 products" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Publish 2 products" }).click();
+  await expect(page.getByText("2 products are live", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo this import" })).toHaveCount(0);
+  const publicationCallsBeforeReload = boundary.apiCalls.filter(
+    (call) => call.method === "POST" && call.path.endsWith("/catalog-publications"),
+  ).length;
+
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Your catalog is live" })).toBeVisible();
+  await expect(page.getByText("2 products are live", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo this import" })).toHaveCount(0);
   await expect(page.getByText("stock.csv", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(/2 ready/)).toBeVisible();
+  await expect(page.getByText(/2 ready/).first()).toBeVisible();
   expect(boundary.currentReads).toBeGreaterThanOrEqual(2);
   expect(boundary.ownerPreparationReads).toBeGreaterThanOrEqual(2);
   expect(providerCalls).toBe(2);
@@ -201,6 +231,9 @@ test("first catalog confirms mapping, materializes Source SKUs, and resumes afte
         call.path === "/api/v1/operator/import-snapshots",
     ),
   ).toHaveLength(1);
+  expect(boundary.apiCalls.filter(
+    (call) => call.method === "POST" && call.path.endsWith("/catalog-publications"),
+  )).toHaveLength(publicationCallsBeforeReload);
   expect(
     boundary.apiCalls.some(({ path }) =>
       /\/uploads(?:\/|$)|parse-runs/.test(path)
@@ -237,8 +270,8 @@ test("failed durable preparation survives reload and waits for explicit retry", 
   expect(enrichmentProviderCalls).toBe(1);
 
   await page.getByRole("button", { name: "Try preparation again" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
-  await expect(page.getByText(/1 preparation group retried from saved progress/i)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Review products" })).toBeVisible();
+  await expect(page.getByLabel("Catalog product outcomes")).toContainText("Ready2 products");
   expect(enrichmentProviderCalls).toBe(2);
   expect(
     boundary.apiCalls.filter((call) =>
@@ -312,7 +345,7 @@ test("@a11y real V5 detected-table review has no serious accessibility violation
   ).toEqual([]);
 });
 
-test("@a11y completed durable catalog preparation has no serious accessibility violations", async ({ page }) => {
+test("@a11y completed review and customer preview have no serious accessibility violations", async ({ page }) => {
   await installRealApiAlias(page);
   await page.goto("/operator/imports");
   await page.getByLabel("Inventory file").setInputFiles({
@@ -329,8 +362,10 @@ test("@a11y completed durable catalog preparation has no serious accessibility v
   await page.getByRole("button", { name: "Confirm mapping" }).click();
   await expect(page.getByRole("heading", { name: "Preview validated Source SKUs" })).toBeVisible();
   await page.getByRole("button", { name: "Prepare catalog" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Catalog preparation complete" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Preparing your catalog" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Review products" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue with 2 Ready products" }).click();
+  await page.getByRole("button", { name: "Preview customer catalog" }).click();
+  await expect(page.getByRole("heading", { name: "Preview your customer store" })).toBeVisible();
 
   const results = await new AxeBuilder({ page }).analyze();
   expect(

@@ -2,6 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CatalogEnrichmentProposal } from "./catalog-enrichment";
+import type { CatalogPublicationPreview } from "./catalog-publication";
 import { ImportSnapshotRoute } from "./import-snapshot-route";
 import type { ImportSnapshot, ImportSnapshotClient } from "./import-snapshot-client";
 
@@ -50,7 +52,8 @@ const suggestedPreview = {
 
 function mappingClientDefaults(): Pick<
   ImportSnapshotClient,
-  "readMappingState" | "proposeMapping" | "confirmMapping" | "materializeSourceSkus" | "readPreparation" | "prepareCatalog"
+  "readMappingState" | "proposeMapping" | "confirmMapping" | "materializeSourceSkus" | "readPreparation" | "prepareCatalog" |
+  "reviewCatalogAttention" | "acceptCatalogReady" | "previewCatalogPublication" | "publishCatalogPublication"
 > {
   return {
     readMappingState: vi.fn(async ({ snapshot }) => ({
@@ -82,6 +85,10 @@ function mappingClientDefaults(): Pick<
       },
     })),
     prepareCatalog: vi.fn(async () => { throw new Error("unexpected catalog preparation"); }),
+    reviewCatalogAttention: vi.fn(async () => { throw new Error("unexpected catalog attention review"); }),
+    acceptCatalogReady: vi.fn(async () => { throw new Error("unexpected Ready acceptance"); }),
+    previewCatalogPublication: vi.fn(async () => { throw new Error("unexpected catalog preview"); }),
+    publishCatalogPublication: vi.fn(async () => { throw new Error("unexpected catalog publication"); }),
   };
 }
 
@@ -164,6 +171,167 @@ const sourceSkuPreview = {
   ],
   page: { pageSize: 100 },
 } as const;
+
+const completedCatalogProposal = {
+  proposalId: "catalog-proposal-97",
+  mappingProfileId: confirmedProfile.mappingProfileId,
+  parseRunId: ready.snapshotId,
+  parseRunVersion: ready.version,
+  taxonomy: [{
+    categoryId: "chips-namkeens",
+    displayName: "Chips & Namkeens",
+    parentCategoryId: null,
+  }],
+  products: {
+    summary: { ready: 1, attention: 0, excluded: 1 },
+    readyExamples: [{
+      sourceProductIdentity: "1001",
+      sourceName: "Milk",
+      displayName: "Milk",
+      categoryId: "chips-namkeens",
+      familyName: "Milk",
+      variantLabel: "Milk",
+    }],
+    excludedExamples: [{
+      sourceRowNumber: 3,
+      sourceProductIdentity: "1002",
+      sourceName: "Bread",
+      issueCodes: ["import_snapshot.source_row_column_count_mismatch"],
+    }],
+  },
+  names: {
+    summary: { ready: 1, attention: 0 },
+    examples: [{
+      sourceProductIdentity: "1001",
+      sourceName: "Milk",
+      displayName: "Milk",
+      confidence: 0.99,
+      status: "ready",
+      canAcceptProposal: true,
+    }],
+    attention: [],
+  },
+  categories: {
+    summary: { ready: 1, attention: 0 },
+    sourceCategoryMappings: [],
+    individualMappings: [{
+      sourceProductIdentity: "1001",
+      sourceName: "Milk",
+      categoryId: "chips-namkeens",
+      confidence: 0.99,
+      status: "ready",
+    }],
+    attention: [],
+  },
+  families: {
+    summary: {
+      sourceSkus: 1,
+      proposedProducts: 1,
+      additionalVariants: 0,
+      confidentFamilies: 1,
+      attentionFamilies: 0,
+    },
+    examples: [{
+      familyRef: "family-1",
+      displayName: "Milk",
+      confidence: 0.99,
+      status: "ready",
+      canAcceptProposal: true,
+      members: [{
+        sourceProductIdentity: "1001",
+        sourceName: "Milk",
+        variantLabel: "Milk",
+        canSeparate: true,
+      }],
+    }],
+    attention: [],
+  },
+  references: {
+    summary: { matching: 0, conflicts: 0 },
+    examples: [],
+    conflicts: [],
+  },
+  progress: {
+    stage: "ready_for_review",
+    totalProducts: 1,
+    completedProducts: 1,
+    failedProducts: 0,
+    totalBatches: 1,
+    completedBatches: 1,
+    failedBatches: 0,
+    retriedBatches: 0,
+    remainingBatches: 0,
+  },
+} satisfies CatalogEnrichmentProposal;
+
+const acceptedCatalogReview = {
+  enrichmentReviewId: "review-97",
+  accepted: { names: 1, categories: 1, families: 1, publishableProducts: 1 },
+  attention: { names: 0, categories: 0, families: 0 },
+} as const;
+
+const customerCatalogPreview = {
+  importId: "a".repeat(64),
+  previewToken: "b".repeat(64),
+  mappingProfileId: confirmedProfile.mappingProfileId,
+  parseRunId: ready.snapshotId,
+  parseRunVersion: ready.version,
+  summary: {
+    createdListings: 1,
+    priceMrpChanges: 0,
+    stockChanges: 0,
+    newlyUnavailable: 0,
+    enrichmentExceptions: 0,
+    validationFailures: 1,
+    quarantinedConflicts: 0,
+    anomalies: 0,
+  },
+  customerPreview: {
+    readyListingCount: 1,
+    products: [{
+      id: "product-1",
+      name: "Milk",
+      images: [],
+      categoryId: "chips-namkeens",
+      etaMins: 20,
+      soldOut: false,
+      variants: [{
+        id: "variant-1",
+        label: "Milk",
+        price: 2800,
+        mrp: 3000,
+        displayPrice: "₹28",
+        displayOriginalPrice: "₹30",
+        displayDiscount: "7% off",
+        unitLabel: "Milk",
+        inStock: true,
+      }],
+    }],
+  },
+  rows: [{
+    sourceRowNumber: 2,
+    sourceProductIdentity: "1001",
+    kind: "created_listing",
+    before: null,
+    after: {
+      sellingPricePaise: 2800,
+      mrpPaise: 3000,
+      stockQuantity: 4,
+      onlineStockQuantity: 4,
+      available: true,
+    },
+    changes: ["price_mrp", "stock", "availability"],
+    anomalies: [],
+  }, {
+    sourceRowNumber: 3,
+    sourceProductIdentity: "1002",
+    kind: "validation_failure",
+    before: null,
+    after: null,
+    changes: [],
+    anomalies: [],
+  }],
+} satisfies CatalogPublicationPreview;
 
 describe("ImportSnapshotRoute", () => {
   afterEach(() => {
@@ -742,6 +910,188 @@ describe("ImportSnapshotRoute", () => {
     expect(screen.getByLabelText("Catalog preparation progress")).toHaveTextContent(/1\s*preparation group\s*retried from saved progress/i);
     expect(prepareCatalog).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { name: /review products/i })).toBeNull();
+  });
+
+  it("restores completed preparation into the summary-first catalog review", async () => {
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readMappingState: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Stable store identity.",
+            example: "Example from this export: 1001",
+          },
+          mappingProposal,
+          mappingProfile: confirmedProfile,
+        },
+      })),
+      materializeSourceSkus: vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview })),
+      readPreparation: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          state: "complete" as const,
+          mappingProfileId: confirmedProfile.mappingProfileId,
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          progress: completedCatalogProposal.progress!,
+          proposal: completedCatalogProposal,
+        },
+      })),
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Review products" })).toBeTruthy();
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent(/Ready\s*1 product/i);
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent(/Needs attention\s*0 products/i);
+    expect(screen.getByLabelText("Catalog product outcomes")).toHaveTextContent(/Excluded\s*1 row/i);
+    expect(screen.getAllByText(/source row has fewer columns than the confirmed inventory table/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Continue with 1 Ready product" })).toBeEnabled();
+  });
+
+  it("bulk-accepts Ready products, previews the real customer projection, and publishes the Ready subset", async () => {
+    const acceptCatalogReady = vi.fn(async () => ({ ok: true as const, data: acceptedCatalogReview }));
+    const previewCatalogPublication = vi.fn(async () => ({ ok: true as const, data: customerCatalogPreview }));
+    const publishCatalogPublication = vi.fn(async () => ({
+      ok: true as const,
+      data: { importId: customerCatalogPreview.importId },
+    }));
+    const client = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readMappingState: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Stable store identity.",
+            example: "Example from this export: 1001",
+          },
+          mappingProposal,
+          mappingProfile: confirmedProfile,
+        },
+      })),
+      materializeSourceSkus: vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview })),
+      readPreparation: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          state: "complete" as const,
+          mappingProfileId: confirmedProfile.mappingProfileId,
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          progress: completedCatalogProposal.progress!,
+          proposal: completedCatalogProposal,
+        },
+      })),
+      acceptCatalogReady,
+      reviewCatalogAttention: vi.fn(async () => ({ ok: true as const, data: completedCatalogProposal })),
+      previewCatalogPublication,
+      publishCatalogPublication,
+    } as unknown as ImportSnapshotClient;
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    const continueReady = await screen.findByRole("button", { name: "Continue with 1 Ready product" });
+    expect(continueReady).toBeEnabled();
+    fireEvent.click(continueReady);
+    await waitFor(() => expect(acceptCatalogReady).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      proposalId: completedCatalogProposal.proposalId,
+    })));
+
+    expect(await screen.findByRole("heading", { name: "Preview your customer store" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preview customer catalog" }));
+    await waitFor(() => expect(previewCatalogPublication).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      mappingProfileId: confirmedProfile.mappingProfileId,
+      enrichmentReviewId: acceptedCatalogReview.enrichmentReviewId,
+    })));
+
+    await waitFor(() => expect(screen.getAllByText("Milk").length).toBeGreaterThan(0));
+    expect(screen.getByText("₹28")).toBeTruthy();
+    expect(screen.getByText("In stock")).toBeTruthy();
+    expect(screen.getByLabelText("Catalog review summary")).toHaveTextContent(/Ready\s*1/i);
+    expect(screen.getByLabelText("Catalog review summary")).toHaveTextContent(/Excluded\s*1/i);
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish 1 product" }));
+    await waitFor(() => expect(publishCatalogPublication).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      preview: customerCatalogPreview,
+      enrichmentReviewId: acceptedCatalogReview.enrichmentReviewId,
+    })));
+    expect(await screen.findByText("1 product is live")).toBeTruthy();
+  });
+
+  it("restores a successfully published catalog after reload without republishing", async () => {
+    const previewCatalogPublication = vi.fn(async () => ({ ok: true as const, data: customerCatalogPreview }));
+    const publishCatalogPublication = vi.fn(async () => {
+      throw new Error("reload must not publish again");
+    });
+    const client: ImportSnapshotClient = {
+      ...mappingClientDefaults(),
+      upload: vi.fn(async () => ({ ok: true as const, data: awaiting })),
+      readCurrent: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readTablePreview: vi.fn(async () => ({ ok: true as const, data: suggestedPreview })),
+      selectTable: vi.fn(async () => ({ ok: true as const, data: ready })),
+      readMappingState: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          sourceProductIdentityRecommendation: {
+            sourceHeader: "Item Code",
+            recommendation: "Recommended: Item Code",
+            explanation: "Stable store identity.",
+            example: "Example from this export: 1001",
+          },
+          mappingProposal,
+          mappingProfile: confirmedProfile,
+        },
+      })),
+      materializeSourceSkus: vi.fn(async () => ({ ok: true as const, data: sourceSkuPreview })),
+      readPreparation: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          state: "complete" as const,
+          mappingProfileId: confirmedProfile.mappingProfileId,
+          importSnapshotId: ready.snapshotId,
+          importSnapshotVersion: ready.version,
+          progress: completedCatalogProposal.progress!,
+          proposal: completedCatalogProposal,
+          accepted: acceptedCatalogReview,
+          currentPublication: { importId: customerCatalogPreview.importId },
+        },
+      })),
+      previewCatalogPublication,
+      publishCatalogPublication,
+    };
+
+    render(<ImportSnapshotRoute runtimeInput={{ apiOrigin: "https://api.example.test" }} client={client} />);
+
+    await waitFor(() => expect(previewCatalogPublication).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: ready,
+      mappingProfileId: confirmedProfile.mappingProfileId,
+      enrichmentReviewId: acceptedCatalogReview.enrichmentReviewId,
+    })));
+    expect(await screen.findByText("1 product is live")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Your catalog is live" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Publish 1 product" })).toBeNull();
+    expect(publishCatalogPublication).not.toHaveBeenCalled();
   });
 
 });

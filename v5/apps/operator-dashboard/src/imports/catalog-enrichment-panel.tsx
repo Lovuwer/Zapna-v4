@@ -119,12 +119,12 @@ export function CatalogEnrichmentPanel({
       <p className="section-label">Excluded source rows</p>
       <h3 id="excluded-product-examples-title">Invalid source evidence stays out</h3>
       <ul>{proposal.products.excludedExamples.map((product) => <li key={`${product.sourceRowNumber}:${product.sourceProductIdentity ?? "missing"}`}>
-        <strong>Row {product.sourceRowNumber}{product.sourceName ? ` · ${product.sourceName}` : ""}</strong><span>{product.issueCodes.join(", ")}</span>
+        <strong>Row {product.sourceRowNumber}{product.sourceName ? ` · ${product.sourceName}` : ""}</strong><span>{product.issueCodes.map(friendlySourceIssue).join(" · ")}</span>
       </li>)}</ul>
     </section> : null}
 
     <div className="action-row catalog-review-primary-action">
-      <button type="button" className="action-button" disabled={state.busy || state.accepted !== undefined || proposal.products.summary.ready === 0} onClick={onAcceptReady}>
+      <button type="button" className="action-button" disabled={!enabled || state.busy || state.accepted !== undefined || proposal.products.summary.ready === 0} onClick={onAcceptReady}>
         Continue with {proposal.products.summary.ready.toLocaleString()} Ready product{proposal.products.summary.ready === 1 ? "" : "s"}
       </button>
     </div>
@@ -141,6 +141,26 @@ export function CatalogEnrichmentPanel({
       <button type="button" disabled={state.busy} onClick={onReview}>{state.busy ? "Working…" : "Review again"}</button>
     </div>
   </section>;
+}
+
+function friendlySourceIssue(code: string): string {
+  switch (code) {
+    case "import_snapshot.source_row_column_count_mismatch":
+      return "Source row has fewer columns than the confirmed inventory table.";
+    case "catalog_import.missing_required_field":
+      return "A required source value is missing.";
+    case "catalog_import.invalid_money":
+      return "A price or MRP value is invalid.";
+    case "catalog_import.invalid_stock":
+      return "The stock value is invalid.";
+    case "catalog_import.price_above_mrp":
+      return "Selling price is higher than MRP.";
+    default:
+      return code
+        .replace(/^[^.]+\./, "")
+        .replace(/[_-]+/g, " ")
+        .replace(/^./, (letter) => letter.toUpperCase()) + ".";
+  }
 }
 
 function CatalogReviewSummary({ proposal }: { proposal: CatalogEnrichmentProposal }) {
@@ -176,7 +196,13 @@ function CatalogAttentionQueue({
   busy: boolean;
   onReviewAttention(review: CatalogEnrichmentAttentionReview): void;
 }) {
-  return <div className="catalog-attention-queue" aria-label="Catalog exceptions">
+  const hasExceptions =
+    proposal.names.attention.length > 0 ||
+    proposal.categories.attention.length > 0 ||
+    proposal.families.attention.length > 0;
+  if (!hasExceptions) return null;
+
+  return <section className="catalog-attention-queue" aria-label="Catalog exceptions">
     {proposal.names.attention.length > 0 ? <div>
       <p className="section-label">Name exceptions</p>
       <ul>{proposal.names.attention.map((item) => <li key={item.sourceProductIdentity}>
@@ -218,7 +244,7 @@ function CatalogAttentionQueue({
         </div>
       </li>)}</ul>
     </div> : null}
-  </div>;
+  </section>;
 }
 
 function CatalogInspectionEvidence({

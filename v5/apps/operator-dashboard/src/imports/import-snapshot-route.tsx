@@ -20,8 +20,10 @@ import {
 } from "./mapping-profile-review-panel";
 import { SourceSkuPreviewPanel } from "./source-sku-preview-panel";
 import type { SourceSkuPreviewViewState } from "./source-sku-preview";
-import { CatalogPreparationPanel } from "./catalog-enrichment-panel";
-import type { CatalogEnrichmentViewState } from "./catalog-enrichment";
+import { CatalogEnrichmentPanel, CatalogPreparationPanel } from "./catalog-enrichment-panel";
+import type { CatalogEnrichmentAttentionReview, CatalogEnrichmentViewState } from "./catalog-enrichment";
+import { CatalogPublicationPanel } from "./catalog-publication-panel";
+import type { CatalogPublicationViewState } from "./catalog-publication";
 
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
@@ -56,6 +58,8 @@ export function ImportSnapshotRoute({
   const [mappingReview, setMappingReview] = useState<MappingProfileReviewViewState>({});
   const [sourceSkuPreview, setSourceSkuPreview] = useState<SourceSkuPreviewViewState>({});
   const [preparation, setPreparation] = useState<ImportSnapshotPreparationState | null>(null);
+  const [catalogReview, setCatalogReview] = useState<CatalogEnrichmentViewState>({});
+  const [publication, setPublication] = useState<CatalogPublicationViewState>({});
   const previewGeneration = useRef(0);
   const previewQueue = useRef<Promise<void>>(Promise.resolve());
   const previewMounted = useRef(false);
@@ -91,6 +95,8 @@ export function ImportSnapshotRoute({
         setMappingReview({});
         setSourceSkuPreview({});
         setPreparation(null);
+        setCatalogReview({});
+        setPublication({});
         applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
       })
       .catch((error) => {
@@ -175,6 +181,8 @@ export function ImportSnapshotRoute({
       setMappingReview({});
       setSourceSkuPreview({});
       setPreparation(null);
+      setCatalogReview({});
+      setPublication({});
       return;
     }
     const lifecycle = new AbortController();
@@ -235,6 +243,57 @@ export function ImportSnapshotRoute({
     return () => lifecycle.abort();
   }, [client, snapshot]);
 
+  useEffect(() => {
+    if (!preparation?.proposal) {
+      if (preparation?.state !== "complete") {
+        setCatalogReview({});
+        setPublication({});
+      }
+      return;
+    }
+    setCatalogReview((current) => {
+      if (
+        current.proposal?.proposalId === preparation.proposal!.proposalId &&
+        current.accepted &&
+        !preparation.accepted
+      ) return current;
+      return {
+        proposal: preparation.proposal!,
+        ...(preparation.accepted ? { accepted: preparation.accepted } : {}),
+      };
+    });
+  }, [preparation]);
+
+  useEffect(() => {
+    if (
+      !client ||
+      !snapshot ||
+      !mappingReview.confirmed ||
+      !preparation?.accepted ||
+      !preparation.currentPublication
+    ) return;
+    const lifecycle = new AbortController();
+    void client.previewCatalogPublication({
+      snapshot,
+      mappingProfileId: mappingReview.confirmed.mappingProfileId,
+      enrichmentReviewId: preparation.accepted.enrichmentReviewId,
+      signal: lifecycle.signal,
+    }).then((result) => {
+      if (lifecycle.signal.aborted) return;
+      if (!result.ok) {
+        setPublication({ problem: result.problem });
+        return;
+      }
+      setPublication({
+        preview: result.data,
+        ...(result.data.importId === preparation.currentPublication!.importId
+          ? { applied: preparation.currentPublication! }
+          : {}),
+      });
+    });
+    return () => lifecycle.abort();
+  }, [client, snapshot, mappingReview.confirmed, preparation?.accepted, preparation?.currentPublication]);
+
   if (!runtime && !injectedClient) {
     return <BoundaryMessage
       title="Workspace configuration is unavailable."
@@ -266,9 +325,11 @@ export function ImportSnapshotRoute({
       }
       setSourceProductIdentity("");
       setIdentityRecommendation(null);
-      setMappingReview({});
-      setSourceSkuPreview({});
-      setPreparation(null);
+        setMappingReview({});
+        setSourceSkuPreview({});
+        setPreparation(null);
+        setCatalogReview({});
+        setPublication({});
       applySnapshot(result.data, setSnapshot, setSelectedSheetName, setHeaderRowNumber);
     } catch (error) {
       if (!isAbortError(error)) {
@@ -347,6 +408,8 @@ export function ImportSnapshotRoute({
         return;
       }
       setPreparation(null);
+      setCatalogReview({});
+      setPublication({});
       setMappingReview({ proposal: result.data.proposal });
     } catch (error) {
       if (!isAbortError(error)) {
@@ -428,10 +491,77 @@ export function ImportSnapshotRoute({
     );
   }
 
+  async function reviewCatalogAttention(review: CatalogEnrichmentAttentionReview) {
+    if (!snapshot || !catalogReview.proposal) return;
+    setCatalogReview((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await client!.reviewCatalogAttention({
+      snapshot,
+      proposalId: catalogReview.proposal.proposalId,
+      review,
+    });
+    if (!result.ok) {
+      setCatalogReview((current) => ({ ...current, busy: false, problem: result.problem }));
+      return;
+    }
+    setCatalogReview({ proposal: result.data });
+    setPublication({});
+  }
+
+  async function acceptCatalogReady() {
+    if (!snapshot || !catalogReview.proposal) return;
+    setCatalogReview((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await client!.acceptCatalogReady({
+      snapshot,
+      proposalId: catalogReview.proposal.proposalId,
+    });
+    if (!result.ok) {
+      setCatalogReview((current) => ({ ...current, busy: false, problem: result.problem }));
+      return;
+    }
+    setCatalogReview((current) => ({
+      ...(current.proposal ? { proposal: current.proposal } : {}),
+      accepted: result.data,
+    }));
+    setPublication({});
+  }
+
+  async function previewCatalogPublication() {
+    if (!snapshot || !mappingReview.confirmed || !catalogReview.accepted) return;
+    setPublication((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await client!.previewCatalogPublication({
+      snapshot,
+      mappingProfileId: mappingReview.confirmed.mappingProfileId,
+      enrichmentReviewId: catalogReview.accepted.enrichmentReviewId,
+    });
+    if (!result.ok) {
+      setPublication((current) => ({ ...current, busy: false, problem: result.problem }));
+      return;
+    }
+    setPublication({ preview: result.data });
+  }
+
+  async function publishCatalogPublication() {
+    if (!snapshot || !catalogReview.accepted || !publication.preview) return;
+    setPublication((current) => ({ ...current, busy: true, problem: undefined }));
+    const result = await client!.publishCatalogPublication({
+      snapshot,
+      preview: publication.preview,
+      enrichmentReviewId: catalogReview.accepted.enrichmentReviewId,
+    });
+    if (!result.ok) {
+      setPublication((current) => ({ ...current, busy: false, problem: result.problem }));
+      return;
+    }
+    setPublication((current) => ({
+      ...(current.preview ? { preview: current.preview } : {}),
+      applied: result.data,
+    }));
+  }
+
   const stageKey = loading
     ? "snapshot-loading"
     : snapshot?.state === "ready_for_mapping"
-      ? `${snapshot.state}:${preparation?.state ?? "mapping"}`
+      ? `${snapshot.state}:${publication.applied ? "live" : catalogReview.accepted ? "preview" : preparation?.state ?? "mapping"}`
       : snapshot?.state ?? "snapshot-upload";
   const title = loading
     ? "Loading inventory setup"
@@ -444,7 +574,13 @@ export function ImportSnapshotRoute({
             : preparation?.state === "retry_required"
               ? "Catalog preparation needs another try"
               : preparation?.state === "complete"
-                ? "Catalog preparation complete"
+                ? preparation.proposal
+                  ? publication.applied
+                    ? "Your catalog is live"
+                    : catalogReview.accepted
+                      ? "Preview and publish"
+                      : "Review products"
+                  : "Catalog preparation complete"
                 : "Source SKUs ready for preparation"
           : mappingReview.proposal
             ? "Review mapping"
@@ -453,7 +589,7 @@ export function ImportSnapshotRoute({
 
   return <CatalogSetupShell
     stageKey={stageKey}
-    currentStage={0}
+    currentStage={publication.applied || catalogReview.accepted ? 2 : preparation?.state === "complete" && preparation.proposal ? 1 : 0}
     stages={setupStages}
     title={title}
     storeLabel={snapshot?.scope.storeId ?? "Catalog setup"}
@@ -490,11 +626,17 @@ export function ImportSnapshotRoute({
               mappingReview={mappingReview}
               sourceSkuPreview={sourceSkuPreview}
               preparation={preparation}
+              catalogReview={catalogReview}
+              publication={publication}
               onSourceProductIdentity={setSourceProductIdentity}
               onReview={(acknowledged) => { void reviewMapping(acknowledged); }}
               onConfirm={(mappings) => { void confirmMapping(mappings); }}
               onMaterialize={(cursor) => { void materializeSourceSkus(cursor); }}
               onPrepare={() => { void prepareCatalog(); }}
+              onReviewCatalogAttention={(review) => { void reviewCatalogAttention(review); }}
+              onAcceptCatalogReady={() => { void acceptCatalogReady(); }}
+              onPreviewCatalog={() => { void previewCatalogPublication(); }}
+              onPublishCatalog={() => { void publishCatalogPublication(); }}
               onReplace={(file) => { void upload(file); }}
             />
           : <UploadStep busy={busy} problem={problem} onFile={(file) => { void upload(file); }} />}
@@ -602,11 +744,17 @@ function ReadyForMappingStep({
   mappingReview,
   sourceSkuPreview,
   preparation,
+  catalogReview,
+  publication,
   onSourceProductIdentity,
   onReview,
   onConfirm,
   onMaterialize,
   onPrepare,
+  onReviewCatalogAttention,
+  onAcceptCatalogReady,
+  onPreviewCatalog,
+  onPublishCatalog,
   onReplace,
 }: {
   snapshot: ImportSnapshot;
@@ -617,11 +765,17 @@ function ReadyForMappingStep({
   mappingReview: MappingProfileReviewViewState;
   sourceSkuPreview: SourceSkuPreviewViewState;
   preparation: ImportSnapshotPreparationState | null;
+  catalogReview: CatalogEnrichmentViewState;
+  publication: CatalogPublicationViewState;
   onSourceProductIdentity(value: string): void;
   onReview(acknowledged: boolean): void;
   onConfirm(mappings: readonly MappingDecision[]): void;
   onMaterialize(cursor?: string): void;
   onPrepare(): void;
+  onReviewCatalogAttention(review: CatalogEnrichmentAttentionReview): void;
+  onAcceptCatalogReady(): void;
+  onPreviewCatalog(): void;
+  onPublishCatalog(): void;
   onReplace(file: File): void;
 }) {
   const selection = snapshot.selection;
@@ -674,11 +828,31 @@ function ReadyForMappingStep({
       state={sourceSkuPreview}
       onPreview={onMaterialize}
     /> : null}
-    {mappingReview.confirmed && sourceSkuPreview.data ? <CatalogPreparationPanel
-      enabled={!busy}
-      state={preparationViewState(preparation)}
-      onReview={onPrepare}
-    /> : null}
+    {mappingReview.confirmed && sourceSkuPreview.data
+      ? preparation?.state === "complete" && preparation.proposal
+        ? <>
+          <CatalogEnrichmentPanel
+            enabled={!busy}
+            state={catalogReview}
+            onReview={onPrepare}
+            onReviewAttention={onReviewCatalogAttention}
+            onAcceptReady={onAcceptCatalogReady}
+          />
+          {catalogReview.accepted ? <CatalogPublicationPanel
+            enabled={!busy}
+            state={publication}
+            onPreview={onPreviewCatalog}
+            onApply={onPublishCatalog}
+            onRollback={() => {}}
+            showRollback={false}
+          /> : null}
+        </>
+        : <CatalogPreparationPanel
+            enabled={!busy}
+            state={preparationViewState(preparation)}
+            onReview={onPrepare}
+          />
+      : null}
     {problem ? <ProblemNote problem={problem} /> : null}
     <details className="technical-details">
       <summary>Choose another inventory file</summary>

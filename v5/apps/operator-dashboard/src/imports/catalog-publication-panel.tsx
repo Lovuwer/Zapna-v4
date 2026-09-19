@@ -17,12 +17,14 @@ export function CatalogPublicationPanel({
   onPreview,
   onApply,
   onRollback,
+  showRollback = true,
 }: Readonly<{
   enabled: boolean;
   state: CatalogPublicationViewState;
   onPreview(): void;
   onApply(): void;
   onRollback(): void;
+  showRollback?: boolean;
 }>) {
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   if (!state.preview) {
@@ -143,7 +145,7 @@ export function CatalogPublicationPanel({
           {state.busy ? "Publishing…" : `Publish ${countLabel(readyCount, "product")}`}
         </button>
       </> : null}
-      {state.applied && !rollbackComplete ? <button type="button" disabled={state.busy} onClick={onRollback}>
+      {showRollback && state.applied && !rollbackComplete ? <button type="button" disabled={state.busy} onClick={onRollback}>
         {state.busy ? "Undoing…" : "Undo this import"}
       </button> : null}
     </div>
