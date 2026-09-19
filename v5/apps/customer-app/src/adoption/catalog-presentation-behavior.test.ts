@@ -8,7 +8,12 @@ type HostProps = React.PropsWithChildren<Record<string, unknown>>;
 const host = (name: string) => React.forwardRef<unknown, HostProps>(
   ({ children, ...props }, ref) => React.createElement(name, { ...props, ref }, children),
 );
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const testGlobals = globalThis as typeof globalThis & {
+  IS_REACT_ACT_ENVIRONMENT: boolean;
+  __DEV__: boolean;
+};
+testGlobals.IS_REACT_ACT_ENVIRONMENT = true;
+testGlobals.__DEV__ = false;
 
 const animationBuilder = {
   duration: () => animationBuilder,
