@@ -7,14 +7,8 @@ import {
 } from '@zapna/api-client-ts';
 import {
   buildApp,
-  createPostgresCatalogState,
+  createMemoryImportModule,
 } from '../../../api/src/app-test-support.ts';
-import {
-  detectGolden40Table,
-  detectedGolden40Backend,
-} from '../../../operator-dashboard/src/imports/golden40-fixture.test-support.mjs';
-
-const TEST_DATABASE_URL = process.env.ZAPNA_V5_TEST_DATABASE_URL;
 const PILOT_MAPPING = [
   { sourceHeader: 'Slno', targetField: null },
   { sourceHeader: 'Item Code', targetField: 'item_code' },
@@ -62,50 +56,45 @@ mock.module(new URL('../store/session.ts', import.meta.url).href, {
   },
 });
 
-test('Golden 40 publishes once and the real customer catalog consumes that exact live server state through the generated client', {
-  skip: !TEST_DATABASE_URL,
-}, async () => {
-  assert.ok(TEST_DATABASE_URL);
+test('Golden 40 publishes once and the real customer catalog consumes that exact live server state through the generated client', async () => {
   const networkFetch = globalThis.fetch.bind(globalThis);
   const fixtureUrl = new URL('../../../../fixtures/catalog/40-real-pilot-export.xlsx', import.meta.url);
-  const [table, metadataText] = await Promise.all([
-    detectGolden40Table(fixtureUrl),
+  const [workbook, metadataText] = await Promise.all([
+    readFile(fixtureUrl),
     readFile(new URL('../../../../fixtures/catalog/40-real-pilot-export.meta.json', import.meta.url), 'utf8'),
   ]);
   const metadata = JSON.parse(metadataText) as {
     source_binding: { source_type: string; data_row_count: number; headers: string[] };
     sanitization: { fixture: string; sheet_name: string; row_count: number };
   };
-  assert.equal(table.sourceType, metadata.source_binding.source_type);
-  assert.equal(table.sheetName, metadata.sanitization.sheet_name);
-  assert.equal(table.headerRowNumber, 1);
-  assert.deepEqual(table.headers, metadata.source_binding.headers);
-  assert.equal(table.rows.length, metadata.source_binding.data_row_count);
-  assert.equal(table.rows.length, metadata.sanitization.row_count);
   assert.equal(metadata.sanitization.fixture, '40-real-pilot-export.xlsx');
-  const pilotHeaders = table.headers;
-  const pilotRows = table.rows;
+  const pilotHeaders = metadata.source_binding.headers;
 
   const runToken = `${process.pid}-${Date.now()}`;
   activeScope = {
     storeId: `store-golden40-candidate-${runToken}`,
     outletId: `outlet-golden40-candidate-${runToken}`,
   };
-  const parseRunId = `parse-golden40-candidate-${runToken}`;
-  const parseRunVersion = 40;
   const operatorScope = `/api/v1/stores/${activeScope.storeId}/outlets/${activeScope.outletId}/operator`;
   const provider = stubPilotGemini(pilotHeaders);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = provider.fetch;
   const app = buildApp({
-    authorizeMappingProfile: async () => ({ ok: true }),
-    sourceSkuPreviewBackend: detectedGolden40Backend({
-      table,
-      parseRunId,
-      parseRunVersion,
-      scope: activeScope,
+    importModule: createMemoryImportModule(),
+    pilotAuthorityProvider: async () => ({
+      actorId: 'owner-issue-98',
+      ...activeScope,
+      capabilities: [
+        'catalog.import.run.create',
+        'catalog.import.run.read',
+        'catalog.import.validate',
+        'catalog.import.apply',
+        'mapping.run.create',
+        'mapping.suggestion.review',
+        'mapping.profile.create',
+        'mapping.profile.read',
+      ],
     }),
-    catalogState: createPostgresCatalogState(TEST_DATABASE_URL),
   });
   let cartStore: { getState(): { clear(): void } } | null = null;
 
@@ -116,12 +105,41 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
       fetch: (request) => networkFetch(request),
     });
 
+    const uploadResponse = await networkFetch(`${baseUrl}/api/v1/operator/import-snapshots`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'x-zapna-file-name': '40-real-pilot-export.xlsx',
+        'idempotency-key': `issue-98-customer-catalog-${runToken}`,
+      },
+      body: workbook,
+    });
+    const uploadedText = await uploadResponse.text();
+    assert.equal(uploadResponse.status, 201, uploadedText);
+    const uploaded = JSON.parse(uploadedText);
+    assert.deepEqual(uploaded.detection.tables, [{
+      sheetName: metadata.sanitization.sheet_name,
+      suggestedHeaderRowNumber: 1,
+      headers: pilotHeaders,
+      detectedRowCount: metadata.source_binding.data_row_count,
+    }]);
+    const selected = await putJson(
+      networkFetch,
+      `${baseUrl}/api/v1/operator/import-snapshots/${encodeURIComponent(uploaded.snapshotId)}/table-selection`,
+      {
+        expectedVersion: uploaded.version,
+        sheetName: metadata.sanitization.sheet_name,
+        headerRowNumber: 1,
+      },
+      200,
+    );
+    const importSnapshotId = selected.snapshotId as string;
+    const importSnapshotVersion = selected.version as number;
+
     const proposal = await postJson(networkFetch, `${baseUrl}${operatorScope}/mapping-profile-proposals`, {
       aiSampleDisclosureAcknowledged: true,
-      sheetName: table.sheetName,
-      headerRowNumber: 1,
-      headers: pilotHeaders,
-      rows: pilotRows.slice(0, 5),
+      importSnapshotId,
+      importSnapshotVersion,
       sourceProductIdentity: 'Item Code',
     }, 201);
     assert.equal(proposal.sourceProductIdentity.recommendedSourceHeader, 'Item Code');
@@ -136,8 +154,8 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
 
     const sourceSkus = await postJson(networkFetch, `${baseUrl}${operatorScope}/source-sku-previews`, {
       mappingProfileId,
-      parseRunId,
-      parseRunVersion,
+      importSnapshotId,
+      importSnapshotVersion,
       pageSize: 100,
     }, 200);
     assert.deepEqual(sourceSkus.summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
@@ -146,7 +164,7 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     let enrichmentProposal = await postJsonOneOf(
       networkFetch,
       `${baseUrl}${operatorScope}/catalog-enrichment-proposals`,
-      { mappingProfileId, parseRunId, parseRunVersion },
+      { mappingProfileId, importSnapshotId, importSnapshotVersion },
       [201, 202],
     );
     let completedProducts = 0;
@@ -165,7 +183,7 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
       enrichmentProposal = await postJsonOneOf(
         networkFetch,
         `${baseUrl}${operatorScope}/catalog-enrichment-proposals`,
-        { mappingProfileId, parseRunId, parseRunVersion },
+        { mappingProfileId, importSnapshotId, importSnapshotVersion },
         [201, 202],
       );
     }
@@ -180,8 +198,8 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
 
     const publicationInput = {
       mappingProfileId,
-      parseRunId,
-      parseRunVersion,
+      importSnapshotId,
+      importSnapshotVersion,
       enrichmentReviewId: enrichmentReview.enrichmentReviewId,
     };
     const preview = await postJson(
@@ -232,12 +250,50 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.equal(customerProducts.length, 6140);
     const customerCola = customerProducts.find((product) => product.id === directCola.id);
     assert.ok(customerCola);
+    assert.deepEqual(customerCola.images, directCola.images);
     assert.deepEqual(
       customerCola.variants.map((variant) => variant.id).sort(),
       directCola.variants.map((variant) => variant.id).sort(),
     );
     const customerSorbet = customerProducts.find((product) => product.name === 'Orange Sorbet');
     assert.equal(customerSorbet?.soldOut, true);
+    assert.equal(customerSorbet?.variants.every((variant) => !variant.inStock), true);
+    assert.deepEqual(customerSorbet?.images, []);
+
+    const traceIndexes = [0, Math.floor(publication.rows.length / 2), publication.rows.length - 1];
+    for (const traceIndex of traceIndexes) {
+      const row = publication.rows[traceIndex];
+      assert.ok(row);
+      assert.equal(row.status, 'published');
+      assert.equal(typeof row.sourceProductIdentity, 'string');
+      assert.ok(row.sourceProductIdentity.length > 0);
+      assert.equal(typeof row.productId, 'string');
+      assert.equal(typeof row.listingId, 'string');
+
+      const sourcePage = await postJson(networkFetch, `${baseUrl}${operatorScope}/source-sku-previews`, {
+        mappingProfileId,
+        importSnapshotId,
+        importSnapshotVersion,
+        pageSize: 1,
+        ...(traceIndex === 0 ? {} : { cursor: `offset:${traceIndex}` }),
+      }, 200);
+      const sourceRow = sourcePage.rows[0];
+      assert.ok(sourceRow);
+      assert.equal(sourceRow.status, 'ready');
+      assert.equal(sourceRow.sourceRowNumber, row.sourceRowNumber);
+      assert.equal(sourceRow.sourceFacts.sourceProductIdentity, row.sourceProductIdentity);
+      assert.equal(typeof sourceRow.normalized.sellingPricePaise, 'number');
+      assert.equal(typeof sourceRow.normalized.onlineStockQuantity, 'number');
+
+      const product = await catalog.getProduct(row.productId);
+      assert.equal(product.id, row.productId);
+      const variant = product.variants.find((candidate) => candidate.id === row.listingId);
+      assert.ok(variant, `published source ${row.sourceProductIdentity} must preserve its exact Store Listing identity`);
+      assert.equal(variant.price, sourceRow.normalized.sellingPricePaise);
+      assert.equal(variant.mrp, sourceRow.normalized.mrpPaise ?? sourceRow.normalized.sellingPricePaise);
+      assert.equal(variant.inStock, sourceRow.normalized.onlineStockQuantity > 0);
+      assert.equal(product.soldOut, product.variants.every((candidate) => !candidate.inStock));
+    }
 
     const landing = await getLanding();
     assert.match(JSON.stringify(landing), new RegExp(escapeRegExp(String(published750.listingId))));
@@ -249,6 +305,12 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
 
     const search = await catalog.searchProducts('Premium Tea');
     assert.deepEqual(search.map((product) => product.name), ['Premium Tea']);
+    const filteredSearch = await catalog.searchProductPage('Coca-Cola Original', {
+      sort: 'price_asc',
+      inStock: true,
+      maxPrice: 10000,
+    });
+    assert.deepEqual(filteredSearch.products.map((product) => product.id), [publishedColaProductId]);
 
     const pdp = await catalog.getProduct(directCola.id);
     assert.deepEqual(
@@ -259,6 +321,7 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.ok(selectedVariant);
     assert.equal(selectedVariant.price, 4200);
     assert.equal(selectedVariant.mrp, 4500);
+    assert.equal(selectedVariant.inStock, true);
 
     useCart.getState().clear();
     useCart.getState().add(pdp, selectedVariant);
@@ -293,6 +356,22 @@ async function postJson(
 ): Promise<any> {
   const response = await networkFetch(url, {
     method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  assert.equal(response.status, expectedStatus, text);
+  return JSON.parse(text);
+}
+
+async function putJson(
+  networkFetch: typeof globalThis.fetch,
+  url: string,
+  body: unknown,
+  expectedStatus: number,
+): Promise<any> {
+  const response = await networkFetch(url, {
+    method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
