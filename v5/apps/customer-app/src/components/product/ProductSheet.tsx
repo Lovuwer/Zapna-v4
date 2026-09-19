@@ -564,10 +564,10 @@ function PdpBody(props: {
           />
           <View style={{ width: 150 }}>
             {selectedVariant.inStock ? (
-              <AddStepper product={product} variant={selectedVariant} size="wide" />
-            ) : (
-              <UnavailableVariantAction />
-            )}
+            <AddStepper product={product} variant={selectedVariant} size="wide" />
+          ) : (
+            <UnavailableVariantAction />
+          )}
           </View>
         </View>
 

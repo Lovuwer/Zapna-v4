@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { mock, test } from 'node:test';
 import {
   createZapnaApiClient,
@@ -19,6 +21,8 @@ const PILOT_MAPPING = [
   { sourceHeader: 'Rate', targetField: 'selling_price_paise' },
   { sourceHeader: 'Stk. Value', targetField: null },
 ] as const;
+
+const CUSTOMER_APP_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 let liveClient: ZapnaApiClient | null = null;
 let activeScope = { storeId: 'candidate-store-unset', outletId: 'candidate-outlet-unset' };
@@ -161,6 +165,31 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.deepEqual(sourceSkus.summary, { total: 6144, ready: 6144, errors: 0, warnings: 0 });
     assert.equal(sourceSkus.rows[0].sourceFacts.sourceProductIdentity, '100482');
 
+    const traceIndexes = [0, Math.floor(sourceSkus.summary.total / 2), sourceSkus.summary.total - 1];
+    const traceSourceRows = new Map<number, any>();
+    let tracePage = sourceSkus;
+    let tracePageStart = 0;
+    while (traceSourceRows.size < traceIndexes.length) {
+      for (const traceIndex of traceIndexes) {
+        const relativeIndex = traceIndex - tracePageStart;
+        if (relativeIndex >= 0 && relativeIndex < tracePage.rows.length) {
+          traceSourceRows.set(traceIndex, tracePage.rows[relativeIndex]);
+        }
+      }
+      if (traceSourceRows.size === traceIndexes.length) break;
+      const nextCursor = tracePage.page?.nextCursor;
+      assert.equal(typeof nextCursor, 'string', 'trace paging must advance through the server-issued cursor');
+      tracePageStart += tracePage.rows.length;
+      tracePage = await postJson(networkFetch, `${baseUrl}${operatorScope}/source-sku-previews`, {
+        mappingProfileId,
+        importSnapshotId,
+        importSnapshotVersion,
+        pageSize: 100,
+        cursor: nextCursor,
+      }, 200);
+    }
+    assert.equal(traceSourceRows.size, traceIndexes.length);
+
     let enrichmentProposal = await postJsonOneOf(
       networkFetch,
       `${baseUrl}${operatorScope}/catalog-enrichment-proposals`,
@@ -260,7 +289,6 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.equal(customerSorbet?.variants.every((variant) => !variant.inStock), true);
     assert.deepEqual(customerSorbet?.images, []);
 
-    const traceIndexes = [0, Math.floor(publication.rows.length / 2), publication.rows.length - 1];
     for (const traceIndex of traceIndexes) {
       const row = publication.rows[traceIndex];
       assert.ok(row);
@@ -270,14 +298,7 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
       assert.equal(typeof row.productId, 'string');
       assert.equal(typeof row.listingId, 'string');
 
-      const sourcePage = await postJson(networkFetch, `${baseUrl}${operatorScope}/source-sku-previews`, {
-        mappingProfileId,
-        importSnapshotId,
-        importSnapshotVersion,
-        pageSize: 1,
-        ...(traceIndex === 0 ? {} : { cursor: `offset:${traceIndex}` }),
-      }, 200);
-      const sourceRow = sourcePage.rows[0];
+      const sourceRow = traceSourceRows.get(traceIndex);
       assert.ok(sourceRow);
       assert.equal(sourceRow.status, 'ready');
       assert.equal(sourceRow.sourceRowNumber, row.sourceRowNumber);
@@ -302,6 +323,12 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.match(JSON.stringify(categoriesPage), /Snacks & drinks/);
     const coldDrinksPage = await getPage('category:snacks-drinks:cold-drinks-juices', 'discount');
     assert.match(JSON.stringify(coldDrinksPage), new RegExp(escapeRegExp(directCola.id)));
+    const coldDrinksProductPage = await catalog.getCategoryProductPage('snacks-drinks', {
+      subcategoryId: 'cold-drinks-juices',
+      sort: 'discount',
+    });
+    const categoryCola = coldDrinksProductPage.products.find((product) => product.id === publishedColaProductId);
+    assert.ok(categoryCola);
 
     const search = await catalog.searchProducts('Premium Tea');
     assert.deepEqual(search.map((product) => product.name), ['Premium Tea']);
@@ -322,6 +349,8 @@ test('Golden 40 publishes once and the real customer catalog consumes that exact
     assert.equal(selectedVariant.price, 4200);
     assert.equal(selectedVariant.mrp, 4500);
     assert.equal(selectedVariant.inStock, true);
+
+    assertRenderedPublishedProduct(categoryCola, pdp, selectedVariant.id);
 
     useCart.getState().clear();
     useCart.getState().add(pdp, selectedVariant);
@@ -378,6 +407,28 @@ async function putJson(
   const text = await response.text();
   assert.equal(response.status, expectedStatus, text);
   return JSON.parse(text);
+}
+
+function assertRenderedPublishedProduct(listingProduct: unknown, pdpProduct: unknown, expectedListingId: string): void {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--experimental-test-module-mocks',
+      '--test',
+      './src/adoption/catalog-presentation-behavior.test.ts',
+    ],
+    {
+      cwd: CUSTOMER_APP_ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ZAPNA_ISSUE98_PUBLISHED_PRODUCT: JSON.stringify({ listingProduct, pdpProduct, expectedListingId }),
+      },
+    },
+  );
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 }
 
 async function postJsonOneOf(
