@@ -25,10 +25,12 @@ export function VariantOptionCards({ variants, selectedId, onSelect }: VariantOp
           key={variant.id}
           variant={variant}
           selected={variant.id === selectedId}
-          onPress={() => {
-            hapticSelect();
-            onSelect(variant.id);
-          }}
+          onPress={variant.inStock
+            ? () => {
+                hapticSelect();
+                onSelect(variant.id);
+              }
+            : undefined}
         />
       ))}
     </View>
@@ -42,15 +44,16 @@ function VariantOptionCard({
 }: {
   variant: Variant;
   selected: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   // Keep total footprint stable whether 1 px or 2 px border by compensating padding.
   const borderWidth = selected ? 2 : 1;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled: !variant.inStock }}
       accessibilityLabel={`Variant ${variant.label}`}
+      disabled={!variant.inStock}
       onPress={onPress}
       style={{
         width: CARD_WIDTH,
@@ -61,6 +64,7 @@ function VariantOptionCard({
         padding: 12 - borderWidth,
         justifyContent: 'center',
         backgroundColor: tokens.color.surface,
+        opacity: variant.inStock ? 1 : 0.52,
       }}
     >
       <Text className="font-figSemi text-ink" style={{ fontSize: 15 }} numberOfLines={1}>
@@ -92,7 +96,7 @@ function VariantOptionCard({
         </View>
       )}
       <Text className="font-fig text-ink2 mt-0.5" style={{ fontSize: 11 }}>
-        {variant.unitLabel}
+        {variant.inStock ? variant.unitLabel : 'Sold out'}
       </Text>
     </Pressable>
   );

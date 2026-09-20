@@ -63,7 +63,7 @@ const DETAILS_REVEAL_INSET = 16;
 
 // Carousel pages are exactly one screen wide — give FlatList the layout so it skips
 // per-item measurement and paging stays stable.
-const getCarouselItemLayout = (_: ArrayLike<string> | null | undefined, index: number) => ({
+const getCarouselItemLayout = (_: ArrayLike<string | undefined> | null | undefined, index: number) => ({
   length: SCREEN_WIDTH,
   offset: SCREEN_WIDTH * index,
   index,
@@ -379,9 +379,25 @@ function VariantSelectLayer({
           </View>
         </View>
         <View style={{ width: 150 }}>
-          <AddStepper product={product} variant={selectedVariant} size="wide" />
+          {selectedVariant.inStock ? (
+            <AddStepper product={product} variant={selectedVariant} size="wide" />
+          ) : (
+            <UnavailableVariantAction />
+          )}
         </View>
       </View>
+    </View>
+  );
+}
+
+function UnavailableVariantAction() {
+  return (
+    <View
+      accessibilityRole="text"
+      accessibilityLabel="Sold out"
+      className="h-12 rounded-btn bg-grouped items-center justify-center"
+    >
+      <Text className="font-figSemi text-ink2 text-base">Sold out</Text>
     </View>
   );
 }
@@ -408,6 +424,7 @@ function PdpBody(props: {
   // navigation area, so the scroll padding is inset-aware.
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
+  const carouselImages = product.images.length > 0 ? product.images : [undefined];
 
   // F-060, second half: expanding "View product details" revealed its content entirely below the
   // fold and left the tapped row exactly where it was, so the only feedback was the label
@@ -431,7 +448,7 @@ function PdpBody(props: {
   // Every carousel page was product photography — remote pages included — so the whole
   // carousel renders the artwork tile. Paging geometry is unchanged.
   const renderCarouselItem = useCallback(
-    ({ item }: { item: string }) => (
+    ({ item }: { item: string | undefined }) => (
       <ProductArtwork
         name={product.name}
         source={item}
@@ -453,8 +470,8 @@ function PdpBody(props: {
     >
       <View>
         <FlatList
-          data={product.images}
-          keyExtractor={(uri, i) => `${uri}-${i}`}
+          data={carouselImages}
+          keyExtractor={(uri, i) => `${uri ?? 'placeholder'}-${i}`}
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
@@ -546,7 +563,11 @@ function PdpBody(props: {
             size="lg"
           />
           <View style={{ width: 150 }}>
-            <AddStepper product={product} variant={selectedVariant} size="wide" />
+            {selectedVariant.inStock ? (
+              <AddStepper product={product} variant={selectedVariant} size="wide" />
+            ) : (
+              <UnavailableVariantAction />
+            )}
           </View>
         </View>
 
